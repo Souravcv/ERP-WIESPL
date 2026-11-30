@@ -297,10 +297,14 @@ export function challanCheck(ch, lines, body, user) {
   const want = new Map();
   for (const l of lines) if (l.item_id && !l.bom_item_id && !l.boq_item_id) want.set(Number(l.item_id), r3((want.get(Number(l.item_id)) || 0) + Number(l.qty)));
   if (!want.size) return null;
+  // BOQ lines typed as names only (not linked to a store item) cannot be matched to a challan item: an item missing
+  // from the BOQ is then "unknown", not "not in the BOQ", so only items the BOQ does name are held to its quantity.
+  const unlinked = db.prepare(`SELECT COUNT(*) n FROM bom_items bi JOIN boms b ON b.id = bi.bom_id WHERE b.project_id = ? AND COALESCE(b.status, '') <> 'Cancelled' AND bi.item_id IS NULL AND COALESCE(bi.qty, 0) > 0`).get(ch.project_id).n;
   const over = [];
   for (const [id, q] of want) {
     const it = db.prepare('SELECT code, name, uom, category FROM items WHERE id = ?').get(id) || {};
     const need = db.prepare(`SELECT COALESCE(SUM(bi.qty), 0) q FROM bom_items bi JOIN boms b ON b.id = bi.bom_id WHERE b.project_id = ? AND COALESCE(b.status, '') <> 'Cancelled' AND bi.item_id = ?`).get(ch.project_id, id).q;
+    if (!need && unlinked) continue;
     const sent = db.prepare(`SELECT COALESCE(SUM(qty), 0) q FROM stock_moves WHERE project_id = ? AND item_id = ? AND type IN ('OUTWARD', 'TRANSFER')`).get(ch.project_id, id).q
       - db.prepare(`SELECT COALESCE(SUM(qty), 0) q FROM stock_moves WHERE project_id = ? AND item_id = ? AND type = 'RETURN'`).get(ch.project_id, id).q;
     const limit = r3(need * (1 + (Number(allow[it.category]) || 0) / 100));
