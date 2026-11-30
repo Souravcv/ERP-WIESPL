@@ -1,0 +1,187 @@
+// Design Desk (owner, 30 Nov 2026): a client's drawing goes to the design team first. They check each room's size
+// (read from the DWG by the 3D viewer, or from the client's detailed form), add the design values, see the air and
+// heat-load figures, and send the rooms to the quotation's Basis of Design, so sales prices a checked design.
+import { db, tx, audit, getSettings } from './db.js';
+import { getRow, updateRow, HttpError } from './crud.js';
+import { notify } from './notify.js';
+import { canView, canWrite, hasFunction } from '../public/js/schema.js';
+import { designRoom, quotationRoom, rulesOf, ROOM_TYPES } from '../public/js/designcalc.js';
+import { quotationFromEnquiry } from './workflows.js';
+
+export const STATUSES = ['Waiting for design', 'In design', 'Ready for quotation', 'Sent to quotation'];
+const now = () => new Date().toLocaleString('sv-SE').slice(0, 19);
+const parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+const mayView = user => hasFunction(user.role, 'design_desk') || canView('enquiries', user.role);
+const mayEdit = user => hasFunction(user.role, 'design_desk');
+const needView = user => { if (!mayView(user)) throw new HttpError(403, 'No access to the Design Desk'); };
+const needEdit = user => { if (!mayEdit(user)) throw new HttpError(403, 'Only the design team (Design Desk right) changes the design'); };
+const enquiry = id => db.prepare('SELECT id, enquiry_no, hospital_name, client_name, place, state, enquiry_by, quoted_by, customer_id, status FROM enquiries WHERE id = ?').get(Number(id));
+const cadFiles = id => db.prepare("SELECT id, filename, at FROM attachments WHERE entity = 'enquiries' AND record_id = ? AND (lower(filename) LIKE '%.dwg' OR lower(filename) LIKE '%.dxf') ORDER BY id DESC").all(Number(id));
+export const rules = () => { const s = getSettings().design_rules; return { values: rulesOf(s), confirmed_by: s?.confirmed_by || null, confirmed_at: s?.confirmed_at || null }; };
+
+function rowOf(enquiryId, create = false) {
+  let r = db.prepare('SELECT * FROM design_desks WHERE enquiry_id = ?').get(Number(enquiryId));
+  if (!r && create) {
+    db.prepare("INSERT INTO design_desks (enquiry_id, status, rooms, created_at) VALUES (?, 'Waiting for design', '[]', ?)").run(Number(enquiryId), now());
+    r = db.prepare('SELECT * FROM design_desks WHERE enquiry_id = ?').get(Number(enquiryId));
+  }
+  return r;
+}
+const withCalc = (rooms, R) => rooms.map(r => ({ ...r, calc: designRoom(r, R) }));
+const totals = rooms => ({ rooms: rooms.length, tr: rooms.reduce((s, r) => s + (r.calc?.tr || 0), 0), cfm: rooms.reduce((s, r) => s + (r.calc?.cfm || 0), 0), fresh_cfm: rooms.reduce((s, r) => s + (r.calc?.fresh_cfm || 0), 0), problems: rooms.reduce((s, r) => s + (r.calc?.checks || []).filter(c => c[0] === 'bad').length, 0) });
+
+// The list: every enquiry with a drawing or a desk, newest first.
+export function list(user) {
+  needView(user);
+  const rows = db.prepare(`SELECT e.id enquiry_id, e.enquiry_no, e.hospital_name, e.client_name, e.place, e.enquiry_by, d.status, d.engineer, d.updated_at, d.updated_by, d.quotation_id, d.rooms,
+      (SELECT COUNT(*) FROM attachments a WHERE a.entity = 'enquiries' AND a.record_id = e.id AND (lower(a.filename) LIKE '%.dwg' OR lower(a.filename) LIKE '%.dxf')) drawings,
+      (SELECT MAX(a.at) FROM attachments a WHERE a.entity = 'enquiries' AND a.record_id = e.id AND (lower(a.filename) LIKE '%.dwg' OR lower(a.filename) LIKE '%.dxf')) drawing_at
+    FROM enquiries e LEFT JOIN design_desks d ON d.enquiry_id = e.id
+    WHERE d.id IS NOT NULL OR EXISTS (SELECT 1 FROM attachments a WHERE a.entity = 'enquiries' AND a.record_id = e.id AND (lower(a.filename) LIKE '%.dwg' OR lower(a.filename) LIKE '%.dxf'))
+    ORDER BY COALESCE(d.updated_at, drawing_at, e.id) DESC LIMIT 300`).all();
+  const R = rules().values;
+  return { can_edit: mayEdit(user), rows: rows.map(({ rooms, ...r }) => { const rs = withCalc(parse(rooms, []), R); return { ...r, status: r.status || 'Waiting for design', ...totals(rs) }; }) };
+}
+
+export function get(enquiryId, user) {
+  needView(user);
+  const e = enquiry(enquiryId);
+  if (!e) throw new HttpError(404, 'Enquiry not found');
+  const d = rowOf(e.id) || { status: 'Waiting for design', rooms: '[]' };
+  const R = rules();
+  const rooms = withCalc(parse(d.rooms, []), R.values);
+  const q = d.quotation_id ? db.prepare('SELECT id, quote_no, status FROM quotations WHERE id = ?').get(d.quotation_id) : null;
+  const brief = db.prepare('SELECT data FROM design_briefs WHERE enquiry_id = ?').get(e.id);
+  const briefRooms = (parse(brief?.data, {}).rooms || []).filter(r => r.name && Number(r.length) > 0 && Number(r.width) > 0).length;
+  return { enquiry: e, status: d.status, engineer: d.engineer || null, notes: d.notes || '', updated_at: d.updated_at || null, updated_by: d.updated_by || null,
+    sent_at: d.sent_at || null, sent_by: d.sent_by || null, quotation: q, rooms, totals: totals(rooms), drawings: cadFiles(e.id), brief_rooms: briefRooms,
+    rules: R, room_types: Object.keys(ROOM_TYPES), can_edit: mayEdit(user), can_quote: mayEdit(user) || canWrite('quotations', user.role),
+    engineers: db.prepare("SELECT name, role FROM users WHERE active = 1 ORDER BY name").all().filter(u => hasFunction(u.role, 'design_desk')).map(u => u.name) };
+}
+
+const ROOM_KEYS = ['name', 'type', 'specialty', 'length', 'width', 'height', 'wall_sides', 'cls', 'temp', 'rh', 'pressure', 'plenum', 'hepa_area', 'hepa_loc', 'cfm', 'fresh_ach', 'persons', 'equip_kw', 'light', 'cooling', 'heater_kw', 'above', 'slab_height', 'notes', 'ot'];
+const cleanRoom = r => {
+  const out = {};
+  for (const k of ROOM_KEYS) {
+    const v = r?.[k];
+    if (v === undefined || v === null || v === '') continue;
+    out[k] = typeof v === 'number' || typeof v === 'boolean' ? v : String(v).slice(0, k === 'notes' ? 500 : 80);
+  }
+  out.name = out.name || 'Room';
+  return out;
+};
+
+export function save(enquiryId, body, user) {
+  needEdit(user);
+  const e = enquiry(enquiryId);
+  if (!e) throw new HttpError(404, 'Enquiry not found');
+  return tx(() => {
+    const d = rowOf(e.id, true);
+    const patch = {};
+    if (Array.isArray(body?.rooms)) patch.rooms = JSON.stringify(body.rooms.slice(0, 60).map(cleanRoom));
+    if (body?.notes !== undefined) patch.notes = String(body.notes || '').slice(0, 3000);
+    if (body?.engineer !== undefined) patch.engineer = body.engineer || null;
+    let status = body?.status && STATUSES.includes(body.status) ? body.status : null;
+    if (!status && d.status === 'Waiting for design' && patch.rooms) status = 'In design';
+    if (status) patch.status = status;
+    const sets = Object.keys(patch);
+    if (sets.length) db.prepare(`UPDATE design_desks SET ${sets.map(k => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE id = ?`).run(...sets.map(k => patch[k]), now(), user.name, d.id);
+    if (patch.engineer && patch.engineer !== d.engineer) notify({ userNames: [patch.engineer], kind: 'design', title: `📐 Design for ${e.hospital_name || e.client_name || e.enquiry_no} is yours`, body: `${e.enquiry_no} · given by ${user.name}`, link: `#/design-desk/${e.id}` }, user);
+    if (status === 'Ready for quotation' && d.status !== 'Ready for quotation') {
+      notify({ userNames: [e.enquiry_by, e.quoted_by].filter(Boolean), ...([e.enquiry_by, e.quoted_by].some(Boolean) ? {} : { fn: 'notify_enquiry' }), kind: 'design', title: `✅ Design ready for quotation: ${e.hospital_name || e.client_name || e.enquiry_no}`, body: `${e.enquiry_no} · by ${user.name}`, link: `#/design-desk/${e.id}` }, user);
+    }
+    if (status && status !== d.status) audit(user.name, 'enquiries', e.id, 'design', `${d.status} → ${status}`);
+    return get(e.id, user);
+  });
+}
+
+// A drawing arrived on an enquiry: its desk starts (or goes back to waiting when a new drawing comes after a send).
+export function drawingArrived(enquiryId, filename, user) {
+  const e = enquiry(enquiryId);
+  if (!e) return;
+  const d = rowOf(e.id, true);
+  if (d.status === 'Sent to quotation' || d.status === 'Ready for quotation') db.prepare("UPDATE design_desks SET status = 'In design', updated_at = ?, updated_by = ? WHERE id = ?").run(now(), user.name, d.id);
+  notify({ fn: 'design_desk', userNames: d.engineer ? [d.engineer] : [], kind: 'design', title: `📐 New client drawing: ${e.hospital_name || e.client_name || e.enquiry_no}`, body: `${filename} · ${e.enquiry_no} · added by ${user.name}`, link: `#/design-desk/${e.id}` }, user);
+}
+
+// Room sizes read from the drawing (3D viewer) or the client's form: same name = size updated, new name = added.
+export function mergeRooms(enquiryId, incoming, user, from = 'drawing') {
+  const d = rowOf(enquiryId, true);
+  const rooms = parse(d.rooms, []);
+  let added = 0, updated = 0;
+  for (const r of incoming) {
+    const name = String(r.name || '').trim();
+    if (!name || !(Number(r.length) > 0) || !(Number(r.width) > 0)) continue;
+    const size = { length: Math.round(Number(r.length) * 10) / 10, width: Math.round(Number(r.width) * 10) / 10, ...(Number(r.height) > 0 ? { height: Math.round(Number(r.height) * 10) / 10 } : {}) };
+    const same = rooms.find(x => String(x.name || '').toUpperCase() === name.toUpperCase());
+    if (same) { Object.assign(same, size); updated++; continue; }
+    const type = /THEAT|\bOT\b|OPERATION/i.test(name) ? 'Major OT (Type B)' : /CATH|HYBRID/i.test(name) ? 'Cath Lab / Hybrid OT' : /ICU/i.test(name) ? 'ICU / NICU' : /PASSAGE|CORRIDOR/i.test(name) ? 'Clean passage' : 'Other room';
+    const { ot, ...preset } = ROOM_TYPES[type];
+    rooms.push(cleanRoom({ ...preset, ...(r.extra || {}), type, name, ...size }));
+    added++;
+  }
+  db.prepare('UPDATE design_desks SET rooms = ?, status = CASE WHEN status = ? THEN ? ELSE status END, updated_at = ?, updated_by = ? WHERE id = ?')
+    .run(JSON.stringify(rooms), 'Waiting for design', 'In design', now(), user.name, d.id);
+  if (added || updated) audit(user.name, 'enquiries', Number(enquiryId), 'design rooms', `${added} added, ${updated} updated from the ${from}`);
+  return { added, updated };
+}
+
+// The rooms of the client's detailed requirement form (with what the client chose: specialty, people, equipment, plenum …)
+export function fromBrief(enquiryId, user) {
+  needEdit(user);
+  const b = db.prepare('SELECT data FROM design_briefs WHERE enquiry_id = ?').get(Number(enquiryId));
+  const rooms = (parse(b?.data, {}).rooms || []).filter(r => r.name && Number(r.length) > 0 && Number(r.width) > 0);
+  if (!rooms.length) throw new HttpError(400, 'The detailed requirement form has no rooms with sizes yet');
+  const LAF = { '4 × 6 ft': "4' x 6'", '4 × 8 ft': "4' x 8'", '6 × 8 ft': "6' x 8'", '8 × 10 ft': "8' x 10'" };
+  return tx(() => mergeRooms(enquiryId, rooms.map(r => ({ name: r.name, length: r.length, width: r.width, height: r.height,
+    extra: { specialty: r.specialty, persons: r.persons, equip_kw: r.equip_kw, slab_height: r.slab_height, above: r.above, ...(LAF[r.laf] ? { plenum: LAF[r.laf] } : {}),
+      ...(r.hepa_at === 'At the AHU' ? { hepa_loc: 'AHU', plenum: 'HEPA IN AHU' } : {}) } })), user, 'detailed requirement form'));
+}
+
+// The designed rooms → the enquiry's quotation (a Draft one is updated; none yet = made now). Rooms of the same name
+// keep their place (and the quantities typed against them); prices are never read or changed here.
+export function toQuotation(enquiryId, user) {
+  if (!mayEdit(user) && !canWrite('quotations', user.role)) throw new HttpError(403, 'Only the design team or sales can send the design to the quotation');
+  const e = enquiry(enquiryId);
+  const d = rowOf(enquiryId);
+  const rooms = parse(d?.rooms, []);
+  if (!rooms.length) throw new HttpError(400, 'Add the rooms first');
+  const R = rules().values;
+  const bad = rooms.map(r => [r.name, designRoom(r, R).checks.filter(c => c[0] === 'bad')]).filter(([, c]) => c.length);
+  if (bad.length) throw new HttpError(409, `Fix these first:\n${bad.map(([n, c]) => `${n}: ${c.map(x => x[1]).join('; ')}`).join('\n')}`);
+  return tx(() => {
+    let q = d.quotation_id ? db.prepare('SELECT id, status FROM quotations WHERE id = ?').get(d.quotation_id) : null;
+    if (!q || !['Draft', 'Rejected'].includes(q.status)) q = db.prepare("SELECT id, status FROM quotations WHERE enquiry_id = ? AND status IN ('Draft', 'Rejected') ORDER BY id DESC LIMIT 1").get(e.id);
+    if (!q) {
+      const other = db.prepare("SELECT quote_no, status FROM quotations WHERE enquiry_id = ? AND status <> 'Superseded' ORDER BY id DESC LIMIT 1").get(e.id);
+      if (other) throw new HttpError(409, `Quotation ${other.quote_no} is ${other.status}: sales makes a revision first (Revise on the quotation), then send the design again`);
+      q = quotationFromEnquiry(e.id, { ...user, role: user.role });
+    }
+    const full = getRow('quotations', q.id);
+    const data = full.data || {};
+    data.rooms ||= []; data.lines ||= [];
+    let added = 0, updated = 0;
+    for (const r of rooms) {
+      const calc = designRoom(r, R);
+      const same = data.rooms.find(x => String(x.name || '').toUpperCase() === String(r.name).toUpperCase());
+      const qr = quotationRoom(r, calc, same?.id || `r${Math.random().toString(36).slice(2, 9)}`);
+      for (const k of Object.keys(qr)) if (qr[k] === null || qr[k] === '') delete qr[k];
+      if (same) { Object.assign(same, qr); updated++; } else { data.rooms.push(qr); added++; }
+    }
+    updateRow('quotations', q.id, { data }, user, { system: true });
+    db.prepare("UPDATE design_desks SET status = 'Sent to quotation', quotation_id = ?, sent_at = ?, sent_by = ?, updated_at = ?, updated_by = ? WHERE id = ?").run(q.id, now(), user.name, now(), user.name, d.id);
+    const qn = db.prepare('SELECT quote_no FROM quotations WHERE id = ?').get(q.id).quote_no;
+    audit(user.name, 'enquiries', e.id, 'design to quotation', `${qn}: ${added} room(s) added, ${updated} updated`);
+    notify({ userNames: [e.enquiry_by, e.quoted_by].filter(Boolean), kind: 'design', title: `🧾 Design sent to quotation ${qn}: ${e.hospital_name || e.client_name || e.enquiry_no}`, body: `${added} room(s) added, ${updated} updated · by ${user.name}`, link: `#/quotation/${q.id}` }, user);
+    return { quotation_id: q.id, quote_no: qn, added, updated };
+  });
+}
+
+export function saveRules(body, user) {
+  if (!hasFunction(user.role, 'design_rules')) throw new HttpError(403, 'Only the Design Head sets the design rules');
+  const values = rulesOf({ values: body?.values || {} });
+  const v = { values, confirmed_by: user.name, confirmed_at: now() };
+  db.prepare("INSERT INTO settings (key, value) VALUES ('design_rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(v));
+  audit(user.name, 'settings', null, 'design rules', 'confirmed / changed');
+  return rules();
+}

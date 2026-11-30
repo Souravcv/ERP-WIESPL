@@ -3,6 +3,7 @@ import { loadSigns, sigImg, stampImg, plainSigner } from '../signs.js';
 import { bomDoc } from './bom.js';
 import { bomRows } from './form.js';
 import { PROJECT, ROOM, SITE, roomCalc } from '../brief-fields.js';
+import { designRoom } from '../designcalc.js';
 import { roomAreas, quoteTotals, lineBasicRate, lineQty, inr, amountInWords, linesTotals, gstTotals, round2, poTotals } from '../calc.js';
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -290,6 +291,39 @@ function costingDoc(cs, sell, c, s) {
 
 // ---------------------------------------------------------------- WIESPL purchase order (format WIESPL/PUR./02/R0)
 const plainName = s => String(s || '').replace(/\s*\(\d{4}-\d{2}-\d{2}[^)]*\)\s*$/, '').replace(/\s*\(auto\)$/, '');
+// Design Desk sheet: the Basis of Design with the air and heat-load figures, room by room (columns), for the client / sales.
+function designDoc(d, s) {
+  const R = d.rules.values, e = d.enquiry;
+  const rooms = d.rooms.map(({ calc, ...r }) => ({ r, c: designRoom(r, R) }));
+  const fmt = v => Math.round(Number(v) || 0).toLocaleString('en-IN');
+  const row = (label, f, bold = false) => h('tr', h('th', { style: { textAlign: 'left', width: '30%' } }, label), rooms.map(x => h('td', { style: { textAlign: 'center', fontWeight: bold ? 700 : 400 } }, f(x) ?? '')));
+  const sec = t => h('tr', h('th', { colspan: rooms.length + 1, style: { background: '#dbe6f7', textAlign: 'left' } }, t));
+  const chunks = [];
+  for (let i = 0; i < rooms.length; i += 4) chunks.push(rooms.slice(i, i + 4));
+  const table = part => { const save = rooms.splice(0, rooms.length, ...part); const t = h('table', { style: { marginTop: '8px', fontSize: '11.5px' } }, h('tbody',
+    row('Room / location', x => x.r.name, true),
+    sec('Room size'), row('Length × width × height (ft)', x => `${x.r.length || ''} × ${x.r.width || ''} × ${x.r.height || 10}`), row('Floor area (sq ft)', x => fmt(x.c.area)),
+    row('Walls (sq ft)', x => fmt(x.c.areas.walls)), row('False ceiling (sq ft)', x => fmt(x.c.areas.ceiling)), row('Coving (rft)', x => fmt(x.c.areas.coving)), row('Flooring incl. 15% (sq ft)', x => fmt(x.c.areas.flooring)),
+    sec('Indoor air quality'), row('Class of air at the plenum grille', x => x.r.cls), row('Temperature', x => x.r.temp), row('Humidity (%)', x => x.r.rh), row('Pressure', x => x.r.pressure),
+    sec('Laminar air flow'), row('LAF plenum size', x => x.r.plenum), row('HEPA filtration area', x => x.r.hepa_area), row('HEPA filter location', x => x.r.hepa_loc),
+    sec('AHU design'), row('Supply air (cfm)', x => fmt(x.c.cfm)), row('Air changes per hour', x => x.c.ach), row('Fresh air (cfm / ACPH)', x => `${fmt(x.c.fresh_cfm)} / ${x.c.fresh_ach}`),
+    sec('Heat load (BTU/h)'), row('People', x => `${x.r.persons || 0} persons · ${fmt(x.c.loads.people)}`), row('Lights', x => fmt(x.c.loads.lights)), row('Equipment', x => `${x.r.equip_kw || 0} kW · ${fmt(x.c.loads.equipment)}`),
+    row('Walls + ceiling / roof', x => fmt(x.c.loads.walls + x.c.loads.roof)), row('Fresh air', x => fmt(x.c.loads.fresh_air)), row('Fan heat + safety margin', x => fmt(x.c.loads.fan + x.c.loads.safety)),
+    row('Total heat load', x => `${fmt(x.c.btu)} (${x.c.tr_heat} TR)`, true),
+    sec('Cooling'), row('Cooling unit', x => x.r.cooling || 'DX'), row('Air conditioning (TR)', x => `${x.c.tr} TR`, true), row('Heater bank (kW)', x => x.r.heater_kw),
+    rooms.some(x => x.r.notes) ? row('Notes', x => x.r.notes) : null)); rooms.splice(0, rooms.length, ...save); return t; };
+  const all = rooms.map(x => x.c);
+  return h('div.doc', h('div.page', { style: { fontSize: '12px' } },
+    companyHead(s, 'BASIS OF DESIGN & HEAT LOAD'),
+    h('table', { style: { fontSize: '11.5px' } }, h('tbody',
+      h('tr', h('th', 'Hospital'), h('td', e.hospital_name || e.client_name || ''), h('th', 'Enquiry'), h('td', e.enquiry_no)),
+      h('tr', h('th', 'Place'), h('td', [e.place, e.state].filter(Boolean).join(', ')), h('th', 'Date'), h('td', fmtDate(new Date().toLocaleString('sv-SE').slice(0, 10)))),
+      h('tr', h('th', 'Designed by'), h('td', d.engineer || d.updated_by || ''), h('th', 'Total'), h('td', h('b', `${all.reduce((t, c) => t + c.tr, 0)} TR · ${fmt(all.reduce((t, c) => t + c.cfm, 0))} cfm supply · ${fmt(all.reduce((t, c) => t + c.fresh_cfm, 0))} cfm fresh air`))))),
+    chunks.map(table),
+    d.notes ? h('div', { style: { marginTop: '8px', whiteSpace: 'pre-wrap' } }, h('b', 'Design notes: '), d.notes) : null,
+    h('p', { style: { fontSize: '10.5px', color: '#444', marginTop: '8px' } }, `Cooling is the larger of the heat load and the WIESPL air-change rule, rounded up to ½ TR. Outdoor design ${R.outdoor_db_c} °C; ${d.rules.confirmed_by ? `design rules confirmed by ${d.rules.confirmed_by}` : 'design rules: standard values, not yet confirmed by the Design Head'}.`)));
+}
+
 export function companyHead(s, title) {
   return h('div', { style: { textAlign: 'center', borderBottom: '2px solid #1f4e9a', paddingBottom: '6px', marginBottom: '6px', position: 'relative' } },
     h('img', { src: 'logo.jpeg', style: { position: 'absolute', left: 0, top: 0, height: '58px' } }),
@@ -627,6 +661,9 @@ export async function printView(root, kind, id) {
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '8px' } }, pics.map(p => h('figure', { style: { margin: 0, breakInside: 'avoid' } },
         h('img', { src: `/api/files/${p.id}?inline=1`, style: { width: '100%', maxHeight: '300px', objectFit: 'contain', border: '1px solid #999' } }),
         h('figcaption', { style: { fontSize: '11px', textAlign: 'center' } }, [p.note === 'Before' ? 'Before work' : p.note === 'After' ? 'After work' : p.note, p.at ? fmtDate(String(p.at).slice(0, 10)) : ''].filter(Boolean).join(' · ')))))));
+  } else if (kind === 'design') {
+    const d = await api(`/design-desk/${id}`);
+    title = `Design ${d.enquiry.enquiry_no} ${d.enquiry.hospital_name || ''}`; doc = designDoc(d, s);
   } else if (kind === 'amc') {
     const a = await api(`/amc_contracts/${id}`);
     title = `AMC ${a.hospital || ''}`; doc = amcDoc(a, s);

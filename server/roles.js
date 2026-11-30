@@ -284,6 +284,14 @@ export function seedRoles() {
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('roles_site_material_v1', '\"1\"')").run();
   }
+  // Design Desk (once, 30 Nov 2026): built-in roles get their default design rights.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_design_desk_v1'").get()) {
+    for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {
+      const p = parse(r.perms), add = (DEFAULT_FUNCTIONS[r.name] || []).filter(f => ['design_desk', 'design_rules'].includes(f));
+      if (r.builtin && add.length) db.prepare('UPDATE roles SET perms = ? WHERE name = ?').run(JSON.stringify({ ...p, functions: [...new Set([...(p.functions || []), ...add])] }), r.name);
+    }
+    db.prepare("INSERT INTO settings (key, value) VALUES ('roles_design_desk_v1', ?)").run(JSON.stringify('1'));
+  }
   // Store stock (once, 25 Nov 2026): built-in roles get their default; a role made here keeps the store if it sees its value.
   if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_store_stock_v1'").get()) {
     for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {

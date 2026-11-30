@@ -18,6 +18,7 @@ import { listRows, getRow, insertRow, updateRow, deleteRow, canRemove, options, 
 import * as notify from './notify.js';
 import { publicRouter, unfinishedLeads, briefFor } from './public.js';
 import { newRoom, cleanBrief } from '../public/js/brief-fields.js';
+import * as designDesk from './designdesk.js';
 import { migratePhotos, listPhotos, addPhoto, removePhoto } from './photos.js';
 import * as sig from './signatures.js';
 import { tx } from './db.js';
@@ -1145,10 +1146,12 @@ api.post('/attachments/:entity/:id', express.raw({ type: () => true, limit: '200
   if (req.params.entity === 'service_reports' && db.prepare('SELECT status FROM service_reports WHERE id = ?').get(Number(req.params.id))?.status === 'Completed') throw new HttpError(409, 'This service report is signed: its photos cannot change');
   const saved = roles.saveAttachment(req.params.entity, req.params.id, { filename: req.query.name, mime: req.headers['x-file-type'], note: req.query.note }, req.body, req.user);
   if (isCad(saved.filename)) preparePlan(roles.attachmentFile(saved.id)); // ready before anyone opens it in 3D
+  if (isCad(saved.filename) && req.params.entity === 'enquiries') { try { designDesk.drawingArrived(req.params.id, saved.filename, req.user); } catch (e) { console.error('design desk', e.message); } }
   return saved;
 }));
 const fileVisible = (a, role) => (a.entity.startsWith('journey:') ? journey.canSeeRole(role)
-  : a.entity === 'company_policies' ? policies.forRole(getRow('company_policies', a.record_id), role) : canView(a.entity, role));
+  : a.entity === 'company_policies' ? policies.forRole(getRow('company_policies', a.record_id), role) : canView(a.entity, role) || designFile(a, role));
+const designFile = (a, role) => a.entity === 'enquiries' && isCad(a.filename) && hasFunction(role, 'design_desk');
 api.get('/files/:id', wrap((req, res) => {
   const a = roles.attachmentFile(req.params.id);
   if (!fileVisible(a, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
@@ -1157,12 +1160,20 @@ api.get('/files/:id', wrap((req, res) => {
   res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.filename)}`);
   res.sendFile(a.full);
 }));
+// Design Desk (owner, 30 Nov 2026)
+api.get('/design-desk', wrap(req => designDesk.list(req.user)));
+api.get('/design-desk/rules', wrap(req => designDesk.rules()));
+api.put('/design-desk/rules', wrap(req => designDesk.saveRules(req.body, req.user)));
+api.get('/design-desk/:id', wrap(req => designDesk.get(req.params.id, req.user)));
+api.put('/design-desk/:id', wrap(req => designDesk.save(req.params.id, req.body, req.user)));
+api.post('/design-desk/:id/from-brief', wrap(req => designDesk.fromBrief(req.params.id, req.user)));
+api.post('/design-desk/:id/to-quotation', wrap(req => designDesk.toQuotation(req.params.id, req.user)));
 // 3D plan of a CAD drawing: read on the server at upload (plans.js); a drawing not read yet is waited for here
 const planCache = planFile;
 const cadFile = id => { const a = roles.attachmentFile(id); if (!/\.(dwg|dxf)$/i.test(a.filename)) throw new HttpError(400, 'Only DWG / DXF drawings can be shown in 3D'); return a; };
 api.get('/files/:id/plan', wrap(async (req, res) => {
   const a = cadFile(req.params.id);
-  if (!canView(a.entity, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
+  if (!canView(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
   const f = planCache(a.id);
   if (!planReady(a)) await Promise.race([preparePlan(a), new Promise(ok => setTimeout(ok, 120000))]);
   if (!planReady(a)) throw new HttpError(404, 'Not converted yet');
@@ -1170,7 +1181,7 @@ api.get('/files/:id/plan', wrap(async (req, res) => {
 }));
 api.put('/files/:id/plan', express.json({ limit: '60mb' }), wrap(req => {
   const a = cadFile(req.params.id);
-  if (!canView(a.entity, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
+  if (!canView(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
   const p = req.body;
   if (!p || p.version !== 1 || typeof p.layers !== 'object' || !Array.isArray(p.texts)) throw new HttpError(400, 'Not a plan');
   fs.mkdirSync(path.dirname(planCache(a.id)), { recursive: true });
@@ -1203,12 +1214,12 @@ const cleanFinishes = body => {
 };
 api.get('/files/:id/finishes', wrap(req => {
   const a = cadFile(req.params.id);
-  if (!canView(a.entity, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
+  if (!canView(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
   try { return { finishes: JSON.parse(fs.readFileSync(finishFile(a.id), 'utf8')) }; } catch { return { finishes: {} }; }
 }));
 api.put('/files/:id/finishes', express.json({ limit: '500kb' }), wrap(req => {
   const a = cadFile(req.params.id);
-  if (!canWrite(a.entity, req.user.role)) throw new HttpError(403, 'You cannot change this record');
+  if (!canWrite(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You cannot change this record');
   fs.mkdirSync(path.dirname(finishFile(a.id)), { recursive: true });
   fs.writeFileSync(finishFile(a.id), JSON.stringify(cleanFinishes(req.body?.finishes)));
   return { ok: true };
@@ -1216,7 +1227,7 @@ api.put('/files/:id/finishes', express.json({ limit: '500kb' }), wrap(req => {
 // which record a drawing belongs to (the 3D viewer offers to send OT sizes to that enquiry)
 api.get('/files/:id/meta', wrap(req => {
   const a = roles.attachmentFile(req.params.id);
-  if (!canView(a.entity, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
+  if (!canView(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
   // the name the 3D, the tour and the film show: the hospital on the enquiry form, else its client; a project's name
   let place = null;
   try {
@@ -1224,10 +1235,10 @@ api.get('/files/:id/meta', wrap(req => {
     else if (a.entity === 'projects') place = db.prepare('SELECT name FROM projects WHERE id = ?').get(a.record_id)?.name || null;
     else if (a.entity === 'material_approvals') place = db.prepare('SELECT p.name FROM material_approvals m JOIN projects p ON p.id = m.project_id WHERE m.id = ?').get(a.record_id)?.name || null;
   } catch { place = null; }
-  return { id: a.id, entity: a.entity, record_id: a.record_id, filename: a.filename, place: place ? String(place).trim() : null, canWrite: canWrite(a.entity, req.user.role) };
+  return { id: a.id, entity: a.entity, record_id: a.record_id, filename: a.filename, place: place ? String(place).trim() : null, canWrite: canWrite(a.entity, req.user.role) || designFile(a, req.user.role), design: designFile(a, req.user.role) };
 }));
 // OT names and sizes read from a CAD drawing → the enquiry's detailed requirement form (same name = updated, new = added)
-api.post('/enquiries/:id/brief-rooms', need('enquiries'), express.json({ limit: '200kb' }), wrap(req => {
+api.post('/enquiries/:id/brief-rooms', (req, res, next) => (canWrite('enquiries', req.user.role) || hasFunction(req.user.role, 'design_desk') ? next() : res.status(403).json({ error: 'You do not have permission for this action' })), express.json({ limit: '200kb' }), wrap(req => {
   const e = db.prepare('SELECT id FROM enquiries WHERE id = ?').get(Number(req.params.id));
   if (!e) throw new HttpError(404, 'Enquiry not found');
   const incoming = (Array.isArray(req.body?.rooms) ? req.body.rooms : []).slice(0, 30)
@@ -1252,7 +1263,8 @@ api.post('/enquiries/:id/brief-rooms', need('enquiries'), express.json({ limit: 
   }
   db.prepare("UPDATE design_briefs SET data = ?, updated_at = datetime('now','localtime') WHERE id = ?").run(JSON.stringify(cleanBrief(data)), b.id);
   audit(req.user.name, 'enquiries', e.id, 'drawing sizes', `${added} OT(s) added, ${updated} updated from a CAD drawing`);
-  return { added, updated, token };
+  const desk = designDesk.mergeRooms(e.id, incoming, req.user, 'drawing');
+  return { added, updated, token, desk };
 }));
 api.delete('/files/:id', wrap(req => {
   const a = roles.attachmentFile(req.params.id);

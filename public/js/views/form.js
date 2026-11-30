@@ -481,6 +481,7 @@ function actionsFor(entity, row, reload, ctx = {}) {
       if (can('enquiries')) A.push(h('button.btn', { onclick: () => profileDialog(row, reload).catch(fail) }, '🧭 Client profile questionnaire'));
       A.push(h('a.btn', { href: `#/print/techsheet/${id}`, target: '_blank' }, '📄 Techno-commercial sheet'));
       A.push(h('button.btn', { title: 'Show the DWG / DXF drawing of this enquiry in 3D', onclick: busy(() => open3d(id).catch(fail)) }, '🧊 3D CAD drawing'));
+      A.push(h('a.btn', { href: `#/design-desk/${id}`, title: 'Design team: rooms, air and heat load, then to the quotation' }, '📐 Design Desk'));
       if (!row.customer_id && can('customers') && row.hospital_name) {
         A.push(h('button.btn', { onclick: go(async () => {
           const c = await api('/customers', { method: 'POST', body: { name: row.hospital_name, place: row.place, state: row.state || undefined, pincode: row.pin_code || undefined, contact_person: row.client_name, phone: row.client_phone } });

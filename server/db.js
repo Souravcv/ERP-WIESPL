@@ -86,6 +86,9 @@ export function migrate() {
     CREATE TABLE IF NOT EXISTS design_briefs (
       id INTEGER PRIMARY KEY, token TEXT UNIQUE NOT NULL, enquiry_id INTEGER NOT NULL, data TEXT, created_at TEXT DEFAULT (datetime('now','localtime')),
       updated_at TEXT, submitted_at TEXT, submitted_by TEXT);
+    CREATE TABLE IF NOT EXISTS design_desks (
+      id INTEGER PRIMARY KEY, enquiry_id INTEGER UNIQUE NOT NULL, status TEXT, engineer TEXT, rooms TEXT, notes TEXT, quotation_id INTEGER,
+      created_at TEXT, updated_at TEXT, updated_by TEXT, sent_at TEXT, sent_by TEXT);
   `);
   // Import batches remember their batch id (to replace an earlier Smart Store import with a newer workbook).
   if (!columnsOf('import_batches').has('batch')) db.exec('ALTER TABLE import_batches ADD COLUMN batch TEXT');
