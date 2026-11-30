@@ -72,6 +72,14 @@ export function places(user) {
 }
 
 // One place: its inventory item by item and the slips behind it.
+// Balance per item held by a place (received − returned − moved on − used), for server-side checks.
+export function heldBy(place) {
+  const sign = { in: 1, back: -1, out: -1, used: -1 };
+  const m = new Map();
+  for (const f of flows()) if (f.place === place && sign[f.kind]) m.set(f.item_id, r3((m.get(f.item_id) || 0) + sign[f.kind] * Number(f.qty || 0)));
+  return m;
+}
+
 export function placeDetail(place, user) {
   mayView(user);
   const prices = hasFunction(user.role, 'see_stock_value');

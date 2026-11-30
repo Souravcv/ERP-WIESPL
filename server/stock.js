@@ -585,6 +585,15 @@ export function deleteMoves(ids, user) {
       if (i >= 0) po.lines[i].received = round2(Math.max(0, (Number(po.lines[i].received) || 0) - Number(m.qty)));
     }
     for (const m of moves) deleteRow('stock_moves', m.id, user);
+    // A production entry whose "made" lines are all deleted is no longer in stock: it goes back to Draft (and its
+    // "kept in production" lines go too), so the output report and the stock agree. It can be corrected and posted again.
+    for (const no of new Set(moves.filter(m => m.type === 'PRODUCED' && m.doc_no).map(m => m.doc_no))) {
+      const pe = db.prepare("SELECT id FROM production_entries WHERE entry_no = ? AND status = 'Posted'").get(no);
+      if (!pe || db.prepare("SELECT 1 FROM stock_moves WHERE type = 'PRODUCED' AND doc_no = ?").get(no)) continue;
+      for (const t of db.prepare("SELECT id FROM stock_moves WHERE type = 'TRANSFER' AND doc_no = ? AND purpose LIKE 'Finished goods made%'").all(no)) deleteRow('stock_moves', t.id, user);
+      updateRow('production_entries', pe.id, { status: 'Draft', posted_by: null }, user, { system: true });
+      audit(user.name, 'production_entries', pe.id, 'back to draft', `its stock lines were deleted (${no})`);
+    }
     for (const po of pos.values()) {
       const patch = { lines: po.lines };
       if (['Approved', 'Sent', 'Partially Received', 'Closed'].includes(po.status)) patch.status = fullyIn(po) ? 'Closed' : anyIn(po) ? 'Partially Received' : 'Approved';

@@ -2,7 +2,8 @@
 import ExcelJS from 'exceljs';
 import { db, tx, audit, nextSeq } from './db.js';
 import { insertRow, updateRow, getRow, HttpError } from './crud.js';
-import { stockEntry } from './stock.js';
+import { stockEntry, stockOf } from './stock.js';
+import { heldBy } from './deptstore.js';
 import { saveAttachment } from './roles.js';
 import { hasFunction } from '../public/js/schema.js';
 import { qtyFromText } from './hooks.js';
@@ -279,8 +280,22 @@ export function dispatchChallan(id, body, user) {
   }
   return tx(() => {
     const stockLines = lines.filter(l => l.item_id).map(l => ({ item_id: l.item_id, qty: Number(l.qty), remark: l.remark || '' }));
-    let stockDoc = null;
+    let stockDoc = null, fromProduction = null;
     if (stockLines.length) {
+      // Finished goods stay with Production after they are made (27 Nov 2026): what the main store does not have but
+      // Production holds comes back to the store first, on this challan, so the store never has to undo transfers.
+      const want = new Map();
+      for (const l of stockLines) want.set(Number(l.item_id), (want.get(Number(l.item_id)) || 0) + l.qty);
+      const fg = new Set(db.prepare("SELECT id FROM items WHERE category = 'Finished Goods'").all().map(r => r.id));
+      const held = heldBy('Production');
+      const bring = [];
+      for (const [itemId, q] of want) {
+        if (!fg.has(itemId)) continue;
+        const take = Math.min(q - Math.max(0, stockOf(itemId)), held.get(itemId) || 0);
+        if (take > 1e-9) bring.push({ item_id: itemId, qty: Math.round(take * 1000) / 1000, remark: `for challan ${ch.challan_no}` });
+      }
+      if (bring.length) fromProduction = stockEntry({ type: 'RETURN', date: ch.date, project_id: ch.project_id, issued_to: 'Production', lines: bring,
+        reason: 'Transferred back to store from Production', purpose: `Finished goods from Production for challan ${ch.challan_no}` }, user);
       stockDoc = stockEntry({
         type: 'OUTWARD', date: ch.date, doc_no: ch.challan_no, project_id: ch.project_id, issued_to: firstLine(ch.ship_to) || ch.project_id_label,
         purpose: `Delivery challan ${ch.challan_no}`, lines: stockLines,
@@ -290,7 +305,7 @@ export function dispatchChallan(id, body, user) {
     updateRow('challans', id, { ...(overrunOk ? { overrun_ok: overrunOk } : {}), status: 'Dispatched', issue_no: stockDoc?.doc_no || null, issue_type: stockDoc ? 'OUTWARD' : null, dispatched_by: `${user.name} (${new Date().toLocaleString('sv-SE').slice(0, 16)})` }, user, { system: true });
     const posted = getRow('challans', id);
     tellChecker(posted, user);
-    return { ...posted, stock_lines: stockLines.length, stock_doc: stockDoc?.doc_no || null };
+    return { ...posted, stock_lines: stockLines.length, stock_doc: stockDoc?.doc_no || null, from_production: fromProduction?.doc_no || null };
   });
 }
 
