@@ -7,6 +7,38 @@ import { notify } from './notify.js';
 import { canView, canWrite, hasFunction } from '../public/js/schema.js';
 import { designRoom, quotationRoom, rulesOf, ROOM_TYPES } from '../public/js/designcalc.js';
 import { quotationFromEnquiry } from './workflows.js';
+import { saveAttachment } from './roles.js';
+
+// The client's drawing is raw (his view of the building). The designer downloads it, marks WIESPL's scope in AutoCAD
+// and uploads it back here as a scope drawing: Rev 1, Rev 2 … (the note on the file says which). Sizes, 3D and the
+// quotation follow the latest scope revision; the client's drawings stay for reference.
+export const SCOPE = /^WIESPL scope Rev (\d+)/;
+export const isScope = note => SCOPE.test(String(note || ''));
+const fmtAt = at => String(at || '').slice(0, 10).split('-').reverse().join('/');
+export function drawingsOf(enquiryId) {
+  const all = db.prepare("SELECT id, filename, at, uploaded_by, note FROM attachments WHERE entity = 'enquiries' AND record_id = ? AND (lower(filename) LIKE '%.dwg' OR lower(filename) LIKE '%.dxf') ORDER BY id DESC").all(Number(enquiryId));
+  const scope = all.filter(a => isScope(a.note)).map(a => ({ ...a, rev: Number(a.note.match(SCOPE)[1]) })).sort((a, b) => b.rev - a.rev || b.id - a.id);
+  return { client: all.filter(a => !isScope(a.note)), scope, latest: scope[0] || null };
+}
+export const drawingLabel = (a, enquiryId) => {
+  if (!a) return null;
+  const s = isScope(a.note) ? `Scope drawing Rev ${a.note.match(SCOPE)[1]}` : 'Client drawing (raw)';
+  return `${s}: ${a.filename} (${fmtAt(a.at)})`;
+};
+export function uploadScope(enquiryId, { filename, mime }, buf, user) {
+  if (!hasFunction(user.role, 'design_desk')) throw new HttpError(403, 'Only the design team uploads the scope drawing');
+  if (!/\.(dwg|dxf)$/i.test(String(filename || ''))) throw new HttpError(400, 'Upload the AutoCAD drawing (.dwg or .dxf)');
+  const e = enquiry(enquiryId);
+  if (!e) throw new HttpError(404, 'Enquiry not found');
+  return tx(() => {
+    const rev = (drawingsOf(e.id).scope[0]?.rev || 0) + 1;
+    const saved = saveAttachment('enquiries', e.id, { filename, mime, note: `WIESPL scope Rev ${rev}` }, buf, user);
+    const d = rowOf(e.id, true);
+    db.prepare("UPDATE design_desks SET status = CASE WHEN status IN ('Waiting for design', 'Sent to quotation', 'Ready for quotation') THEN 'In design' ELSE status END, updated_at = ?, updated_by = ? WHERE id = ?").run(now(), user.name, d.id);
+    audit(user.name, 'enquiries', e.id, 'scope drawing', `Rev ${rev}: ${saved.filename}`);
+    return { ...saved, rev };
+  });
+}
 
 export const STATUSES = ['Waiting for design', 'In design', 'Ready for quotation', 'Sent to quotation'];
 const now = () => new Date().toLocaleString('sv-SE').slice(0, 19);
@@ -16,7 +48,6 @@ const mayEdit = user => hasFunction(user.role, 'design_desk');
 const needView = user => { if (!mayView(user)) throw new HttpError(403, 'No access to the Design Desk'); };
 const needEdit = user => { if (!mayEdit(user)) throw new HttpError(403, 'Only the design team (Design Desk right) changes the design'); };
 const enquiry = id => db.prepare('SELECT id, enquiry_no, hospital_name, client_name, place, state, enquiry_by, quoted_by, customer_id, status FROM enquiries WHERE id = ?').get(Number(id));
-const cadFiles = id => db.prepare("SELECT id, filename, at FROM attachments WHERE entity = 'enquiries' AND record_id = ? AND (lower(filename) LIKE '%.dwg' OR lower(filename) LIKE '%.dxf') ORDER BY id DESC").all(Number(id));
 export const rules = () => { const s = getSettings().design_rules; return { values: rulesOf(s), confirmed_by: s?.confirmed_by || null, confirmed_at: s?.confirmed_at || null }; };
 
 function rowOf(enquiryId, create = false) {
@@ -34,7 +65,8 @@ const totals = rooms => ({ rooms: rooms.length, tr: rooms.reduce((s, r) => s + (
 export function list(user) {
   needView(user);
   const rows = db.prepare(`SELECT e.id enquiry_id, e.enquiry_no, e.hospital_name, e.client_name, e.place, e.enquiry_by, d.status, d.engineer, d.updated_at, d.updated_by, d.quotation_id, d.rooms,
-      (SELECT COUNT(*) FROM attachments a WHERE a.entity = 'enquiries' AND a.record_id = e.id AND (lower(a.filename) LIKE '%.dwg' OR lower(a.filename) LIKE '%.dxf')) drawings,
+      (SELECT COUNT(*) FROM attachments a WHERE a.entity = 'enquiries' AND a.record_id = e.id AND (lower(a.filename) LIKE '%.dwg' OR lower(a.filename) LIKE '%.dxf') AND COALESCE(a.note, '') NOT LIKE 'WIESPL scope Rev %') drawings,
+      (SELECT MAX(CAST(substr(a.note, 18) AS INTEGER)) FROM attachments a WHERE a.entity = 'enquiries' AND a.record_id = e.id AND a.note LIKE 'WIESPL scope Rev %') scope_rev,
       (SELECT MAX(a.at) FROM attachments a WHERE a.entity = 'enquiries' AND a.record_id = e.id AND (lower(a.filename) LIKE '%.dwg' OR lower(a.filename) LIKE '%.dxf')) drawing_at
     FROM enquiries e LEFT JOIN design_desks d ON d.enquiry_id = e.id
     WHERE d.id IS NOT NULL OR EXISTS (SELECT 1 FROM attachments a WHERE a.entity = 'enquiries' AND a.record_id = e.id AND (lower(a.filename) LIKE '%.dwg' OR lower(a.filename) LIKE '%.dxf'))
@@ -54,7 +86,8 @@ export function get(enquiryId, user) {
   const brief = db.prepare('SELECT data FROM design_briefs WHERE enquiry_id = ?').get(e.id);
   const briefRooms = (parse(brief?.data, {}).rooms || []).filter(r => r.name && Number(r.length) > 0 && Number(r.width) > 0).length;
   return { enquiry: e, status: d.status, engineer: d.engineer || null, notes: d.notes || '', updated_at: d.updated_at || null, updated_by: d.updated_by || null,
-    sent_at: d.sent_at || null, sent_by: d.sent_by || null, quotation: q, rooms, totals: totals(rooms), drawings: cadFiles(e.id), brief_rooms: briefRooms,
+    sent_at: d.sent_at || null, sent_by: d.sent_by || null, sizes_from: d.sizes_from || null, sent_drawing: d.sent_drawing || null,
+    quotation: q, rooms, totals: totals(rooms), drawings: drawingsOf(e.id), brief_rooms: briefRooms,
     rules: R, room_types: Object.keys(ROOM_TYPES), can_edit: mayEdit(user), can_quote: mayEdit(user) || canWrite('quotations', user.role),
     engineers: db.prepare("SELECT name, role FROM users WHERE active = 1 ORDER BY name").all().filter(u => hasFunction(u.role, 'design_desk')).map(u => u.name) };
 }
@@ -96,7 +129,8 @@ export function save(enquiryId, body, user) {
 }
 
 // A drawing arrived on an enquiry: its desk starts (or goes back to waiting when a new drawing comes after a send).
-export function drawingArrived(enquiryId, filename, user) {
+export function drawingArrived(enquiryId, filename, user, note = '') {
+  if (isScope(note)) return;
   const e = enquiry(enquiryId);
   if (!e) return;
   const d = rowOf(e.id, true);
@@ -120,8 +154,8 @@ export function mergeRooms(enquiryId, incoming, user, from = 'drawing') {
     rooms.push(cleanRoom({ ...preset, ...(r.extra || {}), type, name, ...size }));
     added++;
   }
-  db.prepare('UPDATE design_desks SET rooms = ?, status = CASE WHEN status = ? THEN ? ELSE status END, updated_at = ?, updated_by = ? WHERE id = ?')
-    .run(JSON.stringify(rooms), 'Waiting for design', 'In design', now(), user.name, d.id);
+  db.prepare('UPDATE design_desks SET rooms = ?, status = CASE WHEN status = ? THEN ? ELSE status END, sizes_from = ?, updated_at = ?, updated_by = ? WHERE id = ?')
+    .run(JSON.stringify(rooms), 'Waiting for design', 'In design', `${from} · ${now().slice(0, 16)} · ${user.name}`, now(), user.name, d.id);
   if (added || updated) audit(user.name, 'enquiries', Number(enquiryId), 'design rooms', `${added} added, ${updated} updated from the ${from}`);
   return { added, updated };
 }
@@ -168,12 +202,15 @@ export function toQuotation(enquiryId, user) {
       for (const k of Object.keys(qr)) if (qr[k] === null || qr[k] === '') delete qr[k];
       if (same) { Object.assign(same, qr); updated++; } else { data.rooms.push(qr); added++; }
     }
+    const dw = drawingsOf(e.id);
+    const used = dw.latest ? drawingLabel(dw.latest) : dw.client[0] ? drawingLabel(dw.client[0]) + ' – no scope drawing uploaded' : 'no drawing';
+    data.design_ref = used;
     updateRow('quotations', q.id, { data }, user, { system: true });
-    db.prepare("UPDATE design_desks SET status = 'Sent to quotation', quotation_id = ?, sent_at = ?, sent_by = ?, updated_at = ?, updated_by = ? WHERE id = ?").run(q.id, now(), user.name, now(), user.name, d.id);
+    db.prepare("UPDATE design_desks SET status = 'Sent to quotation', quotation_id = ?, sent_at = ?, sent_by = ?, sent_drawing = ?, updated_at = ?, updated_by = ? WHERE id = ?").run(q.id, now(), user.name, used, now(), user.name, d.id);
     const qn = db.prepare('SELECT quote_no FROM quotations WHERE id = ?').get(q.id).quote_no;
     audit(user.name, 'enquiries', e.id, 'design to quotation', `${qn}: ${added} room(s) added, ${updated} updated`);
-    notify({ userNames: [e.enquiry_by, e.quoted_by].filter(Boolean), kind: 'design', title: `🧾 Design sent to quotation ${qn}: ${e.hospital_name || e.client_name || e.enquiry_no}`, body: `${added} room(s) added, ${updated} updated · by ${user.name}`, link: `#/quotation/${q.id}` }, user);
-    return { quotation_id: q.id, quote_no: qn, added, updated };
+    notify({ userNames: [e.enquiry_by, e.quoted_by].filter(Boolean), kind: 'design', title: `🧾 Design sent to quotation ${qn}: ${e.hospital_name || e.client_name || e.enquiry_no}`, body: `${added} room(s) added, ${updated} updated · ${used} · by ${user.name}`, link: `#/quotation/${q.id}` }, user);
+    return { quotation_id: q.id, quote_no: qn, added, updated, drawing: used };
   });
 }
 

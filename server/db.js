@@ -90,6 +90,7 @@ export function migrate() {
       id INTEGER PRIMARY KEY, enquiry_id INTEGER UNIQUE NOT NULL, status TEXT, engineer TEXT, rooms TEXT, notes TEXT, quotation_id INTEGER,
       created_at TEXT, updated_at TEXT, updated_by TEXT, sent_at TEXT, sent_by TEXT);
   `);
+  for (const c of ['sizes_from', 'sent_drawing']) if (!db.prepare('PRAGMA table_info(design_desks)').all().some(x => x.name === c)) db.exec(`ALTER TABLE design_desks ADD COLUMN ${c} TEXT`);
   // Import batches remember their batch id (to replace an earlier Smart Store import with a newer workbook).
   if (!columnsOf('import_batches').has('batch')) db.exec('ALTER TABLE import_batches ADD COLUMN batch TEXT');
   // Client work orders were called "BOQ" before the BOQ / bill of material module existed: BOQ-001/2026-27 → WO-001/2026-27.

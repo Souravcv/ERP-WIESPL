@@ -20,10 +20,10 @@ export async function designDeskList(root) {
     tabs.replaceChildren(...[['open', 'To do'], ...STATUS.map(s => [s, s]), ['all', 'All']].map(([k, l]) => h('button', { class: k === tab ? 'active' : '', onclick: () => { tab = k; draw(); } },
       l, ` (${d.rows.filter(r => k === 'all' || (k === 'open' ? r.status !== 'Sent to quotation' : r.status === k)).length})`)));
     out.replaceChildren(rows.length ? h('div.card.flush', h('div.table-wrap', h('table.data',
-      h('thead', h('tr', ['Enquiry', 'Hospital / client', 'Drawings', 'Status', 'Design engineer', 'Rooms', 'Total TR', 'Updated'].map(x => h('th', x)))),
+      h('thead', h('tr', ['Enquiry', 'Hospital / client', 'Client drawings', 'Scope drawing', 'Status', 'Design engineer', 'Rooms', 'Total TR', 'Updated'].map(x => h('th', x)))),
       h('tbody', rows.map(r => h('tr.clickable', { onclick: () => (location.hash = `#/design-desk/${r.enquiry_id}`) },
         h('td.nowrap', r.enquiry_no), h('td', [r.hospital_name || r.client_name, r.place].filter(Boolean).join(' · ')),
-        h('td.num', r.drawings || h('span.muted', '0')), h('td', pill(r.status), r.problems ? h('span', { style: { color: 'var(--bad)', marginLeft: '6px' }, title: 'Rooms with a design problem' }, `⚠ ${r.problems}`) : null),
+        h('td.num', r.drawings || h('span.muted', '0')), h('td', r.scope_rev ? `Rev ${r.scope_rev}` : h('span.muted', 'not yet')), h('td', pill(r.status), r.problems ? h('span', { style: { color: 'var(--bad)', marginLeft: '6px' }, title: 'Rooms with a design problem' }, `⚠ ${r.problems}`) : null),
         h('td', r.engineer || h('span.muted', 'not given')), h('td.num', r.rooms || ''), h('td.num', r.tr ? `${r.tr} TR` : ''),
         h('td.nowrap', r.updated_at ? `${fmtDate(r.updated_at.slice(0, 10))} · ${r.updated_by || ''}` : r.drawing_at ? `drawing ${fmtDate(String(r.drawing_at).slice(0, 10))}` : '')))))))
       : h('div.empty', tab === 'open' ? 'Nothing waiting for the design team 👍' : 'Nothing here'));
@@ -81,10 +81,41 @@ export async function designDeskView(root, enquiryId) {
       d.rules.confirmed_by ? null : h('div.card', { style: { borderLeft: '4px solid var(--warn)', padding: '8px 12px' } },
         '⚠ The heat-load factors are standard engineering values that the Design Head has not confirmed yet. ',
         hasFunction(state.user.role, 'design_rules') ? h('button.btn.small', { onclick: () => rulesDialog().then(r => { if (r) { R = r.values; d.rules = r; head(); draw(); } }).catch(fail) }, 'Check and confirm the design rules') : 'Ask the Design Head to confirm them (Design Desk → ⚙ Design rules).'),
-      h('div.card', { style: { padding: '10px 12px' } },
-        h('b', 'Drawings: '), d.drawings.length ? d.drawings.map(f => h('a.btn.small', { href: `#/plan3d/${f.id}?n=${encodeURIComponent(f.filename)}`, style: { marginRight: '6px' } }, `🧊 ${f.filename}`)) : h('span.muted', 'no DWG / DXF on the enquiry yet. '),
-        edit ? h('div.muted', { style: { marginTop: '6px' } }, 'Room sizes from the drawing: open it in 🧊 3D → 📐 Quantities → “Send OT sizes”. They come here by themselves (same name = size updated).') : null,
-        edit && d.brief_rooms ? h('button.btn.small', { style: { marginTop: '6px' }, onclick: busy(async () => { const r = await api(`/design-desk/${enquiryId}/from-brief`, { method: 'POST' }); toast(`${r.added} room(s) added, ${r.updated} updated from the client's form`); reload(); }) }, `📋 Take the ${d.brief_rooms} room(s) of the client's detailed form`) : null));
+      drawingsCard());
+  }
+
+  // 1 the client's raw drawing (download, mark our scope in AutoCAD) → 2 our scope drawing uploaded here (Rev 1, 2 …)
+  // → 3 sizes from the latest scope revision → 4 send to quotation (the revision used is recorded)
+  function drawingsCard() {
+    const { client, scope, latest } = d.drawings;
+    const fileRow = (f, label, isLatest) => h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', margin: '4px 0' } },
+      label ? h('b', { style: { minWidth: '64px' } }, label) : null,
+      h('span', f.filename), h('span.muted', { style: { fontSize: '12px' } }, `${fmtDate(String(f.at).slice(0, 10))} · ${f.uploaded_by || ''}`),
+      isLatest ? h('span', { style: { background: '#15803d', color: '#fff', borderRadius: '10px', padding: '0 7px', fontSize: '11.5px' } }, 'latest – use this') : null,
+      h('a.btn.small', { href: `/api/files/${f.id}`, title: 'Download to open in AutoCAD' }, '⬇ Download'),
+      h('a.btn.small', { href: `#/plan3d/${f.id}?n=${encodeURIComponent(f.filename)}`, title: 'Open in 3D; 📐 Quantities → Send OT sizes brings the room sizes here' }, '🧊 3D / sizes'));
+    const pick = h('input', { type: 'file', accept: '.dwg,.dxf', style: { display: 'none' } });
+    pick.onchange = busy(async () => {
+      const f = pick.files[0]; if (!f) return;
+      const res = await fetch(`/api/design-desk/${enquiryId}/drawing?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-file-type': f.type || 'application/octet-stream' }, body: f });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || 'Upload failed');
+      toast(`Scope drawing Rev ${j.rev} saved. Open it in 🧊 3D → 📐 Quantities → Send OT sizes to take its room sizes.`);
+      await reload();
+    });
+    const fromScope = latest && d.sizes_from && d.sizes_from.startsWith(`Scope drawing Rev ${latest.rev}:`);
+    return h('div.card', { style: { padding: '10px 12px' } },
+      h('div', { style: { fontWeight: 600, color: '#1f4e9a' } }, '1 · Client drawing (raw – the client’s own view)'),
+      client.length ? client.map(f => fileRow(f, '', false)) : h('div.muted', 'No drawing from the client yet: sales attaches it on the enquiry.'),
+      h('div', { style: { fontWeight: 600, color: '#1f4e9a', marginTop: '10px' } }, '2 · WIESPL scope drawing (marked by the design team in AutoCAD)'),
+      scope.length ? scope.map(f => fileRow(f, `Rev ${f.rev}`, f.id === latest?.id)) : h('div.muted', edit ? 'Download the client drawing, mark our scope in AutoCAD, then upload it here.' : 'Not uploaded yet.'),
+      edit ? h('div', { style: { marginTop: '6px' } }, pick, h('button.btn.small.primary', { onclick: () => pick.click() }, scope.length ? `⬆ Upload scope drawing Rev ${latest.rev + 1}` : '⬆ Upload our scope drawing (Rev 1)')) : null,
+      h('div', { style: { fontWeight: 600, color: '#1f4e9a', marginTop: '10px' } }, '3 · Room sizes'),
+      h('div', { style: { fontSize: '13px' } }, d.sizes_from ? `Last taken from ${d.sizes_from}` : 'Not taken from a drawing yet.',
+        latest && d.sizes_from && !fromScope ? h('div', { style: { color: 'var(--warn)' } }, `⚠ Not from the latest scope drawing (Rev ${latest.rev}): open Rev ${latest.rev} in 🧊 3D → 📐 Quantities → Send OT sizes.`) : null,
+        latest && !d.sizes_from ? h('div', { style: { color: 'var(--warn)' } }, `Open scope Rev ${latest.rev} in 🧊 3D → 📐 Quantities → Send OT sizes.`) : null),
+      edit && d.brief_rooms ? h('button.btn.small', { style: { marginTop: '6px' }, onclick: busy(async () => { const r = await api(`/design-desk/${enquiryId}/from-brief`, { method: 'POST' }); toast(`${r.added} room(s) added, ${r.updated} updated from the client's form`); reload(); }) }, `📋 Also take the ${d.brief_rooms} room(s) of the client's detailed form (specialty, people, equipment)`) : null,
+      d.sent_drawing ? h('div', { style: { fontSize: '13px', marginTop: '8px' } }, h('b', '4 · Sent to the quotation: '), `${d.sent_drawing} · ${d.sent_at ? fmtDate(d.sent_at.slice(0, 10)) : ''} by ${d.sent_by || ''}`) : null);
   }
 
   async function reload() { d = await api(`/design-desk/${enquiryId}`); rooms.splice(0, rooms.length, ...d.rooms.map(({ calc, ...r }) => r)); head(); draw(); }
@@ -92,11 +123,13 @@ export async function designDeskView(root, enquiryId) {
   async function toQuotation() {
     if (timer) await save();
     const ok = await modal('Send the design to the quotation?', h('div', h('p', `${rooms.length} room(s) go to the quotation's Basis of Design: sizes, air class, temperature, humidity, plenum, supply and fresh air, people, equipment, cooling (TR) and heaters.`),
+      d.drawings.latest ? h('p', `Design per WIESPL scope drawing Rev ${d.drawings.latest.rev} (${d.drawings.latest.filename}); this is recorded on the quotation.`)
+        : h('p', { style: { color: 'var(--warn)' } }, '⚠ No WIESPL scope drawing uploaded: the design would go out on the client’s raw drawing only.'),
       h('p.muted', d.quotation ? `Quotation ${d.quotation.quote_no}: rooms with the same name are updated, new ones added; nothing is removed and no price changes.` : 'No quotation yet: a draft quotation is made for this enquiry.')),
       [{ label: 'Cancel', value: false }, { label: 'Send to quotation', cls: 'primary', value: true }]);
     if (!ok) return;
     const r = await api(`/design-desk/${enquiryId}/to-quotation`, { method: 'POST' });
-    toast(`Quotation ${r.quote_no}: ${r.added} room(s) added, ${r.updated} updated`);
+    toast(`Quotation ${r.quote_no}: ${r.added} room(s) added, ${r.updated} updated · ${r.drawing}`);
     reload();
   }
 

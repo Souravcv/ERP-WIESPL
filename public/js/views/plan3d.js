@@ -554,7 +554,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       rooms.push({ name: count[o.name] > 1 ? `${o.name} (${count[o.name]})` : o.name, length: w * FT, width: d * FT, height: wallH * FT, wall: BRIEF_NAMES.wall[f.wall], wall_colour: f.wall_colour, floor_type: BRIEF_NAMES.floor_type[f.floor_type], floor_main: f.floor_main, floor_border: f.floor_border, door: BRIEF_NAMES.door[f.door] });
     }
     if (!rooms.length) { toast('Choose the finishes of at least one OT first'); return; }
-    const r = await api(`/enquiries/${meta.record_id}/brief-rooms`, { method: 'POST', body: { rooms } });
+    const r = await api(`/enquiries/${meta.record_id}/brief-rooms`, { method: 'POST', body: { file_id: meta.id, rooms } });
     toast(`Detailed form: ${r.added} OT(s) added, ${r.updated} updated`);
   }
   // the top of the side panel: every OT of the drawing with its 3D button, and what was chosen for it

@@ -318,6 +318,7 @@ function designDoc(d, s) {
     h('table', { style: { fontSize: '11.5px' } }, h('tbody',
       h('tr', h('th', 'Hospital'), h('td', e.hospital_name || e.client_name || ''), h('th', 'Enquiry'), h('td', e.enquiry_no)),
       h('tr', h('th', 'Place'), h('td', [e.place, e.state].filter(Boolean).join(', ')), h('th', 'Date'), h('td', fmtDate(new Date().toLocaleString('sv-SE').slice(0, 10)))),
+      h('tr', h('th', 'Drawing'), h('td', { colspan: 3 }, d.drawings.latest ? `WIESPL scope drawing Rev ${d.drawings.latest.rev}: ${d.drawings.latest.filename} (${fmtDate(String(d.drawings.latest.at).slice(0, 10))})` : 'Client drawing (raw) – no WIESPL scope drawing yet')),
       h('tr', h('th', 'Designed by'), h('td', d.engineer || d.updated_by || ''), h('th', 'Total'), h('td', h('b', `${all.reduce((t, c) => t + c.tr, 0)} TR · ${fmt(all.reduce((t, c) => t + c.cfm, 0))} cfm supply · ${fmt(all.reduce((t, c) => t + c.fresh_cfm, 0))} cfm fresh air`))))),
     chunks.map(table),
     d.notes ? h('div', { style: { marginTop: '8px', whiteSpace: 'pre-wrap' } }, h('b', 'Design notes: '), d.notes) : null,

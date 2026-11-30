@@ -1146,7 +1146,7 @@ api.post('/attachments/:entity/:id', express.raw({ type: () => true, limit: '200
   if (req.params.entity === 'service_reports' && db.prepare('SELECT status FROM service_reports WHERE id = ?').get(Number(req.params.id))?.status === 'Completed') throw new HttpError(409, 'This service report is signed: its photos cannot change');
   const saved = roles.saveAttachment(req.params.entity, req.params.id, { filename: req.query.name, mime: req.headers['x-file-type'], note: req.query.note }, req.body, req.user);
   if (isCad(saved.filename)) preparePlan(roles.attachmentFile(saved.id)); // ready before anyone opens it in 3D
-  if (isCad(saved.filename) && req.params.entity === 'enquiries') { try { designDesk.drawingArrived(req.params.id, saved.filename, req.user); } catch (e) { console.error('design desk', e.message); } }
+  if (isCad(saved.filename) && req.params.entity === 'enquiries') { try { designDesk.drawingArrived(req.params.id, saved.filename, req.user, req.query.note); } catch (e) { console.error('design desk', e.message); } }
   return saved;
 }));
 const fileVisible = (a, role) => (a.entity.startsWith('journey:') ? journey.canSeeRole(role)
@@ -1167,6 +1167,11 @@ api.put('/design-desk/rules', wrap(req => designDesk.saveRules(req.body, req.use
 api.get('/design-desk/:id', wrap(req => designDesk.get(req.params.id, req.user)));
 api.put('/design-desk/:id', wrap(req => designDesk.save(req.params.id, req.body, req.user)));
 api.post('/design-desk/:id/from-brief', wrap(req => designDesk.fromBrief(req.params.id, req.user)));
+api.post('/design-desk/:id/drawing', express.raw({ type: () => true, limit: '200mb' }), wrap(req => {
+  const saved = designDesk.uploadScope(req.params.id, { filename: req.query.name, mime: req.headers['x-file-type'] }, req.body, req.user);
+  preparePlan(roles.attachmentFile(saved.id)); // the 3D is ready before anyone opens it
+  return saved;
+}));
 api.post('/design-desk/:id/to-quotation', wrap(req => designDesk.toQuotation(req.params.id, req.user)));
 // 3D plan of a CAD drawing: read on the server at upload (plans.js); a drawing not read yet is waited for here
 const planCache = planFile;
@@ -1263,7 +1268,8 @@ api.post('/enquiries/:id/brief-rooms', (req, res, next) => (canWrite('enquiries'
   }
   db.prepare("UPDATE design_briefs SET data = ?, updated_at = datetime('now','localtime') WHERE id = ?").run(JSON.stringify(cleanBrief(data)), b.id);
   audit(req.user.name, 'enquiries', e.id, 'drawing sizes', `${added} OT(s) added, ${updated} updated from a CAD drawing`);
-  const desk = designDesk.mergeRooms(e.id, incoming, req.user, 'drawing');
+  const src = Number(req.body?.file_id) ? db.prepare("SELECT id, filename, at, note FROM attachments WHERE id = ? AND entity = 'enquiries' AND record_id = ?").get(Number(req.body.file_id), e.id) : null;
+  const desk = designDesk.mergeRooms(e.id, incoming, req.user, src ? designDesk.drawingLabel(src) : 'a drawing');
   return { added, updated, token, desk };
 }));
 api.delete('/files/:id', wrap(req => {

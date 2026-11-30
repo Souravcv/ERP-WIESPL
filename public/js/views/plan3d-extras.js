@@ -127,7 +127,7 @@ export async function quantitiesDialog({ rooms, layers, heightM, meta }) {
     // the same name on two floors of one sheet ("OPERATION THEATER 01" twice) becomes "… (2)" so neither overwrites the other
     const count = {};
     const named = ots.map(o => { count[o.name] = (count[o.name] || 0) + 1; return { ...o, name: count[o.name] > 1 ? `${o.name} (${count[o.name]})` : o.name }; });
-    const r = await api(`/enquiries/${meta.record_id}/brief-rooms`, { method: 'POST', body: { rooms: named.map(o => ({ name: o.name, length: ft(o.w), width: ft(o.d), height: ft(H) })) } });
+    const r = await api(`/enquiries/${meta.record_id}/brief-rooms`, { method: 'POST', body: { file_id: meta.id, rooms: named.map(o => ({ name: o.name, length: ft(o.w), width: ft(o.d), height: ft(H) })) } });
     toast(`Detailed form: ${r.added} OT(s) added, ${r.updated} updated${r.desk ? ` · Design Desk: ${r.desk.added} added, ${r.desk.updated} updated` : ''}`);
     sent.replaceChildren(h('a.btn.small', { href: `brief.html?t=${encodeURIComponent(r.token)}`, target: '_blank', rel: 'noopener' }, '📋 Open the detailed form'));
   };
