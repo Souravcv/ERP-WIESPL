@@ -292,6 +292,19 @@ function costingDoc(cs, sell, c, s) {
 // ---------------------------------------------------------------- WIESPL purchase order (format WIESPL/PUR./02/R0)
 const plainName = s => String(s || '').replace(/\s*\(\d{4}-\d{2}-\d{2}[^)]*\)\s*$/, '').replace(/\s*\(auto\)$/, '');
 // Design Desk sheet: the Basis of Design with the air and heat-load figures, room by room (columns), for the client / sales.
+// Minutes of a project meeting (approved by the chair): who was there, the minutes, the points given as tasks.
+function meetingDoc(m, s) {
+  const p = m.project;
+  const pts = m.points.filter(x => x.status === 'Open');
+  return page(companyHead(s, 'MINUTES OF MEETING'),
+    grid([['Meeting', m.title], ['Project', p ? `${p.project_no || p.code || ''} ${p.name}` : '-'], ['Date', fmtDate(String(m.started_at || m.due_date || '').slice(0, 10))],
+      ['Time', `${String(m.started_at || '').slice(11, 16)} – ${String(m.ended_at || '').slice(11, 16)}`], ['Chair', m.chair || ''], ['Approved', `${m.approved_by || ''} ${m.approved_at || ''}`]]),
+    h('p', { style: { fontSize: '12px' } }, h('b', 'Present: '), m.attendees.map(a => `${a.name}${a.department ? ` (${a.department})` : ''}${a.remote ? ' – by phone' : ''}`).join(', ')),
+    h('div', { style: { whiteSpace: 'pre-wrap', fontSize: '12.5px', margin: '8px 0' } }, m.minutes || ''),
+    pts.length ? h('table', { style: { fontSize: '11.5px', marginTop: '8px' } }, h('thead', h('tr', ['#', 'Point to fix', 'Department', 'Responsible', 'Due', 'Priority', 'Task'].map(x => h('th', x)))),
+      h('tbody', pts.map((x, i) => h('tr', h('td', i + 1), h('td', x.what), h('td', x.department || ''), h('td', x.owner || ''), h('td', fmtDate(x.due_date)), h('td', x.priority || ''), h('td', x.task_no || ''))))) : null);
+}
+
 function designDoc(d, s) {
   const R = d.rules.values, e = d.enquiry;
   const rooms = d.rooms.map(({ calc, ...r }) => ({ r, c: designRoom(r, R) }));
@@ -662,6 +675,9 @@ export async function printView(root, kind, id) {
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '8px' } }, pics.map(p => h('figure', { style: { margin: 0, breakInside: 'avoid' } },
         h('img', { src: `/api/files/${p.id}?inline=1`, style: { width: '100%', maxHeight: '300px', objectFit: 'contain', border: '1px solid #999' } }),
         h('figcaption', { style: { fontSize: '11px', textAlign: 'center' } }, [p.note === 'Before' ? 'Before work' : p.note === 'After' ? 'After work' : p.note, p.at ? fmtDate(String(p.at).slice(0, 10)) : ''].filter(Boolean).join(' · ')))))));
+  } else if (kind === 'meeting') {
+    const m = await api(`/meetings/${id}`);
+    title = `Minutes ${m.title}`; doc = meetingDoc(m, s);
   } else if (kind === 'design') {
     const d = await api(`/design-desk/${id}`);
     title = `Design ${d.enquiry.enquiry_no} ${d.enquiry.hospital_name || ''}`; doc = designDoc(d, s);

@@ -913,3 +913,26 @@ export async function transcribe(buf) {
   if (!r.ok) throw new HttpError(502, `Speech server error ${r.status}`);
   const j = await r.json(); return { text: String(j.text || '').trim() };
 }
+
+// Speech to text with the time of each phrase (meetings): { segments: [{ start, end, text }] } in seconds from the
+// start of the piece. A speech server that gives no times returns the whole piece as one segment.
+export async function transcribeTimed(buf) {
+  const { whisper } = aiConfig();
+  if (!whisper) throw new HttpError(400, 'Voice is not set up: add the speech server address in Settings → AI Assistant');
+  const form = new FormData(); form.append('file', new Blob([buf], { type: 'audio/wav' }), 'meeting.wav'); form.append('response_format', 'verbose_json');
+  let r; try { r = await fetch(whisper + '/inference', { method: 'POST', body: form, signal: AbortSignal.timeout(180000) }); } catch { throw new HttpError(503, `The speech server is not reachable at ${whisper}`); }
+  if (!r.ok) throw new HttpError(502, `Speech server error ${r.status}`);
+  const j = await r.json();
+  const segs = (j.segments || j.transcription || []).map(s => ({ start: Number(s.start ?? (s.offsets?.from ?? 0) / 1000), end: Number(s.end ?? (s.offsets?.to ?? 0) / 1000), text: String(s.text || '').trim() })).filter(s => s.text);
+  return { segments: segs.length ? segs : (String(j.text || '').trim() ? [{ start: 0, end: null, text: String(j.text).trim() }] : []) };
+}
+// One reply from the chat model, not streamed (meeting minutes).
+export async function complete(messages, maxTokens = 900) {
+  const cfg = aiConfig();
+  if (isOllama()) {
+    const j = await (await post(cfg.url, '/api/chat', { model: cfg.model, messages, stream: false, options: { temperature: 0.2, num_ctx: 8192, num_predict: maxTokens } }, AbortSignal.timeout(600000))).json();
+    return String(j.message?.content || '');
+  }
+  const j = await (await post(cfg.url, '/v1/chat/completions', { messages, stream: false, temperature: 0.2, max_tokens: maxTokens }, AbortSignal.timeout(600000))).json();
+  return String(j.choices?.[0]?.message?.content || '');
+}

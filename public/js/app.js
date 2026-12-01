@@ -29,7 +29,7 @@ const EXTRA_LINKS = {
   Purchase: [['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock'], ['#/materials', '📦', 'Material Tracker (needed by / promised)', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO Tracker', 'purchase_orders'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/vendor-performance', '🏅', 'Vendor Performance & Approved List', 'vendors'], ['#/project-analysis', '📈', 'Project Analysis', 'projects'],
     ['#/payables', '💼', 'Payables & Vendor Ledger', 'vendor_payments'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'vendor_payments']],
   Sales: [['#/receivables', '📒', 'Receivables & Customer Statement', 'invoices'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'payments']],
-  Projects: [['#/journey', '🧭', 'Order Journey (enquiry → handover)', 'fn:screen_journey'], ['#/planner', '📅', 'Project Planner (Gantt)', 'schedule_activities'], ['#/site-material', '🧾', 'Site Material (sent · used · returned · lost)', 'projects'], ['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock']],
+  Projects: [['#/meetings', '🗣️', 'Project Meetings (recorded minutes → tasks)', 'projects'], ['#/journey', '🧭', 'Order Journey (enquiry → handover)', 'fn:screen_journey'], ['#/planner', '📅', 'Project Planner (Gantt)', 'schedule_activities'], ['#/site-material', '🧾', 'Site Material (sent · used · returned · lost)', 'projects'], ['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock']],
   Service: [['#/service', '📊', 'Service Dashboard', 'service_tickets']],
   HR: [['#/hr', '👥', 'HR & Attendance Dashboard', 'attendance']],
   Production: [['#/lots?tab=iqc', '🔍', 'IQC – incoming inspection (GRN)', 'fn:iqc_inspect'], ['#/production/orders', '🏭', 'Production Dashboard (plan & daily review)', 'production_orders'], ['#/production/daily', '📅', 'Finished Goods Output (daily)', 'production_entries'], ['#/production/stock', '📦', 'Production Stock (finished goods held)', 'production_entries'], ['#/project-qc', '✅', 'Project QC', 'project_qc']],
@@ -188,6 +188,7 @@ async function route() {
       case 'receivables': { const { receivablesView } = await import('./views/receivables.js'); await receivablesView(view, a || 'ageing', b); break; }
       case 'bank-reco': { const { bankRecoView } = await import('./views/bankreco.js'); await bankRecoView(view); break; }
       case 'panels': { const { panelsView } = await import('./views/panels.js'); await panelsView(view); break; }
+      case 'meetings': { const m = await import('./views/meetings.js'); await (a ? m.meetingView(view, a) : m.meetingsList(view)); break; }
       case 'design-desk': { const m = await import('./views/designdesk.js'); await (a ? m.designDeskView(view, a) : m.designDeskList(view)); break; }
       case 'plan3d': { const { plan3dView } = await import('./views/plan3d.js'); await plan3dView(view, a); break; }
       case 'search': await searchView(view, decodeURIComponent(a || '')); break;

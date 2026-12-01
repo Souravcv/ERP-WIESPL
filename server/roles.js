@@ -284,6 +284,14 @@ export function seedRoles() {
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('roles_site_material_v1', '\"1\"')").run();
   }
+  // Project meetings (once, 1 Dec 2026): built-in roles get the right to start and chair meetings.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_meetings_v1'").get()) {
+    for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {
+      const p = parse(r.perms);
+      if (r.builtin && (DEFAULT_FUNCTIONS[r.name] || []).includes('meeting_run')) db.prepare('UPDATE roles SET perms = ? WHERE name = ?').run(JSON.stringify({ ...p, functions: [...new Set([...(p.functions || []), 'meeting_run'])] }), r.name);
+    }
+    db.prepare("INSERT INTO settings (key, value) VALUES ('roles_meetings_v1', ?)").run(JSON.stringify('1'));
+  }
   // Design Desk (once, 30 Nov 2026): built-in roles get their default design rights.
   if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_design_desk_v1'").get()) {
     for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {

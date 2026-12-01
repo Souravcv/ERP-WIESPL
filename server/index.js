@@ -47,6 +47,7 @@ import * as ai from './ai.js';
 import * as enq from './enquiries.js';
 import * as perf from './performance.js';
 import * as overtime from './overtime.js';
+import * as meetings from './meetings.js';
 import * as journey from './journey.js';
 import * as materials from './materials.js';
 import * as projectStore from './projectstore.js';
@@ -773,6 +774,22 @@ api.get('/production/daily', wrap(req => { prodView(req); return sf.dailyOutput(
 // Production planning & daily review.
 const planView = req => { if (!canView('production_orders', req.user.role)) throw new HttpError(403, 'No access to production orders'); };
 // Worker performance and Daily Team Work (what each person sees is decided in performance.js).
+// project meetings: pending per project, live recording, points to fix, minutes → tasks
+api.get('/meetings', wrap(req => meetings.list(req.user, req.query)));
+api.post('/meetings', wrap(req => meetings.create(req.body, req.user)));
+api.get('/meetings/:id', wrap(req => meetings.get(req.params.id, req.user)));
+api.post('/meetings/:id/start', wrap(req => meetings.start(req.params.id, req.body, req.user)));
+api.post('/meetings/:id/join', wrap(req => meetings.join(req.params.id, req.body, req.user)));
+api.post('/meetings/:id/levels', wrap(req => meetings.levels(req.params.id, req.body, req.user)));
+api.post('/meetings/:id/piece', express.raw({ type: () => true, limit: '20mb' }), wrap(req => meetings.piece(req.params.id, req.query, req.body, req.user)));
+api.post('/meetings/:id/transcribe', wrap(req => meetings.retranscribe(req.params.id, req.user)));
+api.post('/meetings/:id/points', wrap(req => meetings.savePoint(req.params.id, req.body, req.user)));
+api.delete('/meetings/:id/points/:pid', wrap(req => meetings.removePoint(req.params.id, req.params.pid, req.user)));
+api.post('/meetings/:id/end', wrap(req => meetings.end(req.params.id, req.user)));
+api.put('/meetings/:id/minutes', wrap(req => meetings.saveMinutes(req.params.id, req.body, req.user)));
+api.post('/meetings/:id/redraft', wrap(req => meetings.redraft(req.params.id, req.user)));
+api.post('/meetings/:id/approve', wrap(req => meetings.approve(req.params.id, req.user)));
+api.post('/meetings/:id/cancel', wrap(req => meetings.cancel(req.params.id, req.user)));
 api.get('/performance', wrap(req => perf.report(req.user, req.query)));
 api.get('/performance/ot-rules', wrap(req => overtime.getRules(req.user)));
 api.put('/performance/ot-rules', wrap(req => overtime.saveRules(req.user, req.body)));
@@ -1456,6 +1473,7 @@ wf.migratePoSteps();
 iqc.seedRouting();
 iqc.seedChecks();
 perf.migrateDepartments();
+meetings.migrate();
 hr.repairLeaveApprovals();
 sf.migrateProductionLines();
 loginlog.migrateLoginLog();
