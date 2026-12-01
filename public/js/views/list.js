@@ -1,4 +1,4 @@
-import { h, api, state, display, fail, download, toast, confirmBox, clearRefCache, busy, modal, setHashQuery } from '../ui.js';
+import { h, api, state, display, fail, download, toast, confirmBox, clearRefCache, busy, modal, setHashQuery, firstUseHint } from '../ui.js';
 import { ENTITIES, fieldMap, canWrite, canDelete } from '../schema.js';
 import { inr } from '../calc.js';
 
@@ -9,6 +9,19 @@ export const recordHref = (entity, id) => (ENTITIES[entity].editor === 'quotatio
 const IMPORTABLE = { vendors: 'vendors', items: 'items', projects: 'projects', purchase_orders: 'purchase_orders', requisitions: 'requisitions', stock_moves: 'items', enquiries: 'enquiries' };
 
 const NUMERIC = ['money', 'number'];
+
+// One-tap filters on the busy lists (UI slice 4): what is waiting or late, with how many.
+const todayIso = () => new Date().toLocaleString('sv-SE').slice(0, 10);
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return d.toLocaleString('sv-SE').slice(0, 10); };
+const QUICK = {
+  requisitions: [['waiting', '⏳ Waiting for approval', r => r.status === 'Submitted'],
+    ['late', '⚠ Needed-by passed', r => r.required_by && r.required_by < todayIso() && !['Converted to PO', 'Cancelled', 'Rejected', 'Closed'].includes(r.status)]],
+  purchase_orders: [['waiting', '⏳ Waiting for approval', r => r.status === 'Pending Approval'],
+    ['late', '⚠ Delivery late', r => r.delivery_date && r.delivery_date < todayIso() && ['Approved', 'Partially Received'].includes(r.status)]],
+  challans: [['unconfirmed', '🚚 Not confirmed by site', r => r.status === 'Dispatched'], ['late', '⚠ Not confirmed 3+ days', r => r.status === 'Dispatched' && r.date && r.date <= daysAgo(3)]],
+  material_requests: [['open', '📦 Still open', r => ['Submitted', 'Sent to Purchase', 'Partly Issued'].includes(r.status)]],
+  enquiries: [['followup', '📞 Follow-up due', r => r.next_followup && r.next_followup <= todayIso() && !['Won', 'Lost', 'Regret'].includes(r.status)]],
+};
 
 // `selected` (a Set of ids) adds tick boxes, e.g. to delete several records at once.
 export function table(entity, rows, { columns, pageSize = 50, totals = true, selected = null, onSelect } = {}) {
@@ -173,7 +186,8 @@ export async function listView(root, entity) {
   const keepInHash = () => {
     if (location.hash.split('?')[0] !== `#/list/${entity}`) return;
     const p = new URLSearchParams(query());
-    for (const [k, v] of params) if (!fm[k] && !['q', 'from', 'to', 'status', 't'].includes(k) && !p.has(k)) p.set(k, v);
+    for (const [k, v] of params) if (!fm[k] && !['q', 'from', 'to', 'status', 't', 'quick'].includes(k) && !p.has(k)) p.set(k, v);
+    if (typeof quick === 'string' && quick) p.set('quick', quick);
     setHashQuery(p.toString());
   };
   async function load() {
@@ -182,12 +196,26 @@ export async function listView(root, entity) {
       let rows = await api(`/${entity}?${query()}`);
       // e.g. old imported POs: only listed (and totalled) when that status is chosen
       if (ent.hiddenStatus && !statusSel?.value) rows = rows.filter(r => r[ent.statusField] !== ent.hiddenStatus);
+      drawQuick(rows);
+      const qk = (QUICK[entity] || []).find(x => x[0] === quick);
+      if (qk) rows = rows.filter(qk[2]);
       for (const id of selected || []) if (!rows.some(r => r.id === id)) selected.delete(id);
       body.replaceChildren(table(entity, rows, { selected, onSelect: syncDel }));
       syncDel();
     } catch (e) { fail(e); }
   }
   const reload = () => { clearTimeout(timer); timer = setTimeout(load, 250); };
+  // one-tap filters: kept in the address (?quick=…), counted on the rows the other filters leave
+  let quick = params.get('quick') || '';
+  const quickBar = h('div.quick-chips');
+  function drawQuick(all) {
+    const defs = QUICK[entity] || [];
+    quickBar.replaceChildren(...defs.map(([k, label, test]) => {
+      const n = all.filter(test).length;
+      return h('button.chip' + (quick === k ? '.on' : ''), { type: 'button', 'aria-pressed': String(quick === k), onclick: () => { quick = quick === k ? '' : k; setHashQuery((() => { const p = new URLSearchParams(location.hash.split('?')[1] || ''); if (quick) p.set('quick', quick); else p.delete('quick'); return p.toString(); })()); load(); } },
+        label, h('span.chip-n', String(n)));
+    }));
+  }
   for (const el of [q, statusSel, ...extraSels, from, to].filter(Boolean)) el.addEventListener('input', reload);
 
   root.replaceChildren(
@@ -199,7 +227,9 @@ export async function listView(root, entity) {
       entity === 'material_lists' && canWrite(entity, state.user.role) ? h('button.btn', { onclick: busy(() => import('./mlimport.js').then(m => m.importMaterialLists())) }, '📥 From bill of material Excel') : null,
       IMPORTABLE[entity] && canWrite(entity, state.user.role) ? h('a.btn', { href: `#/import?kind=${IMPORTABLE[entity]}` }, '📥 Import Excel') : null,
       canWrite(entity, state.user.role) && !ent.noCreate ? h('button.btn.primary', { onclick: () => newRecord(entity).catch(fail) }, `+ New ${ent.singular}`) : null)),
+    firstUseHint(entity),
     h('div.toolbar', q, statusSel, ...extraSels, from ? h('span.muted', 'From') : null, from, to ? h('span.muted', 'to') : null, to),
+    QUICK[entity] ? quickBar : null,
     body,
   );
   await load();

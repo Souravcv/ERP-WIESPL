@@ -1,7 +1,7 @@
 // Approval Requests, sorted so they are easy to find: Waiting for me → All pending → Decided, each split by document
 // type with a pending count. A row says what it is, the step and who it waits for, who asked, how many days it has
 // waited and the amount; a click opens the approval, "Open ›" the document itself.
-import { h, api, state, badge, money, fmtDate, setHashQuery } from '../ui.js';
+import { h, api, state, badge, money, fmtDate, setHashQuery, firstUseHint } from '../ui.js';
 import { ENTITIES, canView, hasFunction, APPROVAL_FLOWS, FUNCTIONS, EXTRA_STAGE } from '../schema.js';
 import { canApprove } from './form.js';
 import { recordHref } from './list.js';
@@ -61,7 +61,7 @@ export async function approvalsView(root) {
   const tabs = h('div.tabs');
   const chips = h('div.p3-chips', { style: { margin: '0 0 12px' } });
   const out = h('div');
-  root.replaceChildren(head, tabs, h('div.toolbar', q), chips, out);
+  root.replaceChildren(head, firstUseHint('approvals'), tabs, h('div.toolbar', q), chips, out);
 
   const matches = a => { const s = q.value.trim().toLowerCase(); return !s || [a.doc_type, a.doc_ref, a.title, a.stage, a.requested_by, a.decided_by, a.comments].some(v => String(v || '').toLowerCase().includes(s)); };
   const count = (rows, g) => rows.filter(a => groupOf(a.doc_type) === g).length;

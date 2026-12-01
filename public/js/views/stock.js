@@ -1,5 +1,5 @@
 // Store screens: multi-line stock entry, stock summary, PO line tracker.
-import { h, api, state, toast, fail, modal, confirmBox, refOptions, clearRefCache, money, fmtDate, today, download, badge, busy, redirect, setHashQuery, overBoqReason } from '../ui.js';
+import { h, api, state, toast, fail, modal, confirmBox, refOptions, clearRefCache, money, fmtDate, today, download, badge, busy, redirect, setHashQuery, overBoqReason, firstUseHint } from '../ui.js';
 import { MOVE_TYPES, ITEM_CATEGORIES, canWrite, canView, hasFunction, COMPANY_DEPARTMENTS } from '../schema.js';
 import { inr, round2, fyOf } from '../calc.js';
 import { itemPicker, bomRows } from './form.js';
@@ -467,6 +467,7 @@ export async function stockEntryView(root) {
       h('a.btn', { href: '#/stock-summary' }, '📊 Stock Summary'), h('a.btn', { href: '#/stock-movements' }, '🗂️ All movements'),
       canWrite('stock_moves', state.user.role) ? h('a.btn', { href: '#/import?kind=items', title: 'Upload the WIESPL Smart Store workbook (items, opening stock and all inward / outward / transfer / return / scrap entries), or a stock movements sheet' }, '📥 Import Excel') : null,
       canWrite('stock_moves', state.user.role) ? saveBtn : null)),
+    firstUseHint('stock-entry'),
     h('p.muted', 'Closing stock = Opening + Inward − Outward − Transfer + Return − Scrap − Job Work Outward + Job Work Inward. Issue slips, dispatch challans and transfers are saved as a draft and reduce the stock only when the store posts them. Numbers like 001/2026-27 are given per type and restart every April (Settings → Document numbers to continue your own series).'),
     tabs, body);
   render();

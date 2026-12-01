@@ -287,3 +287,26 @@ export function download(url) {
   const a = h('a', { href: url, download: '' });
   document.body.append(a); a.click(); a.remove();
 }
+
+// ---------------------------------------------------------------- first-use hints (UI slice 4, 1 Dec 2026)
+// Three short lines the first time a person opens a main screen: what you do here, the main button, where to look.
+// "Got it" hides it for good on this device for this person.
+const HINTS = {
+  'stock-entry': ['Record material coming in (Inward / GRN) or going out (Outward, Transfer, Return) — one tab each.', 'Add the items, then 💾 Save draft; the slip changes the stock when the store posts it.', '🗂️ All movements shows every slip already posted.'],
+  approvals: ['Everything waiting for your decision is under “Waiting for me”.', 'Open one, then ✔ Approve or ✖ Reject (say why when you reject).', 'You see only the approvals that concern you: yours, your step, or ones you decided.'],
+  requisitions: ['Ask Purchase to buy material for a project or the store.', '+ New Requisition: choose the project, add the items, save, then send it for approval.', '⏳ Waiting for approval and ⚠ Needed-by passed show what is stuck.'],
+  purchase_orders: ['Orders to vendors. Make them from an approved requisition (open it → make PO) so the items and project fill in.', 'Only date, vendor, project, delivery date and items are needed; charges and terms are under “More details”.', '⏳ Waiting for approval and ⚠ Delivery late show what to chase.'],
+  challans: ['Material sent to a site or a vendor. Make it from the work order or BOQ (Dispatch selected) so the lines fill in.', 'The site engineer confirms what arrived; until then it stays “Dispatched”.', '🚚 Not confirmed by site shows what to chase.'],
+  material_requests: ['Ask the store for material for a project or your department.', '+ New Material Request: add the items and quantities, then submit; the store issues it or sends it to Purchase.', '📦 Still open shows requests not fully issued.'],
+  enquiries: ['Every client enquiry: who, which hospital, what they need.', '+ New Enquiry: fill the fields marked * — the rest can wait.', '📞 Follow-up due shows whom to call today.'],
+  projects: ['Each order being executed: its work order, BOQ, Gantt, challans and meetings.', 'Open a project to see everything about it in one place.', 'Can’t find a screen? Type its name in “Find a screen” at the top of the menu.'],
+};
+export function firstUseHint(key) {
+  const lines = HINTS[key];
+  if (!lines) return null;
+  const id = `hint:${key}:${state.user?.username || ''}`;
+  try { if (localStorage.getItem(id)) return null; } catch { /* no storage: show it */ }
+  const box = h('div.first-hint', { role: 'note' }, h('div.first-hint-body', h('b', '👋 First time here?'), h('ol', lines.map(l => h('li', l)))),
+    h('button.btn.small', { type: 'button', onclick: () => { try { localStorage.setItem(id, '1'); } catch { /* fine */ } box.remove(); } }, 'Got it'));
+  return box;
+}
