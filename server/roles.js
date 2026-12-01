@@ -284,6 +284,38 @@ export function seedRoles() {
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('roles_site_material_v1', '\"1\"')").run();
   }
+  // Access review (once, 1 Dec 2026, owner):
+  // - Project Documentation Coordinator (Swati): all project documents – projects, work orders, drawing / material
+  //   submittals (upload and download), and the BOQs, challans, Gantt, dispatch plans and QC of each project to read.
+  // - Store and Purchase Head: no more deleting projects, work orders, BOQs or challans; Store reads (no longer edits)
+  //   production orders, plans, reports and QC inspections. Store keeps stock, items, challans, material requests and requisitions.
+  // - Site engineers see the project Gantt; the production supervisor sees the projects.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_access_dec1_v1'").get()) {
+    const RANK = { none: 0, view: 1, edit: 2, full: 3 };
+    const eff = loadRoles();
+    const change = (name, fn) => {
+      const r = db.prepare('SELECT perms FROM roles WHERE name = ?').get(name);
+      if (!r) return;
+      const p = parse(r.perms); p.modules ||= {};
+      const cur = m => p.modules[m] || eff[name]?.modules?.[m] || 'none';
+      fn({ cap: (m, lvl) => { if (RANK[cur(m)] > RANK[lvl]) p.modules[m] = lvl; }, atLeast: (m, lvl) => { if (RANK[cur(m)] < RANK[lvl]) p.modules[m] = lvl; },
+        fns: list => { p.functions = [...new Set([...(p.functions || []), ...list])]; } });
+      db.prepare('UPDATE roles SET perms = ? WHERE name = ?').run(JSON.stringify(p), name);
+    };
+    change('project_documentation', ({ atLeast, fns }) => {
+      for (const m of ['projects', 'material_approvals', 'boqs', 'work_tasks']) atLeast(m, 'edit');
+      for (const m of ['boms', 'challans', 'schedule_activities', 'schedule_baselines', 'dispatch_plans', 'project_qc', 'qc_plans', 'site_checks', 'customers', 'contacts', 'approvals']) atLeast(m, 'view');
+      fns(['screen_journey', 'screen_news', 'screen_taskboard']);
+    });
+    change('store', ({ cap }) => {
+      for (const m of ['projects', 'boqs', 'boms', 'production_orders', 'production_plans', 'production_reports', 'qc_inspections']) cap(m, 'view');
+      for (const m of ['challans', 'dispatch_plans', 'vendors', 'production_entries']) cap(m, 'edit');
+    });
+    change('purchase_head', ({ cap }) => { for (const m of ['projects', 'boqs', 'boms', 'challans']) cap(m, 'view'); });
+    change('engineer', ({ atLeast }) => { atLeast('schedule_activities', 'view'); atLeast('schedule_baselines', 'view'); });
+    change('production', ({ atLeast }) => atLeast('projects', 'view'));
+    db.prepare("INSERT INTO settings (key, value) VALUES ('roles_access_dec1_v1', ?)").run(JSON.stringify('1'));
+  }
   // Order acceptance (once, 1 Dec 2026): the Finance Head gets the Finance check of sales orders.
   if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_order_accept_v1'").get()) {
     for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {
