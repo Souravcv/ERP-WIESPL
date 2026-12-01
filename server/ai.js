@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { db, getSettings, setSettings, DATA_DIR, audit } from './db.js';
-import { ENTITIES, canView, WORKER_ROLES, STOCK_SQL, hasFunction, isStoreStockField } from '../public/js/schema.js';
+import { ENTITIES, canView, WORKER_ROLES, STOCK_SQL, hasFunction, isStoreStockField, isStockValueField, COST_ENTITIES } from '../public/js/schema.js';
 import { listRows, getRow, HttpError, options } from './crud.js';
 import { PART_UI, DOOR_TYPES, FLOOR_TYPES } from '../public/js/parts.js';
 import { VIDEOS } from '../public/js/explainers.js';
@@ -282,8 +282,9 @@ async function searchDocs(query, k = 5) {
 const HIDE = /(^|_)(sign|signature|signatures|stamp|stamps|seal)(_|$)|password|pass_hash|token|secret|aadhaar|pan_no|bank_account|bank_ifsc|uan_no|esic_no/i;
 const MONEY = /rate|price|value|cost|amount|salary|margin|total/i; // not for the least-access roles
 // Store prices, rates and stock value: only for roles with the function see_stock_value, as on the screens and in Excel (server/index.js)
-const STOCK_VALUE_MODULES = new Set(['items', 'stock_moves', 'lots', 'iqc', 'stock_drafts']);
-const hidesValue = (module, f, role) => STOCK_VALUE_MODULES.has(module) && /rate|price|value|cost/i.test(`${f.key} ${f.label || ''}`) && !hasFunction(role, 'see_stock_value');
+const STOCK_VALUE_MODULES = new Set(['items', 'stock_moves', 'lots', 'iqc', 'stock_drafts', 'sales_orders', ...COST_ENTITIES]);
+const hidesValue = (module, f, role) => STOCK_VALUE_MODULES.has(module) && !hasFunction(role, 'see_stock_value')
+  && (COST_ENTITIES.has(module) || module === 'sales_orders' ? isStockValueField(module, f.key) : /rate|price|value|cost/i.test(`${f.key} ${f.label || ''}`));
 function cleanRow(module, row, role, full = false) {
   const ent = ENTITIES[module], out = { id: row.id }, worker = WORKER_ROLES.includes(role);
   const keys = full ? ent.fields.filter(f => f.type !== 'section').map(f => f.key) : [...new Set(['date', ...(ent.list || []), ent.statusField].filter(Boolean))];

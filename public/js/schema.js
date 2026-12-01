@@ -245,7 +245,7 @@ export const FUNCTIONS = {
   screen_journey: 'Screen: Order Journey (enquiry → handover)',
   screen_news: 'Screen: News (hospital leads & industry news)',
   screen_taskboard: 'Screen: Task board',
-  see_stock_value: 'Store: see prices, rates and stock value (hidden from everyone else)',
+  see_stock_value: 'See prices: purchase rates, PO values, vendor bills and payments, expenses, costing sheets, stock value and order margins (hidden from everyone else)',
   meeting_run: 'Project meetings: start and chair a meeting, approve its minutes (points become tasks)',
   design_desk: 'Design Desk: work on client drawings – room sizes, design values, air and heat load – and send them to the quotation',
   design_rules: 'Design Desk: set and confirm the design rules (heat-load factors, outdoor design, air speeds)',
@@ -284,7 +284,8 @@ export const DEFAULT_FUNCTIONS = {
   planning: ['work_log', 'perf_all', 'task_assign', 'notify_work_order', 'notify_po', 'production_release'],
 };
 // Screens and the stock value: roles that had them before they became selectable keep them (a one-off migration in server/roles.js does the same for the saved roles).
-const STOCK_VALUE_ROLES = ['finance_head', 'accounts', 'purchase_head', 'purchase', 'store', 'technical', 'chief_engineer', 'planning'];
+// prices (owner, 1 Dec 2026): admin, GM, MD, Finance, Accounts, Purchase and Store only
+const STOCK_VALUE_ROLES = ['finance_head', 'accounts', 'purchase_head', 'purchase', 'store'];
 // The store stock (quantities): the store, purchase, accounts, the heads, planning and production. Not the site engineers,
 // sales, design, quality or service (owner, 25 Nov 2026); switchable per role on Roles & Permissions.
 export const STORE_STOCK_ROLES = [...STOCK_VALUE_ROLES, 'production', 'production_manager', 'project_head'];
@@ -2878,8 +2879,13 @@ export function setPermissions(map) { PERMS = { ...PERMS, ...map }; }
 // "see_stock_value". The same rule leaves them out of the server's answers and Excel files and hides them on screen.
 const STOCK_VALUE_ENTITIES = new Set(['items', 'stock_moves', 'lots', 'stock_drafts', 'production_entries']);
 export const STOCK_VALUE_KEY = /rate|price|value|cost/i;
+// the purchase / cost documents: every amount on them (not the quantities, dates or text)
+export const COST_ENTITIES = new Set(['purchase_orders', 'vendor_bills', 'debit_notes', 'vendor_payments', 'expenses', 'costing_sheets']);
+export const isCostKey = k => /rate|price|value|cost|amount|total|tax|charge|margin|paid|balance|debited|billed|advance|round_off|subtotal|payable|labour|travel|transport/i.test(k) && !/qty|quantity|days|date|_by$|label|note|count|terms?$/i.test(k);
 export function isStockValueField(entity, key) {
   if (entity === 'projects') return key === 'material_cost' || key === 'po_value'; // material issued at store rates; PO value
+  if (entity === 'sales_orders') return /^est_/.test(key) || key === 'hidden_costs'; // order acceptance: our costs and margin (the selling value stays)
+  if (COST_ENTITIES.has(entity)) return isCostKey(key);
   return STOCK_VALUE_ENTITIES.has(entity) && STOCK_VALUE_KEY.test(key);
 }
 // Store stock: without "see_store_stock" the store's own modules are closed and an item's stock is not shown.
@@ -2897,7 +2903,8 @@ export function hideStockValueFields() {
     const hide = k => isStockValueField(name, k);
     for (const f of ent.fields) {
       if (hide(f.key)) f.hidden = true;
-      if (f.type === 'lines' && STOCK_VALUE_ENTITIES.has(name) && Array.isArray(f.columns)) f.columns = f.columns.filter(c => !hide(c.key));
+      if (f.type === 'lines' && (STOCK_VALUE_ENTITIES.has(name) || COST_ENTITIES.has(name)) && Array.isArray(f.columns)) f.columns = f.columns.filter(c => !hide(c.key));
+      if (f.type === 'lines' && COST_ENTITIES.has(name)) f.amounts = false; // no line amounts or totals
     }
     if (Array.isArray(ent.list)) ent.list = ent.list.filter(k => !hide(k));
     if (Array.isArray(ent.detail)) ent.detail = ent.detail.filter(k => !hide(k));

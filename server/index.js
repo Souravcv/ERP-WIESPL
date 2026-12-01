@@ -64,7 +64,7 @@ import * as loginlog from './loginlog.js';
 import * as business from './business.js';
 const { draftRow } = sf;
 import { exportEntity, importEnquiries } from './excel.js';
-import { ENTITIES, canWrite, canView, canDelete, hasFunction, STOCK_SQL, WORKER_ROLES, MOVE_TYPES, isStockValueField, isStoreStockField } from '../public/js/schema.js';
+import { ENTITIES, canWrite, canView, canDelete, hasFunction, STOCK_SQL, WORKER_ROLES, MOVE_TYPES, isStockValueField, isStoreStockField, COST_ENTITIES, isCostKey } from '../public/js/schema.js';
 import * as roles from './roles.js';
 import { planFile, planReady, isCad, preparePlan, prepareMissingPlans } from './plans.js';
 import { fyOf } from '../public/js/calc.js';
@@ -190,10 +190,34 @@ api.use((req, res, next) => {
   next();
 });
 const STOCK_VALUE_SEGS = new Set(['stock', 'items', 'stock_moves', 'lots', 'iqc', 'dashboard', 'stock_drafts', 'production', 'production_entries', 'projects']);
+// the cost side (owner, 1 Dec 2026): purchase documents, costing, payables, PO tracker, business results; order margins
+const COST_SEGS = new Set([...COST_ENTITIES, 'po-tracker', 'materials', 'payables', 'business', 'project-analysis', 'vendor-performance']);
+const COST_DOCS = new Set(['Purchase Order', 'Payment', 'Expense', 'Vendor Bill', 'Debit Note']);
 api.use((req, res, next) => {
   const role = req.user?.role;
   const [, seg, sub] = req.path.split('/');
-  if (!STOCK_VALUE_SEGS.has(seg) || hasFunction(role, 'see_stock_value')) return next();
+  if (!role || hasFunction(role, 'see_stock_value')) return next();
+  const strip = keep => { const send = res.json.bind(res); const walk = o => (Array.isArray(o) ? o.map(walk) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).filter(([k]) => keep(k, o)).map(([k, x]) => [k, walk(x)])) : o); res.json = body => send(walk(body)); };
+  if (COST_SEGS.has(seg)) {
+    if (req.method === 'GET') { strip(k => !isCostKey(k)); return next(); }
+    // an edit made without seeing the amounts must not blank them: they are kept as saved
+    if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+      for (const k of Object.keys(req.body)) if (isCostKey(k)) delete req.body[k];
+      if (Array.isArray(req.body.lines) && sub && /^\d+$/.test(sub) && COST_ENTITIES.has(seg)) {
+        const old = (() => { try { return JSON.parse(db.prepare(`SELECT lines FROM ${seg} WHERE id = ?`).get(Number(sub))?.lines || '[]'); } catch { return []; } })();
+        req.body.lines = req.body.lines.map((l, i) => ({ ...l, ...Object.fromEntries(Object.entries(old[i] || {}).filter(([k]) => isCostKey(k))) }));
+      }
+    }
+    return next();
+  }
+  if (seg === 'sales_orders') {
+    if (req.method === 'GET') strip(k => !isStockValueField('sales_orders', k));
+    else if (req.body && typeof req.body === 'object') for (const k of Object.keys(req.body)) if (isStockValueField('sales_orders', k)) delete req.body[k];
+    return next();
+  }
+  if (seg === 'approvals' && req.method === 'GET') { strip((k, o) => !(k === 'amount' && COST_DOCS.has(o.doc_type))); return next(); }
+  if (seg === 'export' && COST_ENTITIES.has(sub)) return next(); // the Excel export leaves the hidden columns out itself
+  if (!STOCK_VALUE_SEGS.has(seg)) return next();
   if (seg === 'items' && ['hsn-codes', 'next-code'].includes(sub)) return next();
   if (seg === 'production' && sub === 'pareto') return next(); // quality counts, not money
   // the home dashboard: only its store total; projects: only the material issued at store rates and the PO value

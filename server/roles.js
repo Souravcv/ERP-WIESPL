@@ -284,6 +284,17 @@ export function seedRoles() {
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('roles_site_material_v1', '\"1\"')").run();
   }
+  // Prices (once, 1 Dec 2026, owner): "see prices" only for admin, GM, MD, Finance, Accounts, Purchase and Store;
+  // costing sheets are all cost, so Sales no longer open them (they keep their selling prices).
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'prices_v1'").get()) {
+    for (const r of db.prepare('SELECT name, perms FROM roles').all()) {
+      const p = parse(r.perms);
+      if (['technical', 'chief_engineer', 'planning'].includes(r.name)) p.functions = (p.functions || []).filter(f => f !== 'see_stock_value');
+      if (['sales', 'sales_service', 'sales_head', 'marketing'].includes(r.name)) p.modules = { ...(p.modules || {}), costing_sheets: 'none' };
+      db.prepare('UPDATE roles SET perms = ? WHERE name = ?').run(JSON.stringify(p), r.name);
+    }
+    db.prepare("INSERT INTO settings (key, value) VALUES ('prices_v1', ?)").run(JSON.stringify('1'));
+  }
   // Leave HOD step + overtime (once, 1 Dec 2026, owner): leave waiting under the old single step is now the HR step;
   // department heads get "approve the leave of my department"; all Production gets overtime after 18:00.
   if (!db.prepare("SELECT 1 FROM settings WHERE key = 'leave_hod_ot_v1'").get()) {
