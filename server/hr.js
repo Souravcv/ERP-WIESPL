@@ -6,7 +6,7 @@ import { db, tx, audit, getSettings } from './db.js';
 import { getRow, insertRow, updateRow, listRows, HttpError } from './crud.js';
 import { hasFunction, OUT_REASONS } from '../public/js/schema.js';
 import { saveAttachment } from './roles.js';
-import { submitForApproval } from './workflows.js';
+import { submitForApproval, canApprove, docTitle } from './workflows.js';
 import { notify } from './notify.js';
 import { isWeeklyOff, isOffDay, policy, balances, monthRegister } from './hrpolicy.js';
 export { prepLeave, monthRegister } from './hrpolicy.js';
@@ -493,7 +493,7 @@ export function myDay(user) {
   const row = db.prepare('SELECT id FROM attendance WHERE employee_id = ? AND date = ?').get(emp.id, t);
   const att = row ? getRow('attendance', row.id) : null;
   const month = db.prepare("SELECT date, status, check_in, check_out, hours, review, timing FROM attendance WHERE employee_id = ? AND date >= ? ORDER BY date DESC").all(emp.id, t.slice(0, 8) + '01');
-  const leaves = db.prepare('SELECT id, leave_no, type, from_date, to_date, days, status, balance_note FROM leave_requests WHERE employee_id = ? ORDER BY id DESC LIMIT 10').all(emp.id);
+  const leaves = leaveRows(emp.id);
   const sh = shiftOf(emp), lvToday = leavesOn(emp.id, t);
   const part = lvToday.length && lvToday.every(partLeave);
   const cover = part ? leaveAllowance(emp, t, lvToday) : 0;
@@ -504,10 +504,68 @@ export function myDay(user) {
     today: t, attendance: forPhone(att), sites: siteList(allowedSites(emp, t), emp, t),
     // other active sites, also selectable at clock-in (HR sees when a site is not assigned)
     other_sites: siteList(activeSites().filter(l => !allowedSites(emp, t).some(a => a.id === l.id)), emp, t),
-    rules: rules(), ...clockOutWait(emp, att), month, leaves, balance: balances(t, emp.id).rows[0] || null, holiday: db.prepare('SELECT name FROM holidays WHERE date = ?').get(t)?.name || null, weekly_off: isWeeklyOff(emp, t) };
+    rules: rules(), ...clockOutWait(emp, att), month, leaves, leave_approvals: leaveApprovals(user), balance: balances(t, emp.id).rows[0] || null, holiday: db.prepare('SELECT name FROM holidays WHERE date = ?').get(t)?.name || null, weekly_off: isWeeklyOff(emp, t) };
 }
 
 // ---------------------------------------------------------------- leave
+// The person's leave with where it stands: waiting for whom, or approved / rejected by whom and when (owner, 1 Dec 2026).
+function leaveRows(empId) {
+  const ap = db.prepare("SELECT status, decided_by, decided_at, comments, also_by FROM approvals WHERE doc_type = 'Leave' AND doc_id = ? ORDER BY id DESC LIMIT 1");
+  return db.prepare('SELECT id, leave_no, type, from_date, to_date, half_day, reason, days, status, balance_note FROM leave_requests WHERE employee_id = ? ORDER BY id DESC LIMIT 10').all(empId).map(l => {
+    const a = ap.get(l.id);
+    return { ...l, decided_by: a && a.status !== 'Pending' ? a.decided_by : null, decided_at: a && a.status !== 'Pending' ? a.decided_at : null, comments: a?.comments || null,
+      waiting_for: l.status === 'Pending Approval' ? [a?.also_by, 'HR'].filter(Boolean).join(' or ') : null,
+      can_change: l.status === 'Pending Approval', can_cancel: l.status === 'Pending Approval' || (l.status === 'Approved' && l.from_date > today()) };
+  });
+}
+// Leave requests this person may approve (reporting manager, HR, or the leave approval right), not their own.
+export function leaveApprovals(user) {
+  return db.prepare("SELECT a.id, a.doc_id, a.stage, a.also_by, a.requested_by, a.requested_at, l.leave_no, l.type, l.from_date, l.to_date, l.half_day, l.days, l.reason, l.balance_note, e.name employee FROM approvals a JOIN leave_requests l ON l.id = a.doc_id JOIN employees e ON e.id = l.employee_id WHERE a.doc_type = 'Leave' AND a.status = 'Pending' ORDER BY l.from_date, a.id").all()
+    .filter(a => canApprove('Leave', a.stage, user, a) && (a.requested_by !== user.name || user.role === 'admin'));
+}
+function ownLeave(user, id) {
+  const emp = employeeOf(user);
+  const lv = getRow('leave_requests', id);
+  if (lv.employee_id !== emp.id) throw new HttpError(403, 'This is not your leave');
+  return lv;
+}
+// While it waits for approval the person may change it; the approver sees the new dates.
+export function changeLeave(user, id, body = {}) {
+  const lv = ownLeave(user, id);
+  if (lv.status !== 'Pending Approval') throw new HttpError(400, `${lv.leave_no} is ${lv.status}: only a leave waiting for approval can be changed. Cancel it and apply again.`);
+  const patch = {};
+  for (const k of ['type', 'from_date', 'to_date', 'reason']) if (body[k] !== undefined) patch[k] = body[k];
+  if ('half_day' in body) patch.half_day = body.half_day === 'Yes' ? 'Yes' : 'No';
+  if ('reason' in patch && !String(patch.reason || '').trim()) throw new HttpError(400, 'Enter the reason');
+  return tx(() => {
+    updateRow('leave_requests', lv.id, patch, user, { system: true });
+    const row = getRow('leave_requests', lv.id);
+    db.prepare("UPDATE approvals SET title = ? WHERE doc_type = 'Leave' AND doc_id = ? AND status = 'Pending'").run(`${docTitle('Leave', row)} · changed by ${user.name}`, lv.id);
+    audit(user.name, 'leave_requests', lv.id, 'update', `changed while waiting for approval: ${row.from_date}–${row.to_date} ${row.type}`);
+    return row;
+  });
+}
+// Cancel a leave still waiting, or an approved one that has not started: its days are freed and its approval withdrawn.
+export function cancelLeave(user, id) {
+  const lv = ownLeave(user, id);
+  if (!(lv.status === 'Pending Approval' || (lv.status === 'Approved' && lv.from_date > today()))) throw new HttpError(400, `${lv.leave_no} is ${lv.status}${lv.status === 'Approved' ? ' and has started: ask HR' : ''}`);
+  return tx(() => {
+    db.prepare("DELETE FROM approvals WHERE doc_type = 'Leave' AND doc_id = ? AND status = 'Pending'").run(lv.id);
+    updateRow('leave_requests', lv.id, { status: 'Cancelled', approval_stage: null }, user, { system: true });
+    audit(user.name, 'leave_requests', lv.id, 'update', 'cancelled by the employee');
+    return getRow('leave_requests', lv.id);
+  });
+}
+// A leave left "Pending Approval" with no approval request (LV-001, LV-002 of Nov 2026) could never be approved:
+// its request is opened again, in the name of the person who applied.
+export function repairLeaveApprovals() {
+  const stuck = db.prepare("SELECT id, created_by FROM leave_requests l WHERE status = 'Pending Approval' AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.doc_type = 'Leave' AND a.doc_id = l.id AND a.status = 'Pending')").all();
+  for (const l of stuck) {
+    try { tx(() => { db.prepare("UPDATE leave_requests SET status = 'Draft' WHERE id = ?").run(l.id); submitForApproval('Leave', l.id, { name: l.created_by || 'System', role: 'admin', username: '' }); }); }
+    catch (e) { console.error('leave approval repair', l.id, e.message); }
+  }
+  return stuck.length;
+}
 export function applyLeave(user, body = {}) {
   const emp = employeeOf(user);
   if (!body.from_date || !String(body.reason || '').trim()) throw new HttpError(400, 'Enter the dates and the reason');

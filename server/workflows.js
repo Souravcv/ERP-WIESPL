@@ -282,3 +282,6 @@ export function revisePO(id, user) {
     return out;
   });
 }
+
+// The approval title of a document (a leave changed while waiting gets its approval's title again).
+export const docTitle = (type, row) => DOCS[type]?.title(row) || null;

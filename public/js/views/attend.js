@@ -106,6 +106,14 @@ export function nearestSite(sites, p) {
 const maps = (lat, lng) => `https://www.google.com/maps?q=${lat},${lng}`;
 const hm = s => String(s || '').slice(11, 16) || String(s || '').slice(0, 5);
 
+// Where a leave stands, in words and colour: waiting (for whom), approved / rejected (by whom, when), cancelled.
+function leaveStatus(l) {
+  const S = { 'Pending Approval': ['⏳ Pending approval', 'var(--warn)'], Approved: ['✅ Approved', 'var(--good)'], Rejected: ['❌ Rejected', 'var(--bad)'], Cancelled: ['✖ Cancelled', 'var(--muted)'], Draft: ['Draft', ''] }[l.status] || [l.status, ''];
+  const by = l.decided_by ? `by ${l.decided_by}${l.decided_at ? ' · ' + fmtDate(l.decided_at) : ''}` : l.waiting_for ? `with ${l.waiting_for}` : '';
+  return h('div', h('b', { style: { color: S[1] } }, S[0]), by ? h('div.muted', { style: { fontSize: '11px' } }, by) : null,
+    l.comments && l.status === 'Rejected' ? h('div', { style: { fontSize: '12px' } }, `“${l.comments}”`) : null);
+}
+
 export async function attendView(root) {
   stop();
   let me;
@@ -289,14 +297,55 @@ export async function attendView(root) {
     h('button.btn.primary', { style: { marginTop: '8px' }, onclick: busy(async () => {
       try { const r = await api('/hr/leave', { method: 'POST', body: { type: lt.value, from_date: lf.value, to_date: lto.value, half_day: half.checked ? 'Yes' : 'No', reason: why.value } }); toast(`${r.leave_no} sent for approval`); reload(); } catch (e) { fail(e); }
     }) }, '📤 Apply for leave'),
-    me.leaves.length ? h('table.data', { style: { marginTop: '10px' } }, h('tbody', me.leaves.map(l => h('tr', h('td', l.leave_no), h('td', l.type), h('td', `${fmtDate(l.from_date)}${l.to_date !== l.from_date ? ' – ' + fmtDate(l.to_date) : ''}`), h('td.num', l.days), h('td', l.status, l.balance_note ? h('div.muted', { style: { fontSize: '11px' } }, l.balance_note) : null))))) : null);
+    me.leaves.length ? h('div', { style: { marginTop: '12px' } }, h('h3', { style: { margin: '0 0 6px' } }, 'My leave requests'), h('div.table-wrap', h('table.data',
+      h('thead', h('tr', ['Leave', 'Dates', 'Days', 'Status', ''].map(x => h('th', x)))),
+      h('tbody', me.leaves.map(l => h('tr',
+        h('td', h('b', l.type), h('div.muted', { style: { fontSize: '11px' } }, l.leave_no)),
+        h('td.nowrap', `${fmtDate(l.from_date)}${l.to_date !== l.from_date ? ' – ' + fmtDate(l.to_date) : ''}${l.half_day === 'Yes' ? ' (half day)' : ''}`),
+        h('td.num', l.days),
+        h('td', leaveStatus(l), l.balance_note ? h('div.muted', { style: { fontSize: '11px' } }, l.balance_note) : null),
+        h('td.nowrap', l.can_change ? h('button.btn.small', { onclick: () => changeLeave(l).catch(fail) }, '✏️ Change') : null, ' ',
+          l.can_cancel ? h('button.btn.small', { onclick: busy(async () => {
+            if (!await modal(`Cancel ${l.leave_no}?`, h('p', `${l.type}, ${fmtDate(l.from_date)}${l.to_date !== l.from_date ? ' – ' + fmtDate(l.to_date) : ''}. ${l.status === 'Approved' ? 'Its days are freed again.' : 'The approval request is withdrawn.'}`), [{ label: 'Keep it', value: false }, { label: 'Cancel the leave', cls: 'danger', value: true }])) return;
+            try { await api(`/hr/leave/${l.id}/cancel`, { method: 'POST' }); toast(`${l.leave_no} cancelled`); reload(); } catch (e) { fail(e); }
+          }) }, '✖ Cancel') : null))))))) : null);
+
+  // a leave waiting for approval: change the type, dates or reason (the approver sees the new ones)
+  async function changeLeave(l) {
+    const t = h('select', LEAVE_TYPES.map(x => h('option', x))), f = h('input', { type: 'date', value: l.from_date }), to = h('input', { type: 'date', value: l.to_date });
+    const hd = h('input', { type: 'checkbox', checked: l.half_day === 'Yes', style: { width: 'auto' } }), r = h('input', { value: l.reason || '' });
+    t.value = l.type;
+    const ok = await modal(`Change ${l.leave_no}`, h('div.form-grid', h('label', 'Type', t), h('label', 'From', f), h('label', 'To', to),
+      h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, hd, 'Half day'), h('label.span-2', 'Reason', r)),
+    [{ label: 'Cancel', value: null }, { label: 'Save the change', cls: 'primary', action: () => api(`/hr/leave/${l.id}`, { method: 'PUT', body: { type: t.value, from_date: f.value, to_date: hd.checked || t.value.startsWith('Short leave') ? f.value : to.value, half_day: hd.checked ? 'Yes' : 'No', reason: r.value } }) }]);
+    if (ok) { toast(`${l.leave_no} changed: still waiting for approval`); reload(); }
+  }
+
+  // leave requests this person approves (reporting manager / HR): approve or reject here
+  const LA = me.leave_approvals || [];
+  const decideLeave = (a, decision) => busy(async () => {
+    let comments = '';
+    if (decision === 'Rejected') {
+      const why = h('input', { placeholder: 'Why (the person sees it)' });
+      if (!await modal(`Reject ${a.leave_no} of ${a.employee}?`, h('label', 'Reason', why), [{ label: 'Back', value: false }, { label: 'Reject', cls: 'danger', value: true }])) return;
+      comments = why.value;
+    }
+    try { await api(`/approvals/${a.id}/decide`, { method: 'POST', body: { decision, comments } }); toast(`${a.leave_no} ${decision.toLowerCase()}`); reload(); } catch (e) { fail(e); }
+  });
+  const approveCard = LA.length ? h('div.card', h('h2', `✅ Leave requests to approve (${LA.length})`), h('div.table-wrap', h('table.data',
+    h('thead', h('tr', ['Who', 'Leave', 'Dates', 'Days', 'Reason', ''].map(x => h('th', x)))),
+    h('tbody', LA.map(a => h('tr', h('td', h('b', a.employee), h('div.muted', { style: { fontSize: '11px' } }, `asked ${fmtDate(a.requested_at)}`)),
+      h('td', a.type, h('div.muted', { style: { fontSize: '11px' } }, a.leave_no)),
+      h('td.nowrap', `${fmtDate(a.from_date)}${a.to_date !== a.from_date ? ' – ' + fmtDate(a.to_date) : ''}${a.half_day === 'Yes' ? ' (half day)' : ''}`),
+      h('td.num', a.days), h('td', a.reason || '', a.balance_note ? h('div.muted', { style: { fontSize: '11px' } }, a.balance_note) : null),
+      h('td.nowrap', h('button.btn.small.primary', { onclick: decideLeave(a, 'Approved') }, '✔ Approve'), ' ', h('button.btn.small', { onclick: decideLeave(a, 'Rejected') }, '✖ Reject')))))))) : null;
 
   const month = h('div.card', h('h2', '📅 This month'), me.month.length ? h('table.data', h('thead', h('tr', ['Date', 'Status', 'In', 'Out', 'Hours'].map(x => h('th', x)))),
     h('tbody', me.month.map(d => h('tr', h('td.nowrap', fmtDate(d.date)), h('td', d.status, d.timing && !['On time', ''].includes(d.timing) ? h('div.muted', { style: { fontSize: '11px' } }, d.timing) : null, d.review === 'To review' ? h('span.muted', ' (HR checking)') : null), h('td', hm(d.check_in)), h('td', hm(d.check_out)), h('td.num', d.hours || ''))))) : h('p.muted', 'Nothing yet this month'));
 
   syncHalf();
   // the guide opens by itself until the person has clocked in a few times
-  root.replaceChildren(h('div.page-head', h('h1', '🕘 My Attendance')), card, attendGuide({ open: me.month.filter(d => d.check_in).length < 3, app: !!app, every: R.pingMinutes }), sites, leave, month);
+  root.replaceChildren(h('div.page-head', h('h1', '🕘 My Attendance')), card, approveCard, attendGuide({ open: me.month.filter(d => d.check_in).length < 3, app: !!app, every: R.pingMinutes }), sites, leave, month);
   if (working && !app) autoCheck();
   if (!a?.check_in && a?.status !== 'On Leave') findMe();
 }

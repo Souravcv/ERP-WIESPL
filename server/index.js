@@ -46,6 +46,7 @@ import * as qcp from './qcplans.js';
 import * as ai from './ai.js';
 import * as enq from './enquiries.js';
 import * as perf from './performance.js';
+import * as overtime from './overtime.js';
 import * as journey from './journey.js';
 import * as materials from './materials.js';
 import * as projectStore from './projectstore.js';
@@ -773,6 +774,8 @@ api.get('/production/daily', wrap(req => { prodView(req); return sf.dailyOutput(
 const planView = req => { if (!canView('production_orders', req.user.role)) throw new HttpError(403, 'No access to production orders'); };
 // Worker performance and Daily Team Work (what each person sees is decided in performance.js).
 api.get('/performance', wrap(req => perf.report(req.user, req.query)));
+api.get('/performance/ot-rules', wrap(req => overtime.getRules(req.user)));
+api.put('/performance/ot-rules', wrap(req => overtime.saveRules(req.user, req.body)));
 api.get('/performance/team', wrap(req => perf.team(req.user, req.query)));
 api.post('/performance/team', wrap(req => perf.saveTeam(req.user, req.body)));
 api.get('/production/board', wrap(req => { planView(req); return prod.board(); }));
@@ -856,6 +859,8 @@ api.post('/hr/going-out', wrap(req => hr.goingOut(req.user, req.body, clientIp(r
 api.post('/hr/back', wrap(req => hr.backAtSite(req.user, req.body, clientIp(req))));
 api.post('/hr/clock-out', wrap(req => hr.clockOut(req.user, req.body, clientIp(req))));
 api.post('/hr/leave', wrap(req => hr.applyLeave(req.user, req.body)));
+api.put('/hr/leave/:id', wrap(req => hr.changeLeave(req.user, req.params.id, req.body)));
+api.post('/hr/leave/:id/cancel', wrap(req => hr.cancelLeave(req.user, req.params.id)));
 const hrView = req => { if (!canView('attendance', req.user.role)) throw new HttpError(403, 'No access to attendance'); };
 api.get('/hr/locations', wrap(req => { if (!hasFunction(req.user.role, 'hr_manage')) throw new HttpError(403, 'Only HR, the GM and the administrator can see where people are'); return hr.liveLocations(); }));
 api.get('/hr/today', wrap(req => { hrView(req); return hr.todayBoard(req.query.date || undefined); }));
@@ -1451,6 +1456,7 @@ wf.migratePoSteps();
 iqc.seedRouting();
 iqc.seedChecks();
 perf.migrateDepartments();
+hr.repairLeaveApprovals();
 sf.migrateProductionLines();
 loginlog.migrateLoginLog();
 // "Please clock in / clock out" pop-ups at each person's shift times

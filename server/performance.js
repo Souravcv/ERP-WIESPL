@@ -7,6 +7,7 @@ import { db, tx, audit } from './db.js';
 import { HttpError } from './crud.js';
 import { hasFunction } from '../public/js/schema.js';
 import { isOffDay } from './hrpolicy.js';
+import { otRules, overtimeOf, maySetOt } from './overtime.js';
 import { workFormat } from '../public/js/workformats.js';
 
 const today = () => new Date().toLocaleString('sv-SE').slice(0, 10);
@@ -48,9 +49,10 @@ export function scoreOf({ achievement, attendance, quality }) {
 }
 
 // One person's figures over the period.
-function personRow(e, from, to, holidays) {
+function personRow(e, from, to, holidays, ot = otRules()) {
   const end = to > today() ? today() : to;
-  const attendance = db.prepare('SELECT date, status, hours, net_hours, timing FROM attendance WHERE employee_id = ? AND date BETWEEN ? AND ?').all(e.id, from, end);
+  const attendance = db.prepare('SELECT date, status, hours, net_hours, timing, check_in, check_out FROM attendance WHERE employee_id = ? AND date BETWEEN ? AND ?').all(e.id, from, end);
+  const overtime = overtimeOf(e, attendance, holidays, ot);
   const logs = db.prepare('SELECT date, target, done, rejected, hours FROM work_logs WHERE employee_id = ? AND date BETWEEN ? AND ?').all(e.id, from, end);
   const onLeave = new Set(attendance.filter(a => ['On Leave', 'Holiday', 'Week Off'].includes(a.status)).map(a => a.date));
   const logged = new Set(logs.map(l => l.date));
@@ -74,7 +76,7 @@ function personRow(e, from, to, holidays) {
   const achievement = pct(doneVsTarget, target), attendancePct = working ? Math.min(100, pct(present, working)) : null;
   const quality = done + rejected > 0 ? pct(done, done + rejected) : null;
   return { id: e.id, name: e.name, department: e.department || 'Not set', designation: e.designation || '', working_days: working, present_days: r1(present), attendance: attendancePct,
-    late_marks: attendance.filter(a => a.timing === 'Late mark').length, work_days: logged.size, work_hours: r1(logs.reduce((s, l) => s + (Number(l.hours) || 0), 0)),
+    late_marks: attendance.filter(a => a.timing === 'Late mark').length, ot_hours: overtime?.hours ?? null, ot_days: overtime?.days ?? null, work_days: logged.size, work_hours: r1(logs.reduce((s, l) => s + (Number(l.hours) || 0), 0)),
     target: r1(target), done: r1(done), rejected: r1(rejected), achievement, quality, score: scoreOf({ achievement, attendance: attendancePct, quality }) };
 }
 
@@ -85,7 +87,7 @@ function departmentRow(name, rows) {
   const withTarget = rows.filter(r => r.achievement != null);
   const avg = (list, k) => (list.length ? Math.round(list.reduce((s, r) => s + r[k], 0) / list.length) : null);
   return { name, people: rows.length, present_days: r1(sum('present_days')), working_days: sum('working_days'), attendance: pct(sum('present_days'), sum('working_days')),
-    work_days: sum('work_days'), done: r1(sum('done')), rejected: r1(sum('rejected')), target: r1(sum('target')), achievement: avg(withTarget, 'achievement'),
+    ot_hours: rows.some(r => r.ot_hours != null) ? r1(sum('ot_hours')) : null, work_days: sum('work_days'), done: r1(sum('done')), rejected: r1(sum('rejected')), target: r1(sum('target')), achievement: avg(withTarget, 'achievement'),
     quality: sum('done') + sum('rejected') > 0 ? pct(sum('done'), sum('done') + sum('rejected')) : null, score: avg(scored, 'score'),
     top: scored[0] ? { name: scored[0].name, score: scored[0].score } : null };
 }
@@ -98,7 +100,8 @@ export function report(user, q = {}) {
   if (from > to) throw new HttpError(400, 'The From date is after the To date');
   const holidays = new Map(db.prepare('SELECT date, name FROM holidays WHERE date BETWEEN ? AND ?').all(from, to).map(h => [h.date, h.name]));
   // Everyone's rows are worked out, then cut down to what this person may see.
-  const everyone = db.prepare("SELECT * FROM employees WHERE COALESCE(status, 'Active') = 'Active' ORDER BY name").all().map(e => personRow(e, from, to, holidays));
+  const ot = otRules();
+  const everyone = db.prepare("SELECT * FROM employees WHERE COALESCE(status, 'Active') = 'Active' ORDER BY name").all().map(e => personRow(e, from, to, holidays, ot));
   const myDept = scope.me?.department || 'Not set';
   const names = [...new Set(everyone.map(r => r.department))].sort();
   const departments = (scope.kind === 'all' ? names : [myDept]).map(n => departmentRow(n, everyone.filter(r => r.department === n))).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
@@ -106,7 +109,7 @@ export function report(user, q = {}) {
   const inDept = everyone.filter(r => r.department === myDept).sort(byScore);
   const me = scope.me ? everyone.find(r => r.id === scope.me.id) : null;
   const rank = me && me.score != null ? inDept.filter(r => r.score != null).findIndex(r => r.id === me.id) + 1 : null;
-  const out = { scope: scope.kind, from, to, parts: SCORE_PARTS, me, rank, of: inDept.filter(r => r.score != null).length, department: scope.me ? myDept : null, departments };
+  const out = { scope: scope.kind, from, to, parts: SCORE_PARTS, ot: { from: ot.from, min_minutes: ot.min_minutes, off_days: ot.off_days, people: ot.employees.length, can_set: maySetOt(user) }, me, rank, of: inDept.filter(r => r.score != null).length, department: scope.me ? myDept : null, departments };
   if (scope.kind === 'self') out.top = inDept.filter(r => r.score > 0).slice(0, 3).map(r => ({ name: r.name, designation: r.designation, score: r.score }));
   else out.people = everyone.filter(r => !wanted || r.department === wanted).sort(byScore);
   if (me) out.my_work = db.prepare(`SELECT w.date, w.work, w.target, w.done, w.rejected, w.uom, w.hours, w.remark, COALESCE(o.order_no, COALESCE(NULLIF(pj.project_no, ''), pj.code) || ' ' || pj.name) order_no FROM work_logs w LEFT JOIN production_orders o ON o.id = w.order_id LEFT JOIN projects pj ON pj.id = w.project_id
