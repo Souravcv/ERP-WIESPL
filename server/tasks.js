@@ -10,6 +10,7 @@ import { myJourneyItems } from './journey.js';
 import { myFollowItems } from './pofollow.js';
 import { myIqcItems } from './iqc.js';
 import { myChallanChecks } from './challancheck.js';
+import { ageing } from './receivables.js';
 
 const today = () => new Date().toLocaleString('sv-SE').slice(0, 10);
 const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return x.toLocaleString('sv-SE').slice(0, 10); };
@@ -134,6 +135,22 @@ export function myTasks(user) {
     }
     due.sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
     group('order', '📦', 'Material to order this week', due.slice(0, 50));
+  }
+
+  // Accounts: retention the customers have to release (due within a week or past), and customers over their credit limit.
+  if (canView('invoices', role) && (hasFunction(role, 'pay_record') || hasFunction(role, 'pay_approve'))) {
+    try {
+      const { customers } = ageing();
+      const retention = customers.flatMap(c => c.invoices.map(i => ({ ...i, customer: c.customer })));
+      const dates = new Map(db.prepare("SELECT id, retention_due FROM invoices WHERE retention_amount > 0 AND retention_due IS NOT NULL").all().map(r => [r.id, r.retention_due]));
+      group('retention', '🔒', 'Retention to collect', retention
+        .map(i => ({ ...i, on: dates.get(i.id) }))
+        .filter(i => i.on && i.on <= soon && (i.retention_held > 0.5 || i.on <= t))
+        .sort((a, b) => a.on.localeCompare(b.on)).slice(0, 40)
+        .map(i => ({ title: `Retention of ${i.invoice_no} – ${i.customer || ''}`, sub: `${i.on <= t ? 'due since' : 'due on'} ${fmt(i.on)}`, link: `#/view/invoices/${i.id}`, due: i.on, late: i.on < t })));
+      group('credit', '⛔', 'Customers over their credit limit', customers.filter(c => c.limit_status === 'over')
+        .map(c => ({ title: `${c.customer} is over the credit limit`, sub: `owes ₹ ${Math.round(c.net).toLocaleString('en-IN')} · limit ₹ ${Math.round(c.credit_limit).toLocaleString('en-IN')}`, link: `#/receivables/statement/${c.customer_id}`, late: true })));
+    } catch (e) { console.error('receivable tasks', e.message); }
   }
 
   // Follow-ups due

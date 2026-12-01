@@ -5,6 +5,8 @@ import { itemPicker } from './form.js';
 
 const rs = v => (v ? `₹ ${inr(v, 0)}` : '');
 const TABS = [['ageing', '⏳ Ageing'], ['statement', '📒 Customer statement'], ['receipts', '💰 Receipts register'], ['tds', '🧾 TDS by customers']];
+const LIMIT_TEXT = { over: '⛔ Over limit', near: '⚠ Near limit' };
+const limitTag = c => (LIMIT_TEXT[c.limit_status] ? h('div', { style: { fontSize: '11px', fontWeight: 600, color: c.limit_status === 'over' ? 'var(--bad)' : 'var(--warn)' } }, `${LIMIT_TEXT[c.limit_status]} ${rs(c.credit_limit)}`) : null);
 const kpi = (l, v, sub, c) => h('div.kpi', h('div.label', l), h('div.value', { style: c ? { color: c } : {} }, v || '₹ 0'), sub ? h('div.sub', sub) : null);
 const fy0 = () => { const d = new Date(); const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; return `${y}-04-01`; };
 
@@ -34,23 +36,26 @@ async function ageing(box) {
     const body = h('tbody');
     const draw = () => body.replaceChildren(...d.customers.flatMap(c => [
       h('tr.clickable', { onclick: () => { open.has(c.customer_id) ? open.delete(c.customer_id) : open.add(c.customer_id); draw(); } },
-        h('td', open.has(c.customer_id) ? '▾ ' : '▸ ', h('a', { href: `#/receivables/statement/${c.customer_id}`, onclick: e => e.stopPropagation() }, c.customer || '')),
+        h('td', open.has(c.customer_id) ? '▾ ' : '▸ ', h('a', { href: `#/receivables/statement/${c.customer_id}`, onclick: e => e.stopPropagation() }, c.customer || ''), limitTag(c)),
         ...cols.map(([k]) => h('td.num', { style: { color: k === 'd90p' && c[k] ? 'var(--bad)' : k !== 'not_due' && c[k] ? 'var(--warn)' : '' } }, rs(c[k]))),
-        h('td.num', rs(c.retention)), h('td.num', h('b', rs(c.total))), h('td.num', { style: { color: 'var(--good)' } }, c.advance ? `− ${rs(c.advance)}` : ''), h('td.num', h('b', rs(c.net)))),
+        h('td.num', rs(c.retention)), d.interest_pct ? h('td.num', rs(c.interest)) : null, h('td.num', h('b', rs(c.total))), h('td.num', { style: { color: 'var(--good)' } }, c.advance ? `− ${rs(c.advance)}` : ''), h('td.num', h('b', rs(c.net)))),
       ...(open.has(c.customer_id) ? c.invoices.map(i => h('tr.clickable', { style: { background: 'var(--bg)' }, onclick: () => (location.hash = `#/view/invoices/${i.id}`) },
         h('td', { style: { paddingLeft: '28px', fontSize: '12px' } }, `${i.invoice_no} · ${fmtDate(i.date)}${i.milestone ? ' · ' + i.milestone : ''}`, h('div.muted', { style: { fontSize: '11px' } }, `due ${fmtDate(i.due_date)}${i.days > 0 && i.due_now > 0.5 ? ` · ${i.days} days late` : ''} · ${i.status}`)),
         ...cols.map(([k]) => h('td.num', { style: { fontSize: '12px' } }, i.bucket === k ? rs(i.due_now) : '')),
-        h('td.num', { style: { fontSize: '12px' } }, rs(i.retention_held)), h('td.num', { style: { fontSize: '12px' } }, rs(i.balance)), h('td'), h('td'))) : []),
+        h('td.num', { style: { fontSize: '12px' } }, rs(i.retention_held)), d.interest_pct ? h('td.num', { style: { fontSize: '12px' } }, rs(i.interest)) : null, h('td.num', { style: { fontSize: '12px' } }, rs(i.balance)), h('td'), h('td'))) : []),
     ]));
     draw();
     out.replaceChildren(
       h('div.kpis', kpi('Receivable', rs(t.total), 'issued tax invoices not yet settled'), kpi('Overdue', rs(t.overdue), 'past the due date', t.overdue ? 'var(--bad)' : null),
         kpi('90+ days', rs(t.d90p), '', t.d90p ? 'var(--bad)' : null), kpi('Retention held', rs(t.retention), 'not yet due'),
+        kpi('Retention due', rs(t.retention_due), 'to be released by the customer', t.retention_due ? 'var(--warn)' : null),
+        d.interest_pct ? kpi('Interest on late money', rs(t.interest), `at ${d.interest_pct}% a year · not billed`) : null,
+        t.over_limit || t.near_limit ? kpi('Over credit limit', String(t.over_limit), `${t.near_limit} near the limit`, t.over_limit ? 'var(--bad)' : 'var(--warn)') : null,
         kpi('Advances not adjusted', rs(t.advance), 'received, no invoice yet', t.advance ? 'var(--good)' : null), kpi('Net receivable', rs(t.net))),
-      h('div.card.flush', h('div.table-wrap', h('table.data', h('thead', h('tr', ['Customer', ...cols.map(c => c[1]), 'Retention', 'Total', 'Advance', 'Net'].map(x => h('th', x)))), body,
-        h('tfoot', h('tr', h('td', h('b', `${d.customers.length} customer(s)`)), ...cols.map(([k]) => h('td.num', h('b', rs(t[k])))), h('td.num', h('b', rs(t.retention))), h('td.num', h('b', rs(t.total))),
+      h('div.card.flush', h('div.table-wrap', h('table.data', h('thead', h('tr', ['Customer', ...cols.map(c => c[1]), 'Retention', ...(d.interest_pct ? ['Interest'] : []), 'Total', 'Advance', 'Net'].map(x => h('th', x)))), body,
+        h('tfoot', h('tr', h('td', h('b', `${d.customers.length} customer(s)`)), ...cols.map(([k]) => h('td.num', h('b', rs(t[k])))), h('td.num', h('b', rs(t.retention))), d.interest_pct ? h('td.num', h('b', rs(t.interest))) : null, h('td.num', h('b', rs(t.total))),
           h('td.num', h('b', t.advance ? `− ${rs(t.advance)}` : '')), h('td.num', h('b', rs(t.net)))))))),
-      h('p.muted', `As on ${fmtDate(d.as_of)}. Age = days past the invoice due date. Settled = amount received + TDS deducted by the customer + credit notes + advances adjusted. Retention counts as due from its retention date. Click a customer for the invoices.`));
+      h('p.muted', `As on ${fmtDate(d.as_of)}. Age = days past the invoice due date. Settled = amount received + TDS deducted by the customer + credit notes + advances adjusted. Retention counts as due from its retention date. Click a customer for the invoices.${d.interest_pct ? ' Interest is simple interest on today’s late balance: the invoice from its due date, retention from its retention date.' : ''}`));
   };
   box.replaceChildren(h('div.toolbar', h('span', { style: { minWidth: '260px' } }, itemPicker(customers, null, { onPick: id => { customerId = id; load(); } })),
     h('span', { style: { minWidth: '260px' } }, itemPicker(projects, null, { onPick: id => { projectId = id; load(); } })), h('button.btn', { onclick: () => window.print() }, '🖨 Print')), out);
@@ -66,7 +71,7 @@ async function statement(box, customerId) {
   const load = async () => {
     const q = new URLSearchParams({ ...(from.value ? { from: from.value } : {}), ...(to.value ? { to: to.value } : {}) });
     const d = await api(`/customer-statement/${customerId}?${q}`);
-    const t = d.totals, a = d.ageing;
+    const t = d.totals, a = d.ageing, cr = d.credit;
     out.replaceChildren(
       h('div.card', h('div', { style: { display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' } },
         h('div', h('h2', { style: { margin: 0 } }, d.customer.name), h('div.muted', [d.customer.gstin && `GSTIN ${d.customer.gstin}`, d.customer.pan && `PAN ${d.customer.pan}`, d.customer.phone].filter(Boolean).join(' · ')),
@@ -74,7 +79,8 @@ async function statement(box, customerId) {
         h('div', { style: { textAlign: 'right' } }, h('b', 'Statement of account'), h('div.muted', `${d.from ? fmtDate(d.from) : 'From the start'} – ${fmtDate(d.to)}`)))),
       h('div.kpis', kpi('Opening balance', rs(d.opening) || '₹ 0'), kpi('Invoiced', rs(t.invoiced)), kpi('Received + credit notes', rs(t.credited), t.tds ? `incl. TDS ${rs(t.tds)}` : ''),
         kpi('Balance', `₹ ${inr(t.closing, 0)}`, t.closing < 0 ? 'advance with us' : '', t.closing > 0 ? 'var(--warn)' : null),
-        a ? kpi('Overdue', rs(a.overdue), a.retention ? `retention held ${rs(a.retention)}` : '', a.overdue ? 'var(--bad)' : null) : null),
+        a ? kpi('Overdue', rs(a.overdue), a.retention ? `retention held ${rs(a.retention)}` : '', a.overdue ? 'var(--bad)' : null) : null,
+        cr?.credit_limit ? kpi('Credit limit', rs(cr.credit_limit), `owes ${rs(cr.outstanding) || '₹ 0'} today${LIMIT_TEXT[cr.status] ? ' · ' + LIMIT_TEXT[cr.status] : ''}`, cr.status === 'over' ? 'var(--bad)' : cr.status === 'near' ? 'var(--warn)' : null) : null),
       h('div.card.flush', h('div.table-wrap', h('table.data', h('thead', h('tr', ['Date', 'Entry', 'Reference', 'Debit (+)', 'Credit (−)', 'of which TDS', 'Balance'].map(x => h('th', x)))),
         h('tbody', d.opening ? h('tr', h('td'), h('td', h('b', 'Opening balance')), h('td'), h('td'), h('td'), h('td'), h('td.num', h('b', `₹ ${inr(d.opening, 0)}`))) : null,
           d.entries.map(e => h('tr.clickable', { onclick: () => (location.hash = e.link) }, h('td.nowrap', fmtDate(e.date)),

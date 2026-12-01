@@ -1194,8 +1194,13 @@ function actionsFor(entity, row, reload, ctx = {}) {
       if (st === 'Draft' && can('invoices')) A.push(h('button.btn.primary', { onclick: busy(async () => {
         if (ctx.save) await ctx.save({ quiet: true });
         const r = await api(`/invoices/${id}`);
+        // Credit limit: a warning only, the invoice can still be issued.
+        const cr = tax && r.customer_id ? await api(`/receivables/credit/${r.customer_id}`).catch(() => null) : null;
+        const after = cr ? cr.outstanding + (Number(r.total) || 0) : 0;
         const ok = await modal(`Issue this ${tax ? 'tax invoice' : 'proforma'}?`, h('div.grid',
           h('p', `₹ ${inr(r.total)} to ${r.customer_id_label || ''}, dated ${fmtDate(r.date)}.`),
+          cr?.credit_limit && after >= cr.credit_limit * 0.8 ? h('p', { style: { color: after > cr.credit_limit ? 'var(--bad)' : 'var(--warn)', fontWeight: 600 } },
+            `${after > cr.credit_limit ? '⛔ This takes the customer over the credit limit' : '⚠ This takes the customer near the credit limit'}: ₹ ${inr(after)} owed after this invoice, limit ₹ ${inr(cr.credit_limit)}.`) : null,
           tax ? h('p.muted', `It gets the next invoice number and is locked: after this it is corrected only by a credit note.${Number(r.retention_pct) > 0 ? ` Retention ${r.retention_pct}% (₹ ${inr(r.total * r.retention_pct / 100)}) is held until the retention date.` : ''}`) : h('p.muted', 'Money received against it is recorded as an advance on the sales order.')),
           [{ label: 'Cancel', value: false }, { label: '✔ Issue', cls: 'primary', value: true }]);
         if (!ok) return;

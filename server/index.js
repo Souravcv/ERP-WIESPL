@@ -146,7 +146,7 @@ const pickable = (entity, role) => canView(entity, role) || Object.entries(ENTIT
 const settingsFor = role => {
   const { web_mail_pass, ...all } = getSettings(); // the mail password goes in and never comes back out
   if (role === 'admin') return { ...all, web_mail_pass_set: !!web_mail_pass };
-  const out = Object.fromEntries(Object.entries(all).filter(([k]) => !/^(hr_|web_)|^(payment_approval_limit|expense_po_limit|bill_tolerance_pct|sales_margin_pct|service_margin_pct)$/.test(k)));
+  const out = Object.fromEntries(Object.entries(all).filter(([k]) => !/^(hr_|web_)|^(payment_approval_limit|expense_po_limit|bill_tolerance_pct|overdue_interest_pct|sales_margin_pct|service_margin_pct)$/.test(k)));
   if (canView('employees', role)) out.hr_bond_template = all.hr_bond_template;
   return out;
 };
@@ -590,6 +590,7 @@ api.post('/payments/:id/form16a', wrap(req => recv.form16aReceived(req.params.id
 api.post('/credit_notes/:id/submit', need('credit_notes'), wrap(req => tx(() => { recv.prepareCreditNote(req.params.id, req.user); return wf.submitForApproval('Credit Note', req.params.id, req.user); })));
 const arView = req => { if (!canView('invoices', req.user.role)) throw new HttpError(403, 'No access to invoices'); };
 api.get('/receivables/ageing', wrap(req => { arView(req); return recv.ageing(req.query); }));
+api.get('/receivables/credit/:id', wrap(req => { arView(req); return recv.creditStatus(req.params.id); }));
 api.get('/customer-statement/:id', wrap(req => { arView(req); return recv.customerStatement(req.params.id, req.query); }));
 api.get('/receipts-register', wrap(req => { arView(req); return recv.receiptsRegister(req.query); }));
 // Project Planner (Gantt): the schedule worked out, saved from the grid, started from a template, baselined.

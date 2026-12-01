@@ -1,7 +1,7 @@
 // Receivables: invoices raised against the sales order's billing milestones, issued (numbered in date order, locked),
 // money received against them with the TDS the customer deducted, advances on the order adjusted against its invoices,
 // retention held until its date, credit notes approved by the GM; ageing and the customer statement.
-import { db, tx, audit } from './db.js';
+import { db, tx, audit, getSettings } from './db.js';
 import { getRow, listRows, insertRow, updateRow, HttpError } from './crud.js';
 import { hasFunction, canWrite } from '../public/js/schema.js';
 import { invoiceMoney } from './hooks.js';
@@ -166,13 +166,35 @@ function advancesByCustomer(customerId) {
   return out;
 }
 
+// Credit limit of a customer against what they owe (net of advances): over it, or near it from 80%.
+const NEAR_LIMIT = 0.8;
+const limitStatus = (net, limit) => (!(limit > 0) ? null : net > limit + 0.5 ? 'over' : net >= limit * NEAR_LIMIT ? 'near' : 'ok');
+
+// Interest on money that is late, simple, at the yearly rate of the settings: the invoice amount from its due date, and
+// the retention from its own retention date. On today's unpaid balance only; it is shown, never billed.
+const interestRate = () => Math.max(0, Number(getSettings().overdue_interest_pct) || 0);
+function invoiceInterest(i, due, retDue, rate, t) {
+  if (!rate) return 0;
+  const retention = Math.min(retDue, i.due_now);
+  const part = (amount, from) => Math.max(0, amount) * rate / 100 * Math.max(0, daysBetween(from, t)) / 365;
+  return r2(part(i.due_now - retention, due) + (retention > 0 ? part(retention, i.retention_due) : 0));
+}
+
+export function creditStatus(customerId) {
+  const c = getRow('customers', customerId);
+  const row = ageing({ customer_id: c.id }).customers[0];
+  const net = row?.net || 0, limit = Number(c.credit_limit) || 0;
+  return { customer_id: c.id, customer: c.name, credit_limit: limit, outstanding: net, overdue: row?.overdue || 0, status: limitStatus(net, limit) };
+}
+
 export function ageing({ customer_id, project_id } = {}) {
   const t = today();
+  const rate = interestRate();
   const q = { type: 'Tax Invoice', ...(customer_id ? { customer_id } : {}), ...(project_id ? { project_id } : {}) };
   const inv = listRows('invoices', q).filter(i => !['Draft', 'Cancelled'].includes(i.status) && i.balance > 0.5);
   const adv = advancesByCustomer(customer_id);
   const by = {};
-  const blank = (id, name) => ({ customer_id: id, customer: name, not_due: 0, d30: 0, d60: 0, d90: 0, d90p: 0, retention: 0, retention_due: 0, advance: 0, total: 0, invoices: [] });
+  const blank = (id, name) => ({ customer_id: id, customer: name, not_due: 0, d30: 0, d60: 0, d90: 0, d90p: 0, retention: 0, retention_due: 0, interest: 0, advance: 0, total: 0, invoices: [] });
   for (const i of inv) {
     const c = by[i.customer_id] ||= blank(i.customer_id, i.customer_id_label);
     const due = i.due_date || i.date;
@@ -184,18 +206,26 @@ export function ageing({ customer_id, project_id } = {}) {
     c.retention = r2(c.retention + held);
     c.retention_due = r2(c.retention_due + retDue);
     c.total = r2(c.total + i.balance);
+    const interest = invoiceInterest(i, due, retDue, rate, t);
+    c.interest = r2(c.interest + interest);
     c.invoices.push({ id: i.id, invoice_no: i.invoice_no, date: i.date, due_date: due, milestone: i.milestone, total: i.total, balance: i.balance, due_now: i.due_now,
-      retention_held: held, days: overdueDays, bucket: b, status: i.status, so: i.sales_order_id_label });
+      retention_held: held, interest, days: overdueDays, bucket: b, status: i.status, so: i.sales_order_id_label });
   }
   for (const [cid, v] of Object.entries(adv)) {
     if (!(v > 0.5)) continue;
     const c = by[cid] ||= blank(Number(cid), db.prepare('SELECT name FROM customers WHERE id = ?').get(Number(cid))?.name);
     c.advance = v;
   }
-  const customers = Object.values(by).map(c => ({ ...c, net: r2(c.total - c.advance), overdue: r2(c.d30 + c.d60 + c.d90 + c.d90p) }))
+  // The limit is for the customer as a whole, so it is not judged on one project's invoices.
+  const limits = new Map(db.prepare('SELECT id, credit_limit FROM customers WHERE credit_limit > 0').all().map(c => [c.id, c.credit_limit]));
+  const customers = Object.values(by).map(c => {
+    const net = r2(c.total - c.advance), limit = project_id ? 0 : limits.get(Number(c.customer_id)) || 0;
+    return { ...c, net, overdue: r2(c.d30 + c.d60 + c.d90 + c.d90p), credit_limit: limit, limit_status: limitStatus(net, limit) };
+  })
     .sort((a, b) => b.overdue - a.overdue || b.total - a.total);
   const sum = k => r2(customers.reduce((s, c) => s + (c[k] || 0), 0));
-  return { as_of: t, customers, totals: Object.fromEntries([...BUCKETS, 'retention', 'retention_due', 'advance', 'total', 'net', 'overdue'].map(k => [k, sum(k)])) };
+  return { as_of: t, interest_pct: rate, customers, totals: { ...Object.fromEntries([...BUCKETS, 'retention', 'retention_due', 'interest', 'advance', 'total', 'net', 'overdue'].map(k => [k, sum(k)])),
+    over_limit: customers.filter(c => c.limit_status === 'over').length, near_limit: customers.filter(c => c.limit_status === 'near').length } };
 }
 
 // Statement of account: invoices (+), credit notes (−), receipts (− amount and TDS), running balance.
@@ -227,7 +257,8 @@ export function customerStatement(customerId, { from, to } = {}) {
   return { customer: { id: c.id, name: c.name, gstin: c.gstin, pan: c.pan, address: c.address, state: c.state, phone: c.phone, credit_days: c.credit_days },
     from: from || null, to: to || today(), opening, entries: shown,
     totals: { invoiced: s('debit'), credited: s('credit'), tds: s('tds'), closing: shown.length ? shown[shown.length - 1].balance : opening },
-    ageing: a && { not_due: a.not_due, d30: a.d30, d60: a.d60, d90: a.d90, d90p: a.d90p, retention: a.retention, advance: a.advance, overdue: a.overdue } };
+    ageing: a && { not_due: a.not_due, d30: a.d30, d60: a.d60, d90: a.d90, d90p: a.d90p, retention: a.retention, advance: a.advance, overdue: a.overdue },
+    credit: creditStatus(c.id) };
 }
 
 // Receipts register (and the TDS-by-customer register when tds_only).

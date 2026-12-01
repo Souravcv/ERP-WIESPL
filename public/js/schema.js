@@ -431,6 +431,7 @@ export const ENTITIES = {
       { key: 'gstin', label: 'GSTIN', type: 'text' },
       { key: 'pan', label: 'PAN', type: 'text', hint: 'For the TDS they deduct (Form 26AS)' },
       { key: 'credit_days', label: 'Credit Days', type: 'number', default: 30, hint: 'Invoice due date = invoice date + these days, unless the milestone says otherwise' },
+      { key: 'credit_limit', label: 'Credit Limit (₹)', type: 'money', hint: 'Most this customer may owe at one time. Blank = no limit. Receivables and “Issue invoice” warn when it is near (80%) or crossed' },
       { key: 'capacity', label: 'Hospital Capacity (beds)', type: 'text' },
       { key: 'notes', label: 'Notes', type: 'textarea', span: 2 },
     ],
