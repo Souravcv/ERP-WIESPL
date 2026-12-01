@@ -52,11 +52,16 @@ function buildNav(pending = 0) {
   const role = state.user.role;
   $('btn-signature').style.display = WORKER_ROLES.includes(role) ? 'none' : ''; // no documents to sign
   nav.replaceChildren(h('a', { href: '#/dashboard' }, '📊 Dashboard'), hasFunction(role, 'see_business') ? h('a', { href: '#/business' }, '💹 Business results') : null, h('a.nav-ai', { href: '#/ai' }, '🤖 WIESPL AI'), h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null), WORKER_ROLES.includes(role) ? null : h('a', { href: '#/drafts' }, '📝 My drafts'), h('a', { href: '#/attend' }, '🕘 My attendance'), h('a', { href: '#/policies' }, '📜 Company Policies'), h('a', { href: '#/performance' }, '📈 Performance'), hasFunction(role, 'screen_taskboard') ? h('a', { href: '#/taskboard' }, '🗂️ Task board') : null, hasFunction(role, 'screen_news') ? h('a', { href: '#/news' }, '📰 News') : null);
+  // each screen once (the first group that has it), with its short name; the explanation in brackets shows on hover
+  const seen = new Set();
+  const once = href => !seen.has(href) && seen.add(href);
+  const short = label => { const m = String(label).match(/^(.*?)\s*\((.+)\)\s*$/); return m ? m[1] : label; };
   for (const g of GROUPS) {
     const links = [
-      ...(EXTRA_LINKS[g] || []).filter(l => (l[3].startsWith('fn:') ? hasFunction(role, l[3].slice(3)) : canView(l[3], role)) && !WORKER_ROLES.includes(role)).map(([href, icon, label]) => h('a', { href }, `${icon} ${label}`)),
-      ...Object.entries(ENTITIES).filter(([k, e]) => e.group === g && e.nav !== false && canView(k, role) && !(k === 'items' && WORKER_ROLES.includes(role)))
-        .map(([key, e]) => h('a', { href: `#/list/${key}` }, `${e.icon} ${e.label}`, key === 'approvals' && pending ? h('span.count', pending) : null)),
+      ...(EXTRA_LINKS[g] || []).filter(l => (l[3].startsWith('fn:') ? hasFunction(role, l[3].slice(3)) : canView(l[3], role)) && !WORKER_ROLES.includes(role) && once(l[0]))
+        .map(([href, icon, label]) => h('a', { href, title: label }, `${icon} ${short(label)}`)),
+      ...Object.entries(ENTITIES).filter(([k, e]) => e.group === g && e.nav !== false && canView(k, role) && !(k === 'items' && WORKER_ROLES.includes(role)) && once(`#/list/${k}`))
+        .map(([key, e]) => h('a', { href: `#/list/${key}`, title: e.label }, `${e.icon} ${short(e.label)}`, key === 'approvals' && pending ? h('span.count', pending) : null)),
     ];
     navGroup(nav, g, links);
   }

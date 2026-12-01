@@ -196,6 +196,9 @@ table.data tfoot td { font-weight: 700; background: var(--surface-2); }
   .form-grid .span-2 { grid-column: auto; }
   .user-box #user-name { display: none; }
   .bar-row { grid-template-columns: 90px 1fr 36px; }
+  /* finger-size targets on phones and tablets */
+  .btn:not(.small), nav a { min-height: 44px; }
+  nav a { align-items: center; }
 }
 
 /* ---------------------------------------------------------------- sectioned forms (enquiry register) */
@@ -264,6 +267,7 @@ dl.detail-grid dd { margin: 0; font-size: 13px; white-space: pre-line; overflow-
   table.data.cards td[data-label]::before { content: attr(data-label); flex: none; width: 110px; color: var(--muted); font-size: 12px; }
   table.data.cards td.expander { position: absolute; left: 8px; top: 8px; width: auto; }
   table.data.cards td.clip { max-width: none; white-space: normal; }
+  table.data.cards td.blank { display: none; } /* a phone card shows only what is filled */
   table.data.cards tr.detail-row > td { padding: 8px 12px; }
 }
 

@@ -47,7 +47,7 @@ function webLeadsCard() {
 // Each person sees the dashboard of their work: sales / CRM, store, or both (as tabs).
 export async function dashboardView(root) {
   const role = state.user.role;
-  const views = [canView('enquiries', role) && ['crm', '📈 Sales & CRM'], canView('items', role) && ['store', '🏬 Store'],
+  const views = [canView('enquiries', role) && ['crm', '📈 Sales & CRM'], canView('items', role) && hasFunction(role, 'see_store_stock') && ['store', '🏬 Store'],
     (canView('invoices', role) || hasFunction(role, 'po_commercial')) && ['accounts', '💼 Accounts'],
     canView('projects', role) && canView('purchase_orders', role) && ['projects', '🏗️ Projects'], canView('service_tickets', role) && ['service', '🛠️ Service'],
     ['enquiries', 'sales_orders', 'projects'].some(e => canView(e, role)) && ['journey', '🧭 Order Journey']].filter(Boolean);
