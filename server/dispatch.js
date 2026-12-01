@@ -33,7 +33,7 @@ function parseSheet(ws) {
   let hdr = null;
   for (let r = 1; r <= Math.min(15, ws.rowCount) && !hdr; r++) {
     const vals = Array.from(ws.getRow(r).values, v => norm(str(v)));
-    const desc = vals.findIndex(v => ['particulars', 'description', 'itemsdescription', 'itemdescription'].includes(v));
+    const desc = vals.findIndex(v => ['particulars', 'description', 'itemsdescription', 'itemdescription', 'itemname', 'nameofitem', 'nameoftheitem'].includes(v));
     const sr = vals.findIndex(v => ['srno', 'sr', 'srnoo'].includes(v));
     if (desc > 0 && sr > 0) hdr = { row: r, vals, desc, sr };
   }
@@ -58,15 +58,21 @@ function parseSheet(ws) {
   for (let r = 1; r <= hdr.row && !woNo; r++) ws.getRow(r).eachCell(c => { const m = str(c.value).match(WO_RE); if (m && !woNo) woNo = m[0].replace(/\s+/g, ' ').replace(/\s*\/\s*/g, ' / '); });
 
   const lines = [];
-  let heading = null;
+  let heading = null, lastSr = '';
   for (let r = hdr.row + 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
     if (!row.hasValues) continue;
     const desc = str(row.getCell(hdr.desc).value);
     if (/^(for,|authori[sz]ed signatory)/i.test(desc)) break;
     let sr = str(row.getCell(hdr.sr).value);
+    if (norm(sr) === vals[hdr.sr] && norm(desc) === vals[hdr.desc]) continue; // the header repeated further down the sheet
+    if (/^(sub\s*-?\s*total|total)\b/i.test(sr) || /^(sub\s*-?\s*total|total)\b/i.test(desc)) continue; // amounts, not material
     if (/^#|ref!/i.test(sr)) sr = '';
     if (/^\d+\.\d{6,}$/.test(sr)) sr = String(Math.round(Number(sr) * 10) / 10); // 1.1000000000000001 → 1.1
+    // Excel keeps 2.10 as the number 2.1: after 2.9 in the same group it is 2.10 (then 2.11 …)
+    { const m = sr.match(/^(\d+)\.(\d+)$/), last = lastSr.match(/^(\d+)\.(\d+)$/);
+      if (m && last && m[1] === last[1] && Number(m[2]) <= Number(last[2]) && Number(`${m[1]}.${Number(last[2]) + 1}`) === Number(sr)) sr = `${m[1]}.${Number(last[2]) + 1}`;
+      if (/^\d+\.\d+$/.test(sr)) lastSr = sr; }
     const uomText = uomCol > 0 ? str(row.getCell(uomCol).value) : '';
     let qty = null, area = [], ur = false;
     if (qtyCol > 0) {
@@ -106,12 +112,30 @@ function parseSheet(ws) {
       lines.push({ kind: 'Heading', sr_no: sr, description: desc, uom: null, qty: null, heading: null });
       continue;
     }
+    // An item named above without a quantity or UOM ("Hermetically Sealed Swing Door", "Air Handling Unit") and then its
+    // size / capacity line ("Door Size 1500 × 2100", "AHU Capacity 3000 cfm"): the first is the heading of the second.
+    if (hasQty && prev?.kind === 'Item' && prev.qty == null && !prev.uom && /\b(size|capacity|rating|model|type)\b/i.test(desc)) {
+      prev.kind = 'Heading';
+      const parent = firstLine(prev.description).slice(0, 120);
+      const short = desc.split(/\s+/).length <= 3;
+      const uom = uomText || null;
+      lines.push({ kind: 'Item', sr_no: sr, description: short ? `${parent}: ${desc}` : desc, spec: spec || null, make: make || null, uom, qty, area_qty: area.join(', ') || null, heading: parent,
+        remarks: [ur ? 'Qty UR (to be decided)' : null, remark || null].filter(Boolean).join(' · ') || null });
+      continue;
+    }
     // A heading only applies to lines numbered under it (1 → 1.1, 1.2).
     const under = heading && sr && heading.sr && sr.startsWith(heading.sr + '.') ? heading.text : null;
     // the UOM left blank on the next size of the same material is the one above
     const uom = uomText || (hasQty && prev?.kind === 'Item' ? prev.uom : null);
     lines.push({ kind: 'Item', sr_no: sr, description: desc, spec: spec || null, make: make || null, uom: uom || null, qty, area_qty: area.join(', ') || null, heading: under,
       remarks: [ur ? 'Qty UR (to be decided)' : null, remark || null].filter(Boolean).join(' · ') || null });
+  }
+  for (let i = lines.length - 1; i > 0; i--) {
+    const l = lines[i], above = lines[i - 1];
+    if (l.kind === 'Item' && l.qty == null && !l.uom && !/UR/.test(l.remarks || '') && above.kind === 'Item' && above.qty != null) {
+      above.spec = [above.spec, `${firstLine(l.description)}${l.spec ? ': ' + l.spec : ''}`].filter(Boolean).join('\n');
+      lines.splice(i, 1);
+    }
   }
   return { section: ws.name.trim(), wo_no: woNo, lines };
 }
