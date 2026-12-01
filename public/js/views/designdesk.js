@@ -18,7 +18,14 @@ async function projectDrawingsView(out) {
   const upload = p => {
     const inp = h('input', { type: 'file', accept: '.dwg,.dxf', style: { display: 'none' }, onchange: async () => {
       const f = inp.files[0]; if (!f) return;
-      try { toast(`Uploading ${f.name}…`); await api(`/design-desk-projects/${p.id}/drawing?name=${encodeURIComponent(f.name)}`, { method: 'POST', raw: f }); toast('Drawing added'); await projectDrawingsView(out); } catch (e) { fail(e); }
+      const kind = h('select', h('option', { value: 'scope' }, 'WIESPL scope drawing (next revision)'), h('option', { value: 'client' }, 'Client drawing'), h('option', { value: 'as-built' }, 'As-built drawing'));
+      const note = h('input', { placeholder: 'optional, e.g. "after client comments 28/11"' });
+      const next = Math.max(-1, ...p.drawings.filter(x => x.entity === 'projects').map(x => x.rev ?? -1)) + 1;
+      const ok = await modal(`Add ${f.name}`, h('div.grid', { style: { gap: '8px' } }, h('label', 'What is it', kind), h('p.muted', { style: { margin: 0 } }, `A scope drawing becomes Rev ${next} and is marked ★ latest.`), h('label', 'Note', note)),
+        [{ label: 'Cancel', value: false }, { label: '⬆ Upload', cls: 'primary', value: true }]);
+      inp.value = '';
+      if (!ok) return;
+      try { toast(`Uploading ${f.name}…`); await api(`/design-desk-projects/${p.id}/drawing?name=${encodeURIComponent(f.name)}&kind=${kind.value}&note=${encodeURIComponent(note.value.trim())}`, { method: 'POST', raw: f }); toast('Drawing added'); await projectDrawingsView(out); } catch (e) { fail(e); }
     } });
     return [inp, h('button.btn.small', { type: 'button', onclick: () => inp.click() }, '⬆ Add drawing')];
   };
@@ -32,7 +39,8 @@ async function projectDrawingsView(out) {
         h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, p.steps.map(s => h(s.href ? 'a.badge' : 'span.badge', { class: s.done ? 'good' : '', href: s.href || undefined, title: s.note || '', style: { textDecoration: 'none' } }, `${s.done ? '✓' : '○'} ${s.label}`))),
         p.next ? h('div', { style: { marginTop: '6px' } }, h('b', `Next (${p.done}/${p.steps.length}): `), p.next.href ? h('a', { href: p.next.href }, p.next.text) : p.next.text) : h('div', { style: { marginTop: '6px', color: 'var(--good)' } }, '✓ Design done for this project')) : null,
       p.drawings.length ? h('div.table-wrap', h('table.data', h('tbody', p.drawings.map(f => h('tr',
-        h('td', h('b', f.filename), h('div.muted', { style: { fontSize: '11px' } }, `${f.from}${f.note ? ' · ' + f.note : ''} · ${f.uploaded_by || ''} ${fmtDate(String(f.at || '').slice(0, 10))}`)),
+        h('td', h('b', f.filename), f.rev != null ? h('span.badge', { class: f.latest ? 'good' : '', style: { marginLeft: '6px' } }, `Rev ${f.rev}${f.latest ? ' ★ latest' : ''}`) : null, f.as_built ? h('span.badge.info', { style: { marginLeft: '6px' } }, 'As-built') : null,
+          h('div.muted', { style: { fontSize: '11px' } }, `${f.from}${f.note ? ' · ' + f.note : ''} · ${f.uploaded_by || ''} ${fmtDate(String(f.at || '').slice(0, 10))}`)),
         h('td.nowrap', h('a.btn.small', { href: `/api/files/${f.id}`, title: 'Download to open in AutoCAD' }, '⬇ Download'), ' ',
           h('a.btn.small', { href: `#/plan3d/${f.id}?n=${encodeURIComponent(f.filename)}` }, '🧊 3D / sizes')))))))
         : h('p.muted', { style: { margin: '6px 0 0' } }, 'No drawings yet.'))));

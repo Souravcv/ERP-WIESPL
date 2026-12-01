@@ -1236,7 +1236,7 @@ api.post('/design-desk/:id/drawing', express.raw({ type: () => true, limit: '200
 api.post('/design-desk/:id/to-quotation', wrap(req => designDesk.toQuotation(req.params.id, req.user)));
 api.get('/design-desk-projects', wrap(req => designDesk.projectDrawings(req.user)));
 api.post('/design-desk-projects/:id/drawing', express.raw({ type: () => true, limit: '200mb' }), wrap(req => {
-  const saved = designDesk.uploadProjectDrawing(req.params.id, { filename: req.query.name, mime: req.headers['x-file-type'], note: req.query.note }, req.body, req.user);
+  const saved = designDesk.uploadProjectDrawing(req.params.id, { filename: req.query.name, mime: req.headers['x-file-type'], note: req.query.note, kind: req.query.kind }, req.body, req.user);
   preparePlan(roles.attachmentFile(saved.id)); // the 3D is ready before anyone opens it
   return saved;
 }));

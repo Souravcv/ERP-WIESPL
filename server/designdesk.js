@@ -237,7 +237,11 @@ export function projectDrawings(user) {
     const enq = new Set(db.prepare('SELECT enquiry_id FROM journeys WHERE project_id = ? AND enquiry_id IS NOT NULL').all(p.id).map(r => r.enquiry_id));
     const list = [...by('projects', new Set([p.id])), ...by('boqs', ids('boqs')), ...by('boms', ids('boms')), ...by('material_approvals', ids('material_approvals')),
       ...(p.sales_order_id ? by('sales_orders', new Set([p.sales_order_id])) : []), ...by('enquiries', enq)]
-      .map(f => ({ ...f, from: FROM[f.entity] || f.entity }));
+      .map(f => ({ ...f, from: FROM[f.entity] || f.entity, rev: (m => (m ? Number(m[1]) : null))(String(f.note || '').match(SCOPE)), as_built: /^As-built/i.test(f.note || '') }));
+    // newest scope revision first (★ latest), then as-built, then the rest by date
+    const revs = list.filter(f => f.rev != null).map(f => f.rev), top = revs.length ? Math.max(...revs) : null;
+    for (const f of list) f.latest = top != null && f.rev === top;
+    list.sort((a, b) => (b.rev ?? -1) - (a.rev ?? -1) || Number(b.as_built) - Number(a.as_built) || String(b.at).localeCompare(String(a.at)));
     return { id: p.id, label: `${p.project_no || p.code || ''} ${p.name}`.trim(), site: p.site, stage: p.stage, drawings: list, ...designSteps(p, list) };
   });
   return { can_edit: mayEdit(user), rows };
@@ -274,9 +278,16 @@ function designSteps(p, drawings) {
   const todo = steps.find(s => !s.done);
   return { steps, done: steps.filter(s => s.done).length, next: todo ? { text: NEXT[todo.label], href: todo.href } : null };
 }
-export function uploadProjectDrawing(projectId, { filename, mime, note }, buf, user) {
+export function uploadProjectDrawing(projectId, { filename, mime, note, kind }, buf, user) {
   if (!mayEdit(user)) throw new HttpError(403, 'Only the design team adds drawings here');
   if (!/\.(dwg|dxf)$/i.test(String(filename || ''))) throw new HttpError(400, 'Choose a DWG or DXF drawing');
   if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(Number(projectId))) throw new HttpError(404, 'Project not found');
-  return saveAttachment('projects', Number(projectId), { filename, mime, note: note || 'Design drawing' }, buf, user);
+  // the kind of drawing: client's, our scope (next revision of this project), or as-built
+  let label = note || 'Design drawing';
+  if (kind === 'scope') {
+    const rev = Math.max(-1, ...db.prepare("SELECT note FROM attachments WHERE entity = 'projects' AND record_id = ? AND note LIKE 'WIESPL scope Rev %'").all(Number(projectId)).map(a => Number(String(a.note).match(SCOPE)?.[1]) || 0)) + 1;
+    label = `WIESPL scope Rev ${rev}${note ? ' · ' + note : ''}`;
+  } else if (kind === 'as-built') label = `As-built${note ? ' · ' + note : ''}`;
+  else if (kind === 'client') label = `Client drawing${note ? ' · ' + note : ''}`;
+  return saveAttachment('projects', Number(projectId), { filename, mime, note: label }, buf, user);
 }
