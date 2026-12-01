@@ -185,6 +185,14 @@ export async function meetingView(root, id) {
     const head = h('div.page-head', backLink('#/meetings', '‹ Meetings'), h('h1', `🗣️ ${m.title}`), badge(STATUS[m.status] || m.status),
       h('div.actions',
         m.status === 'Approved' ? h('a.btn', { href: `#/print/meeting/${id}`, target: '_blank' }, '🖨 Minutes PDF') : null,
+        me.may_run && !(m.status === 'Live' && !me.chair) ? h('button.btn', { style: { color: 'var(--bad)' }, onclick: busy(async () => {
+          const made = m.points.filter(x => x.task_id && x.task_status !== 'Done').length;
+          const what = [m.lines.length ? `the transcript (${m.lines.length} lines)` : null, m.points.length ? `${m.points.length} point(s)` : null, made ? `${made} task(s) made from them (finished tasks are kept)` : null, 'the recording'].filter(Boolean).join(', ');
+          if (!await modal('Delete this meeting?', h('p', `“${m.title}” is deleted with ${what}. This cannot be undone.`), [{ label: 'Keep it', value: false }, { label: '🗑 Delete meeting', cls: 'danger', value: true }])) return;
+          if (session?.id === String(id)) stopSession();
+          const r = await api(`/meetings/${id}`, { method: 'DELETE' });
+          toast(`Meeting deleted${r.tasks_removed ? `, ${r.tasks_removed} task(s) removed` : ''}`); location.hash = '#/meetings';
+        }) }, '🗑 Delete') : null,
         m.status === 'Pending' && me.may_run ? h('button.btn', { onclick: busy(async () => { if (await modal('Cancel this meeting?', h('p', m.title), [{ label: 'Keep', value: false }, { label: 'Cancel meeting', cls: 'danger', value: true }])) { await api(`/meetings/${id}/cancel`, { method: 'POST' }); location.hash = '#/meetings'; } }) }, 'Cancel meeting') : null));
     const info = h('div.muted', { style: { marginBottom: '10px' } }, [p ? `Project: ${p.project_no || p.code || ''} ${p.name} · ${p.stage || ''}${p.site ? ' · ' + p.site : ''}` : null, `Due ${fmtDate(m.due_date)}`,
       m.chair ? `Chair: ${m.chair}` : null, m.started_at ? `Started ${m.started_at}` : null, m.ended_at ? `Ended ${m.ended_at}` : null].filter(Boolean).join('   ·   '));

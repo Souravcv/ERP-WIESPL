@@ -791,6 +791,7 @@ api.put('/meetings/:id/minutes', wrap(req => meetings.saveMinutes(req.params.id,
 api.post('/meetings/:id/redraft', wrap(req => meetings.redraft(req.params.id, req.user)));
 api.post('/meetings/:id/approve', wrap(req => meetings.approve(req.params.id, req.user)));
 api.post('/meetings/:id/cancel', wrap(req => meetings.cancel(req.params.id, req.user)));
+api.delete('/meetings/:id', wrap(req => meetings.remove(req.params.id, req.user)));
 api.get('/performance', wrap(req => perf.report(req.user, req.query)));
 api.get('/performance/ot-rules', wrap(req => overtime.getRules(req.user)));
 api.put('/performance/ot-rules', wrap(req => overtime.saveRules(req.user, req.body)));

@@ -53,7 +53,7 @@ const mayJoin = (m, user) => mayRun(user) || canView('projects', user.role) || i
 const isChair = (m, user) => m.chair === user.name || user.role === 'admin';
 function load(id) {
   const m = one('SELECT * FROM meetings WHERE id = ?', Number(id));
-  if (!m) throw new HttpError(404, 'Meeting not found');
+  if (!m || m.status === 'Deleted') throw new HttpError(404, 'Meeting not found (deleted)');
   return m;
 }
 const deptOf = name => {
@@ -91,7 +91,7 @@ export function list(user, q = {}) {
   ensurePending();
   const rows = all(`SELECT m.id, m.project_id, m.kind, m.title, m.due_date, m.status, m.chair, m.invited, m.started_at, m.ended_at, m.approved_at,
       p.name project_name, p.project_no, p.stage, (SELECT COUNT(*) FROM meeting_points x WHERE x.meeting_id = m.id AND x.status <> 'Suggested') points
-    FROM meetings m LEFT JOIN projects p ON p.id = m.project_id WHERE m.status <> 'Cancelled' ${q.project_id ? 'AND m.project_id = ?' : ''}
+    FROM meetings m LEFT JOIN projects p ON p.id = m.project_id WHERE m.status NOT IN ('Cancelled', 'Deleted') ${q.project_id ? 'AND m.project_id = ?' : ''}
     ORDER BY CASE m.status WHEN 'Live' THEN 0 WHEN 'Ended' THEN 1 WHEN 'Pending' THEN 2 ELSE 3 END, COALESCE(m.due_date, '9999'), m.id`, ...(q.project_id ? [Number(q.project_id)] : []))
     .filter(m => mayJoin(m, user)).map(m => ({ ...m, invited: J(m.invited, []), overdue: m.status === 'Pending' && m.due_date && m.due_date < today() }));
   return { rows, may_run: mayRun(user), kinds: KINDS, projects: mayRun(user) ? all("SELECT id, COALESCE(NULLIF(project_no, ''), code) || ' · ' || name label FROM projects WHERE COALESCE(status, 'Active') = 'Active' ORDER BY id DESC").map(p => ({ id: p.id, label: p.label })) : [] };
@@ -400,6 +400,24 @@ export function approve(id, user) {
   db.prepare('DELETE FROM meeting_levels WHERE meeting_id = ?').run(m.id); // only needed to name the speakers
   audit(user.name, 'meetings', m.id, 'approve', `${made.length} task(s)`);
   return get(m.id, user);
+}
+// Delete a meeting (testing, a wrong meeting): its transcript, recording, phone levels and points go; tasks made from its
+// points go too unless someone has already finished them. The row stays as "Deleted" so the CRM does not make the same
+// automatic meeting again.
+export function remove(id, user) {
+  const m = load(id);
+  if (!mayRun(user)) throw new HttpError(403, 'Only the GM, the MD or a department head deletes a meeting');
+  if (m.status === 'Live' && !isChair(m, user)) throw new HttpError(409, `${m.chair} is running this meeting now: they end it first`);
+  const tasks = all('SELECT t.id, t.status FROM meeting_points x JOIN work_tasks t ON t.id = x.task_id WHERE x.meeting_id = ?', m.id);
+  const keep = tasks.filter(t => t.status === 'Done').length;
+  tx(() => {
+    for (const t of tasks) if (t.status !== 'Done') db.prepare('DELETE FROM work_tasks WHERE id = ?').run(t.id);
+    for (const t of ['meeting_points', 'meeting_lines', 'meeting_levels', 'meeting_pieces']) db.prepare(`DELETE FROM ${t} WHERE meeting_id = ?`).run(m.id);
+    db.prepare("UPDATE meetings SET status = 'Deleted', minutes = NULL, agenda = NULL, attendees = NULL, invited = NULL WHERE id = ?").run(m.id);
+  });
+  try { fs.rmSync(path.join(AUDIO, String(m.id)), { recursive: true, force: true }); } catch { /* no recording */ }
+  audit(user.name, 'meetings', m.id, 'delete', `${m.title} (${m.status}); ${tasks.length - keep} task(s) removed${keep ? `, ${keep} done task(s) kept` : ''}`);
+  return { ok: true, tasks_removed: tasks.length - keep, tasks_kept: keep };
 }
 export function cancel(id, user) {
   const m = load(id);
