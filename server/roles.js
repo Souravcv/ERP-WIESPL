@@ -284,6 +284,20 @@ export function seedRoles() {
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('roles_site_material_v1', '\"1\"')").run();
   }
+  // Leave HOD step + overtime (once, 1 Dec 2026, owner): leave waiting under the old single step is now the HR step;
+  // department heads get "approve the leave of my department"; all Production gets overtime after 18:00.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'leave_hod_ot_v1'").get()) {
+    db.prepare("UPDATE approvals SET stage = 'HR' WHERE doc_type = 'Leave' AND stage = 'Approval'").run();
+    db.prepare("UPDATE leave_requests SET approval_stage = 'HR' WHERE approval_stage = 'Approval'").run();
+    for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {
+      const p = parse(r.perms);
+      if (r.builtin && (DEFAULT_FUNCTIONS[r.name] || []).includes('leave_hod')) db.prepare('UPDATE roles SET perms = ? WHERE name = ?').run(JSON.stringify({ ...p, functions: [...new Set([...(p.functions || []), 'leave_hod'])] }), r.name);
+    }
+    const ot = (() => { try { return JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'ot_rules'").get()?.value || '{}'); } catch { return {}; } })();
+    const rules = { min_minutes: 0, off_days: true, employees: [], ...ot, from: '18:00', departments: [...new Set([...(ot.departments || []), 'Production'])] };
+    db.prepare("INSERT INTO settings (key, value) VALUES ('ot_rules', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(rules));
+    db.prepare("INSERT INTO settings (key, value) VALUES ('leave_hod_ot_v1', ?)").run(JSON.stringify('1'));
+  }
   // Access review (once, 1 Dec 2026, owner):
   // - Project Documentation Coordinator (Swati): all project documents – projects, work orders, drawing / material
   //   submittals (upload and download), and the BOQs, challans, Gantt, dispatch plans and QC of each project to read.

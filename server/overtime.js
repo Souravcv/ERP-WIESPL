@@ -7,11 +7,12 @@ import { hasFunction } from '../public/js/schema.js';
 import { shiftOf } from './hr.js';
 import { isOffDay } from './hrpolicy.js';
 
-const DEFAULTS = { from: 'shift', min_minutes: 30, off_days: true, employees: [] };
+const DEFAULTS = { from: 'shift', min_minutes: 30, off_days: true, employees: [], departments: [] };
 export function otRules() {
   const s = getSettings().ot_rules;
   const r = { ...DEFAULTS, ...(s && typeof s === 'object' ? s : {}) };
   r.employees = Array.isArray(r.employees) ? r.employees.map(Number).filter(Boolean) : [];
+  r.departments = Array.isArray(r.departments) ? r.departments.filter(Boolean) : []; // a whole department: its new people too
   return r;
 }
 export const maySetOt = user => hasFunction(user.role, 'hr_manage') || hasFunction(user.role, 'perf_all');
@@ -22,7 +23,7 @@ const fmt = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60
 
 // One person's overtime over attendance rows ({ date, check_in, check_out }); null when overtime does not apply to them.
 export function overtimeOf(emp, rows, holidays, rules = otRules()) {
-  if (!rules.employees.includes(emp.id)) return null;
+  if (!rules.employees.includes(emp.id) && !(rules.departments || []).includes(emp.department || 'Not set')) return null;
   const startAt = rules.from === 'shift' ? shiftOf(emp).stop : clock(rules.from) ?? shiftOf(emp).stop;
   let minutes = 0, days = 0;
   for (const a of rows) {
@@ -52,8 +53,9 @@ export function saveRules(user, body = {}) {
   if (!Number.isFinite(min) || min < 0 || min > 600) throw new HttpError(400, 'The least overtime that counts is 0 to 600 minutes');
   const ok = new Set(db.prepare('SELECT id FROM employees').all().map(r => r.id));
   const employees = [...new Set((body.employees || []).map(Number))].filter(id => ok.has(id));
-  const rules = { from, min_minutes: Math.round(min), off_days: body.off_days !== false, employees };
+  const departments = [...new Set((body.departments || []).map(String).filter(Boolean))];
+  const rules = { from, min_minutes: Math.round(min), off_days: body.off_days !== false, employees, departments };
   setSettings({ ot_rules: rules });
-  audit(user.name, 'settings', null, 'update', `Overtime rules: from ${from === 'shift' ? 'shift end' : from}, at least ${rules.min_minutes} min, ${employees.length} people`);
+  audit(user.name, 'settings', null, 'update', `Overtime rules: from ${from === 'shift' ? 'shift end' : from}, at least ${rules.min_minutes} min, ${employees.length} people${departments.length ? ', departments ' + departments.join(', ') : ''}`);
   return rules;
 }

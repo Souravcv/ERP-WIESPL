@@ -10,7 +10,44 @@ const pill = s => h('span', { style: { background: COLOR[s] || '#64748b', color:
 const fmt = v => Math.round(Number(v) || 0).toLocaleString('en-IN');
 
 // ---------------------------------------------------------------- list
+// Drawings by project: every project with all its DWG / DXF files (project, work orders, BOQs, submittals, order, enquiry).
+async function projectDrawingsView(out) {
+  const d = await api('/design-desk-projects');
+  const q = h('input', { type: 'search', placeholder: 'Search project or drawing…', style: { maxWidth: '360px' } });
+  const list = h('div');
+  const upload = p => {
+    const inp = h('input', { type: 'file', accept: '.dwg,.dxf', style: { display: 'none' }, onchange: async () => {
+      const f = inp.files[0]; if (!f) return;
+      try { toast(`Uploading ${f.name}…`); await api(`/design-desk-projects/${p.id}/drawing?name=${encodeURIComponent(f.name)}`, { method: 'POST', raw: f }); toast('Drawing added'); await projectDrawingsView(out); } catch (e) { fail(e); }
+    } });
+    return [inp, h('button.btn.small', { type: 'button', onclick: () => inp.click() }, '⬆ Add drawing')];
+  };
+  const draw = () => {
+    const t = q.value.trim().toLowerCase();
+    const rows = d.rows.filter(p => !t || `${p.label} ${p.site || ''} ${p.drawings.map(f => f.filename).join(' ')}`.toLowerCase().includes(t));
+    list.replaceChildren(...rows.map(p => h('div.card', { style: { marginBottom: '10px' } },
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+        h('div', h('b', p.label), h('span.muted', ` · ${[p.site, p.stage].filter(Boolean).join(' · ')}`)), d.can_edit ? h('span', upload(p)) : null),
+      p.drawings.length ? h('div.table-wrap', h('table.data', h('tbody', p.drawings.map(f => h('tr',
+        h('td', h('b', f.filename), h('div.muted', { style: { fontSize: '11px' } }, `${f.from}${f.note ? ' · ' + f.note : ''} · ${f.uploaded_by || ''} ${fmtDate(String(f.at || '').slice(0, 10))}`)),
+        h('td.nowrap', h('a.btn.small', { href: `/api/files/${f.id}`, title: 'Download to open in AutoCAD' }, '⬇ Download'), ' ',
+          h('a.btn.small', { href: `#/plan3d/${f.id}?n=${encodeURIComponent(f.filename)}` }, '🧊 3D / sizes')))))))
+        : h('p.muted', { style: { margin: '6px 0 0' } }, 'No drawings yet.'))));
+    if (!rows.length) list.replaceChildren(h('div.empty', 'No project matches.'));
+  };
+  q.oninput = draw;
+  out.replaceChildren(h('div.toolbar', q, h('span.muted', `${d.rows.length} projects · ${d.rows.reduce((s, p) => s + p.drawings.length, 0)} drawings`)), list);
+  draw();
+}
+
 export async function designDeskList(root) {
+  if (/[?&]view=projects/.test(location.hash)) {
+    const out = h('div', h('div.muted', 'Loading…'));
+    root.replaceChildren(h('div.page-head', h('h1', '📐 Design Desk'), h('div.actions', h('a.btn', { href: '#/design-desk' }, '📥 Enquiry drawings'), h('a.btn.primary', { href: '#/design-desk?view=projects' }, '🏗️ Project drawings'))),
+      h('p.muted', 'All the drawings of each project: on the project, its work orders, BOQs, drawing submittals, its order and the enquiry it came from. Download to open in AutoCAD, or open in 3D for the room sizes.'), out);
+    await projectDrawingsView(out);
+    return;
+  }
   const d = await api('/design-desk');
   let tab = 'open';
   const out = h('div');
@@ -29,7 +66,7 @@ export async function designDeskList(root) {
       : h('div.empty', tab === 'open' ? 'Nothing waiting for the design team 👍' : 'Nothing here'));
   }
   root.replaceChildren(
-    h('div.page-head', h('h1', '📐 Design Desk'), h('div.actions', hasFunction(state.user.role, 'design_rules') ? h('button.btn', { onclick: () => rulesDialog().catch(fail) }, '⚙ Design rules') : null)),
+    h('div.page-head', h('h1', '📐 Design Desk'), h('div.actions', h('a.btn.primary', { href: '#/design-desk' }, '📥 Enquiry drawings'), h('a.btn', { href: '#/design-desk?view=projects' }, '🏗️ Project drawings'), hasFunction(state.user.role, 'design_rules') ? h('button.btn', { onclick: () => rulesDialog().catch(fail) }, '⚙ Design rules') : null)),
     h('p.muted', 'Every enquiry with a client drawing. The design team checks the rooms, adds the design values (air class, people, equipment, plenum …), sees the air quantities and the heat load, and sends the rooms to the quotation.'),
     tabs, out);
   draw();

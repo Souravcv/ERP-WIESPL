@@ -222,3 +222,29 @@ export function saveRules(body, user) {
   audit(user.name, 'settings', null, 'design rules', 'confirmed / changed');
   return rules();
 }
+
+// ---------------------------------------------------------------- drawings by project (owner, 1 Dec 2026)
+// Every active project with all its DWG / DXF drawings: on the project, its work orders, BOQs, drawing / material
+// submittals, its sales order and the enquiry it came from. The design team adds drawings to a project here.
+const CAD = "(lower(a.filename) LIKE '%.dwg' OR lower(a.filename) LIKE '%.dxf')";
+export function projectDrawings(user) {
+  needView(user);
+  const files = db.prepare(`SELECT a.id, a.entity, a.record_id, a.filename, a.size, a.note, a.uploaded_by, a.at FROM attachments a WHERE ${CAD} ORDER BY a.at DESC`).all();
+  const by = (entity, ids) => files.filter(f => f.entity === entity && ids.has(f.record_id));
+  const FROM = { projects: 'Project', boqs: 'Work order', boms: 'BOQ', material_approvals: 'Drawing submittal', sales_orders: 'Sales order', enquiries: 'Enquiry' };
+  const rows = db.prepare("SELECT id, code, project_no, name, site, stage, sales_order_id FROM projects WHERE COALESCE(status, 'Active') NOT IN ('Cancelled') ORDER BY id DESC").all().map(p => {
+    const ids = e => new Set(db.prepare(`SELECT id FROM ${e} WHERE project_id = ?`).all(p.id).map(r => r.id));
+    const enq = new Set(db.prepare('SELECT enquiry_id FROM journeys WHERE project_id = ? AND enquiry_id IS NOT NULL').all(p.id).map(r => r.enquiry_id));
+    const list = [...by('projects', new Set([p.id])), ...by('boqs', ids('boqs')), ...by('boms', ids('boms')), ...by('material_approvals', ids('material_approvals')),
+      ...(p.sales_order_id ? by('sales_orders', new Set([p.sales_order_id])) : []), ...by('enquiries', enq)]
+      .map(f => ({ ...f, from: FROM[f.entity] || f.entity }));
+    return { id: p.id, label: `${p.project_no || p.code || ''} ${p.name}`.trim(), site: p.site, stage: p.stage, drawings: list };
+  });
+  return { can_edit: mayEdit(user), rows };
+}
+export function uploadProjectDrawing(projectId, { filename, mime, note }, buf, user) {
+  if (!mayEdit(user)) throw new HttpError(403, 'Only the design team adds drawings here');
+  if (!/\.(dwg|dxf)$/i.test(String(filename || ''))) throw new HttpError(400, 'Choose a DWG or DXF drawing');
+  if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(Number(projectId))) throw new HttpError(404, 'Project not found');
+  return saveAttachment('projects', Number(projectId), { filename, mime, note: note || 'Design drawing' }, buf, user);
+}

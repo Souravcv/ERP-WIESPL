@@ -275,27 +275,30 @@ export async function attendView(root) {
 
   const sites = h('div.card', h('h2', '📍 Where you can clock in today'), me.sites.length ? h('table.data', h('tbody', me.sites.map(s => h('tr', h('td', s.name, h('div.muted', { style: { fontSize: '11px' } }, `${s.kind} · within ${s.radius_m || 200} m`)), h('td', h('a', { href: maps(s.lat, s.lng), target: '_blank' }, 'Map')))))) : h('p.muted', 'No site is set for you today: ask HR / the service coordinator to assign your site.'));
 
-  const lt = h('select', LEAVE_TYPES.map(x => h('option', x)));
+  // Duration first (owner, 1 Dec 2026: the half-day tick box was missed): full day(s), half day or a short leave
+  const dur = h('select', ['Full day(s)', 'Half day', 'Short leave (up to 1½ h)'].map(x => h('option', x)));
+  const lt = h('select', LEAVE_TYPES.filter(x => !x.startsWith('Short leave')).map(x => h('option', x)));
+  const ltLbl = h('label', 'Leave to use', lt);
   const B = me.balance;
   const lf = h('input', { type: 'date', value: today() }), lto = h('input', { type: 'date', value: today() });
   const half = h('input', { type: 'checkbox', style: { width: 'auto' } }), why = h('input', { placeholder: 'Reason' });
-  const halfLbl = h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, half, 'Half day');
+  const toLbl = h('label', 'To', lto);
   // a short leave is 1½ h (no half-day tick); a half day is one date, taken from the leave type chosen (PL, comp-off …)
   const syncHalf = () => {
-    const isShort = lt.value.startsWith('Short leave');
-    halfLbl.style.display = isShort ? 'none' : 'flex';   // flex keeps the tick box beside "Half day"
-    if (isShort) half.checked = false;
-    if (half.checked || isShort) lto.value = lf.value;
-    lto.disabled = half.checked || isShort;
+    const isShort = dur.value.startsWith('Short leave'), isHalf = dur.value === 'Half day';
+    half.checked = isHalf;
+    ltLbl.style.display = isShort ? 'none' : '';       // a short leave is its own kind of leave
+    toLbl.style.display = isShort || isHalf ? 'none' : ''; // half day and short leave: one date
+    if (isHalf || isShort) lto.value = lf.value;
   };
-  lt.onchange = syncHalf; half.onchange = syncHalf; lf.addEventListener('change', syncHalf);
+  dur.onchange = syncHalf; lf.addEventListener('change', syncHalf); syncHalf();
   const leave = h('div.card', h('h2', '🌴 Leave'),
     B ? h('div.kpis', { style: { marginBottom: '10px' } }, ...[['PL available', B.pl_available, B.employment_type === 'Confirmed' ? `${B.pl_credit} credited this year` : 'after confirmation'],
       ['Comp-off', B.comp_off_left, 'take this month'], ['Short leaves', `${B.short_leaves} / ${B.short_max}`, 'this month'], ['Late marks', `${B.late_marks} / ${B.late_free}`, 'free this month']]
       .map(([l, v, s]) => h('div.kpi', h('div.label', l), h('div.value', String(v)), h('div.sub', s)))) : null,
-    h('div.form-grid', h('label', 'Type', lt), h('label', 'From', lf), h('label', 'To', lto), halfLbl, h('label.span-2', 'Reason', why)),
+    h('div.form-grid', h('label', 'Duration', dur), ltLbl, h('label', 'Date / from', lf), toLbl, h('label.span-2', 'Reason', why)),
     h('button.btn.primary', { style: { marginTop: '8px' }, onclick: busy(async () => {
-      try { const r = await api('/hr/leave', { method: 'POST', body: { type: lt.value, from_date: lf.value, to_date: lto.value, half_day: half.checked ? 'Yes' : 'No', reason: why.value } }); toast(`${r.leave_no} sent for approval`); reload(); } catch (e) { fail(e); }
+      try { const r = await api('/hr/leave', { method: 'POST', body: { type: dur.value.startsWith('Short leave') ? 'Short leave (up to 1½ h)' : lt.value, from_date: lf.value, to_date: half.checked || dur.value.startsWith('Short leave') ? lf.value : lto.value, half_day: half.checked ? 'Yes' : 'No', reason: why.value } }); toast(`${r.leave_no} sent for approval`); reload(); } catch (e) { fail(e); }
     }) }, '📤 Apply for leave'),
     me.leaves.length ? h('div', { style: { marginTop: '12px' } }, h('h3', { style: { margin: '0 0 6px' } }, 'My leave requests'), h('div.table-wrap', h('table.data',
       h('thead', h('tr', ['Leave', 'Dates', 'Days', 'Status', ''].map(x => h('th', x)))),

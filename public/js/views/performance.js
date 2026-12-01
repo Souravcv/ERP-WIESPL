@@ -16,7 +16,7 @@ const otFrom = o => (o?.from === 'shift' ? 'the end of each person\'s shift' : o
 // HR: from what time overtime starts, the least that counts, weekly off / holiday work, and to whom it applies.
 async function otRulesDialog() {
   const d = await api('/performance/ot-rules');
-  const R = d.rules, on = new Set(R.employees);
+  const R = d.rules, on = new Set([...R.employees, ...d.people.filter(p => (R.departments || []).includes(p.department)).map(p => p.id)]);
   const mode = h('select', h('option', { value: 'shift' }, 'At the end of each person\'s shift'), h('option', { value: 'time' }, 'At a fixed time'));
   const time = h('input', { type: 'time', value: R.from === 'shift' ? '18:30' : R.from, style: { width: 'auto' } });
   mode.value = R.from === 'shift' ? 'shift' : 'time';
@@ -43,7 +43,7 @@ async function otRulesDialog() {
     h('p.muted', { style: { margin: 0 } }, 'Tick who gets overtime (a whole department with its name). Others show — in Performance. Overtime is counted from the clock-out time.'),
     count, list),
   [{ label: 'Cancel', value: false }, { label: 'Save the rules', cls: 'primary', action: async () => {
-    await api('/performance/ot-rules', { method: 'PUT', body: { from: mode.value === 'shift' ? 'shift' : time.value, min_minutes: Number(min.value), off_days: off.checked, employees: [...on] } });
+    await api('/performance/ot-rules', { method: 'PUT', body: { from: mode.value === 'shift' ? 'shift' : time.value, min_minutes: Number(min.value), off_days: off.checked, employees: [...on], departments: depts.filter(dep => d.people.filter(x => x.department === dep).every(x => on.has(x.id))) } });
     toast('Overtime rules saved');
     return true;
   } }], { wide: true });

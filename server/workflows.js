@@ -23,8 +23,8 @@ const DOCS = {
   Expense: { entity: 'expenses', ref: 'voucher_no', amount: 'amount', noLines: true, title: r => `${r.category}: ${r.payee} – ${String(r.description || '').slice(0, 60)}` },
   Leave: { entity: 'leave_requests', ref: 'leave_no', amount: null, noLines: true,
     title: r => `${r.type} – ${r.employee_id_label || ''} – ${r.days} day(s), ${r.from_date}${r.to_date && r.to_date !== r.from_date ? ' to ' + r.to_date : ''}${r.half_day === 'Yes' ? ' (half day)' : ''}${r.balance_note ? ' · ' + r.balance_note : ''} · ${String(r.reason || '').slice(0, 80)}`,
-    // HR Policy: the reporting manager approves leave (HR, with the leave approval right, can too).
-    alsoBy: r => db.prepare('SELECT reporting_to FROM employees WHERE id = ?').get(r.employee_id)?.reporting_to || null },
+    // HR Policy: the head of the department (the reporting manager when set) approves first, then HR.
+    alsoBy: (r, step) => (step?.stage === 'HOD' ? hodOf(r) : null) },
   // Probation decision (Onboarding Policy 12): management approves confirmation, extension or separation.
   Confirmation: { entity: 'probation_reviews', ref: 'review_no', amount: null, noLines: true, submitFrom: ['Due', 'Done'],
     title: r => `${r.recommendation || 'Decision'} – ${r.employee_id_label || ''} – ${r.stage}${r.score != null ? ' – score ' + r.score + '%' : ''}${r.recommendation === 'Extend probation' ? ' by ' + (r.extend_months || 1) + ' month(s)' : ''}${r.effective_date ? ' w.e.f. ' + r.effective_date : ''}` },
@@ -43,6 +43,19 @@ const STAGED = ['tds_sheets', 'purchase_orders', 'vendor_payments', 'expenses', 
 // Who sees an approval (owner, 1 Dec 2026: purchase approvals were shown to everyone): the GM, the MD and admins see
 // all; anyone else only the ones they asked for, can give (their step), were asked to give, or gave.
 export const SEES_ALL_APPROVALS = ['admin', 'manager', 'md'];
+// The HOD of a leave: the employee's reporting manager (an active login), else a head of the same department (a login
+// with the "leave of my department" right whose employee record is in that department); null when there is none.
+const deptOfLogin = username => db.prepare("SELECT department FROM employees WHERE lower(trim(login)) = lower(?) AND COALESCE(status, 'Active') = 'Active'").get(username || '')?.department || null;
+export function hodOf(lv) {
+  const emp = db.prepare('SELECT id, login, department, reporting_to FROM employees WHERE id = ?').get(lv.employee_id);
+  if (!emp) return null;
+  const users = db.prepare('SELECT name, username, role FROM users WHERE active = 1').all();
+  const self = u => emp.login && String(u.username || '').toLowerCase() === String(emp.login).trim().toLowerCase();
+  if (emp.reporting_to && users.some(u => u.name === emp.reporting_to && !self(u))) return emp.reporting_to;
+  if (!emp.department) return null;
+  return users.find(u => !self(u) && hasFunction(u.role, 'leave_hod') && deptOfLogin(u.username) === emp.department)?.name || null;
+}
+const leaveDept = leaveId => db.prepare('SELECT e.department FROM leave_requests l JOIN employees e ON e.id = l.employee_id WHERE l.id = ?').get(Number(leaveId))?.department || null;
 export function approvalVisible(ap, user) {
   if (!ap || !user) return false;
   if (SEES_ALL_APPROVALS.includes(user.role)) return true;
@@ -50,6 +63,9 @@ export function approvalVisible(ap, user) {
   return canApprove(ap.doc_type, ap.stage, user, ap);
 }
 export function canApprove(docType, stage, user, ap = null) {
+  // the HOD step of a leave: the HOD named on it, a head of the same department, or the GM / MD
+  if (docType === 'Leave' && stage === 'HOD') return SEES_ALL_APPROVALS.includes(user.role) || (!!ap?.also_by && ap.also_by === user.name)
+    || (hasFunction(user.role, 'leave_hod') && !!ap && deptOfLogin(user.username) && deptOfLogin(user.username) === leaveDept(ap.doc_id));
   if (docType === JOURNEY_DOC) return !!ap && mayDecide(user.role, ap.approver_role);
   if (stage === EXTRA_STAGE) return user.role === 'admin' || (!!ap?.also_by && ap.also_by === user.name);
   const step = (APPROVAL_FLOWS[docType] || []).find(s => s.stage === stage) || (APPROVAL_FLOWS[docType] || [])[0];
@@ -64,7 +80,7 @@ function openStep(docType, docId, row, stepIndex, user, requestedBy = user.name)
     doc_type: docType, doc_id: Number(docId), doc_ref: row[d.ref] || `draft #${docId}`, stage: step.stage, title: d.title(row),
     amount: d.amount ? row[d.amount] : null, requested_by: requestedBy, requested_at: stamp(), status: 'Pending', also_by: alsoBy !== requestedBy ? alsoBy : null,
   }, user, { system: true });
-  notifyApprovalRequest(ap, user);
+  if (!(docType === 'Leave' && step.stage === 'HOD')) notifyApprovalRequest(ap, user); // a leave's HOD step goes to its HOD only
   if (ap.also_by) notify({ userNames: [ap.also_by], kind: 'approval', title: `Approval needed: ${docType} ${ap.doc_ref || ''}`, body: `${ap.title} · requested by ${requestedBy}`, link: `#/view/approvals/${ap.id}` }, user);
   return step;
 }
@@ -101,7 +117,8 @@ export function submitForApproval(docType, id, user) {
   }
   return tx(() => {
     db.prepare("UPDATE approvals SET status = 'Rejected', comments = COALESCE(comments, 'Superseded by resubmission') WHERE doc_type = ? AND doc_id = ? AND status = 'Pending'").run(docType, Number(id));
-    const step = openStep(docType, id, row, 0, user);
+    // a leave with no HOD (no reporting manager, no head in the department) goes straight to HR
+    const step = openStep(docType, id, row, docType === 'Leave' && !hodOf(row) ? 1 : 0, user);
     const patch = { status: docType === 'Requisition' ? 'Submitted' : 'Pending Approval' };
     if (d.entity === 'purchase_orders') Object.assign(patch, { approval_stage: step.stage, purchase_approved_by: null, tech_approved_by: null, comm_approved_by: null, approved_by: null, extra_approval: null });
     if (d.noLines) Object.assign(patch, { approval_stage: step.stage, approved_by: null });

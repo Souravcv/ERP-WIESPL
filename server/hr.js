@@ -389,22 +389,21 @@ export function check(user, body = {}, ip) {
 }
 
 // Someone left the site: alert HR and their reporting manager once they are clearly away (two checks outside in a
-// row, or more than 1 km), at most once an hour; tell them again when the person is back at the site.
+// row, or more than 1 km), once a day per person (owner, 1 Dec 2026: the hourly alerts and "is back" messages were too
+// many). The time away is still recorded on the day for the HR register.
 function awayAlert(att, emp, loc, f, prevOutside, user) {
   const link = `#/view/attendance/${att.id}`;
   const to = { fn: 'hr_manage', userNames: emp.reporting_to ? [emp.reporting_to] : [] };
   const d = f.distance >= 1000 ? `${(f.distance / 1000).toFixed(1)} km` : `${f.distance} m`;
   if (!f.inside) {
     const clear = prevOutside || f.distance > 1000;
-    const recent = att.alert_at && Date.parse(now().replace(' ', 'T')) - Date.parse(String(att.alert_at).replace(' ', 'T')) < 60 * 60e3;
-    if (!clear || recent) return;
+    if (!clear) return;
+    if (att.alert_at) { if (!att.away_since) updateRow('attendance', att.id, { away_since: now() }, user, { system: true }); return; } // already told today
     notify({ ...to, kind: 'attendance', title: att.out_reason ? `🚶 ${emp.name} is out for ${att.out_reason} (${d} from ${loc.name})` : `⚠ ${emp.name} is away from ${loc.name} (${d}), no reason given`,
       body: `${att.out_since ? 'went out at ' + hhmm(att.out_since) + ' · ' : att.away_since ? 'since ' + hhmm(att.away_since) + ' · ' : ''}checked at ${now().slice(11, 16)}`, link }, { name: 'Attendance' });
     updateRow('attendance', att.id, { alert_at: now(), away_since: att.away_since || now() }, user, { system: true });
   } else if (att.away_since) {
-    const mins = Math.round((Date.parse(now().replace(' ', 'T')) - Date.parse(String(att.away_since).replace(' ', 'T'))) / 60e3);
-    notify({ ...to, kind: 'attendance', title: `${emp.name} is back at ${loc.name}`, body: `away about ${mins} min`, link }, { name: 'Attendance' });
-    updateRow('attendance', att.id, { away_since: null }, user, { system: true });
+    updateRow('attendance', att.id, { away_since: null }, user, { system: true }); // back at the site: no message
   }
 }
 
