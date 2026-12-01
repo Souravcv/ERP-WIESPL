@@ -7,6 +7,8 @@
 // The built-in engine: data/ai-engine/bin/llama-server.exe and data/ai-engine/models/*.gguf (a chat model such as
 // qwen2.5-3b-instruct-q4_k_m.gguf and nomic-embed-text-*.gguf for document search). The CRM runs one server for each, on
 // 127.0.0.1:8080 (chat) and 8081 (search), and stops them when it stops.
+// Speech to text (meetings, the 🎤 button): data/ai-engine/speech/whisper-server.exe and a ggml-*.bin model (whisper.cpp);
+// the CRM runs it on 127.0.0.1:8082 unless Settings → AI Assistant names another speech server.
 // Settings (Settings → AI Assistant, admin): ai_url (an Ollama server instead, e.g. http://127.0.0.1:11434), ai_model
 // (default qwen2.5:3b: small, runs on a PC's CPU, can use tools), ai_embed_model (default nomic-embed-text, for
 // document search), ai_whisper_url (optional: a local whisper.cpp server for speech to text).
@@ -27,7 +29,15 @@ const DOC_TYPES = /\.(txt|md|csv|json|html?|pdf)$/i;
 
 // ---------------------------------------------------------------- the built-in engine
 export const ENGINE_DIR = process.env.WIESPL_AI_ENGINE_DIR || path.join(DATA_DIR, 'ai-engine');
-const ENGINE = { chat: { port: Number(process.env.WIESPL_AI_CHAT_PORT) || 8080, proc: null, model: null, log: '' }, embed: { port: Number(process.env.WIESPL_AI_EMBED_PORT) || 8081, proc: null, model: null, log: '' } };
+const ENGINE = { chat: { port: Number(process.env.WIESPL_AI_CHAT_PORT) || 8080, proc: null, model: null, log: '' }, embed: { port: Number(process.env.WIESPL_AI_EMBED_PORT) || 8081, proc: null, model: null, log: '' },
+  speech: { port: Number(process.env.WIESPL_AI_SPEECH_PORT) || 8082, proc: null, model: null, log: '' } };
+// the speech server's files: the largest ggml-*.bin model there is
+function speechFiles() {
+  const dir = path.join(ENGINE_DIR, 'speech'), exe = path.join(dir, process.platform === 'win32' ? 'whisper-server.exe' : 'whisper-server');
+  let models = []; try { models = fs.readdirSync(dir).filter(m => /^ggml-.*\.bin$/i.test(m)).map(m => ({ name: m, size: fs.statSync(path.join(dir, m)).size })).sort((a, b) => b.size - a.size); } catch { /* none */ }
+  return fs.existsSync(exe) && models[0] ? { exe, model: path.join(dir, models[0].name) } : null;
+}
+const ownSpeech = () => { const s = getSettings(); return !s.ai_whisper_url && !process.env.AI_WHISPER_URL && !!speechFiles(); };
 function engineFiles() {
   const exe = path.join(ENGINE_DIR, 'bin', process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'), dir = path.join(ENGINE_DIR, 'models');
   let models = []; try { models = fs.readdirSync(dir).filter(m => /\.gguf$/i.test(m)).map(m => ({ name: m, size: fs.statSync(path.join(dir, m)).size })); } catch { /* none */ }
@@ -37,7 +47,9 @@ function engineFiles() {
 const builtIn = () => { const s = getSettings(); return !s.ai_url && !process.env.AI_URL; };
 // started when the CRM starts (and again if one stops); does nothing without the engine's files or with ai_url set
 export function startEngine() {
-  if (!builtIn() || process.env.WIESPL_AI_SHARED) return; // WIESPL_AI_SHARED=1: another CRM on this PC already runs the engine
+  if (process.env.WIESPL_AI_SHARED) return; // WIESPL_AI_SHARED=1: another CRM on this PC already runs the engine
+  startSpeech();
+  if (!builtIn()) return;
   const F = engineFiles(); if (!F.exe) return;
   // Measured on the office laptop (i5-12500H): writing is quickest on ¾ of the CPU threads, reading a question on all
   // of them, with flash attention: ~35% faster than 8 threads.
@@ -55,6 +67,21 @@ export function startEngine() {
   run('embed', F.embed, ['-t', '4', '--embeddings', '-c', '2048', '-b', '2048', '-ub', '2048']);
   if (F.chat) warmUp();
   if (F.embed) autoIndex(path.basename(F.embed));
+}
+// The speech server (whisper.cpp); the language is found by itself
+// (English, Hindi, Marathi …) and the text is kept in the language spoken.
+function startSpeech() {
+  const e = ENGINE.speech, S = speechFiles();
+  if (!S || e.proc || !ownSpeech()) return;
+  e.model = path.basename(S.model); e.log = '';
+  // all CPU threads with flash attention: measured 45 s per 30 s piece on the office laptop (i5-11320H, large-v3-turbo)
+  const threads = String(Math.max(2, os.cpus().length));
+  const p = spawn(S.exe, ['-m', S.model, '--host', '127.0.0.1', '--port', String(e.port), '-t', threads, '-fa', '-l', 'auto'], { cwd: path.dirname(S.exe), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const keep = d => { e.log = (e.log + d).slice(-4000); };
+  p.stdout.on('data', keep); p.stderr.on('data', keep);
+  p.on('exit', code => { e.proc = null; if (!stopping) { keep(`\n[stopped: ${code}]`); setTimeout(startSpeech, 15000); } });
+  e.proc = p;
+  console.log(`  Speech: whisper.cpp on 127.0.0.1:${e.port} (${e.model})`);
 }
 // Once the engine is up, have it read the instructions and the tool descriptions, so even the first question is quick.
 async function warmUp() {
@@ -98,7 +125,8 @@ export function aiConfig() {
     embedUrl: own ? `http://127.0.0.1:${ENGINE.embed.port}` : String(s.ai_url || process.env.AI_URL).replace(/\/+$/, ''),
     model: own ? ENGINE.chat.model || engineFiles().chat?.split(/[\\/]/).pop() || 'local' : s.ai_model || process.env.AI_MODEL || 'qwen2.5:3b',
     embed: own ? ENGINE.embed.model || 'local' : s.ai_embed_model || process.env.AI_EMBED_MODEL || 'nomic-embed-text',
-    whisper: String(s.ai_whisper_url || process.env.AI_WHISPER_URL || '').replace(/\/+$/, ''),
+    whisper: String(s.ai_whisper_url || process.env.AI_WHISPER_URL || (speechFiles() ? `http://127.0.0.1:${ENGINE.speech.port}` : '')).replace(/\/+$/, ''),
+    speechModel: ownSpeech() ? ENGINE.speech.model || speechFiles()?.model.split(/[\\/]/).pop() : null,
   };
 }
 export function saveAiConfig(body, user) {
@@ -107,7 +135,7 @@ export function saveAiConfig(body, user) {
   for (const k of ['ai_url', 'ai_whisper_url']) if (patch[k] && !/^https?:\/\/[^\s]+$/i.test(patch[k])) throw new HttpError(400, 'The address must start with http:// or https://');
   setSettings(patch);
   audit(user.name, 'settings', null, 'update', 'AI assistant settings');
-  if (builtIn()) { stopping = false; startEngine(); }
+  stopping = false; startEngine();
   return aiConfig();
 }
 

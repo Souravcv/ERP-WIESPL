@@ -1,6 +1,6 @@
 // Project meetings (owner, 1 Dec 2026): each project's meetings (order transfer, heads', kick-off, weekly site review,
 // handover) wait on the Meetings screen; the GM or a head starts one, everyone joins on their own phone.
-// The chair's device records the room in short pieces, transcribed by the company's own speech server; the other phones
+// The chair's device records the room in 30-second pieces, transcribed by the company's own speech server; the other phones
 // send only how loud it is at them, and each line of the transcript is given to the person whose phone was loudest
 // ("Unclear" when no one clearly was). The points to fix are written in a form during the meeting. At the end the AI
 // drafts the minutes; the chair corrects and approves them; then each point becomes a task for its owner.

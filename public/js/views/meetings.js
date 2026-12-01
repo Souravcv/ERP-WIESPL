@@ -1,12 +1,12 @@
 // Project meetings (owner, 1 Dec 2026): the meetings each site is due to hold, and the meeting room.
-// The chair's device records the room in 20-second pieces; everyone else joins on their own phone, which sends only how
+// The chair's device records the room in 30-second pieces (the speech model reads 30 s at a time); everyone else joins on their own phone, which sends only how
 // loud it is there (several times a second), so each line of the transcript gets the name of the person nearest to it.
 // Points to fix are written during the meeting; at the end the AI drafts the minutes, the chair approves them and the
 // points become tasks. Spec: docs/superpowers/specs/2026-12-01-project-meetings-design.md
 import { h, api, toast, fail, modal, badge, fmtDate, today, busy, backLink } from '../ui.js';
 import { COMPANY_DEPARTMENTS } from '../schema.js';
 
-const PIECE_MS = 20000, LEVEL_MS = 250, SEND_MS = 2000;
+const PIECE_MS = 30000, LEVEL_MS = 250, SEND_MS = 2000;
 const PRIORITIES = ['Urgent', 'High', 'Normal', 'Low'];
 const hm = ms => new Date(ms).toTimeString().slice(0, 8);
 const STATUS = { Pending: 'Pending', Live: '🔴 Live', Ended: 'Minutes to approve', Approved: '✅ Minutes approved' };
@@ -63,7 +63,7 @@ async function listen(id, { record, offset, onStatus }) {
   const keepAwake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch { /* not allowed */ } };
   const onVis = () => { if (document.visibilityState === 'visible') keepAwake(); };
   document.addEventListener('visibilitychange', onVis); keepAwake();
-  // the recording: raw sound → 16 kHz mono WAV pieces of 20 s, sent in order (kept and sent again if the network drops)
+  // the recording: raw sound → 16 kHz mono WAV pieces of 30 s, sent in order (kept and sent again if the network drops)
   let proc = null, pt = null, chunks = [], pieceStart = null, sent = 0, queue = [];
   if (record) {
     proc = ctx.createScriptProcessor(4096, 1, 1);
