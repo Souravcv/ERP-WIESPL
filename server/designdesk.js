@@ -232,15 +232,47 @@ export function projectDrawings(user) {
   const files = db.prepare(`SELECT a.id, a.entity, a.record_id, a.filename, a.size, a.note, a.uploaded_by, a.at FROM attachments a WHERE ${CAD} ORDER BY a.at DESC`).all();
   const by = (entity, ids) => files.filter(f => f.entity === entity && ids.has(f.record_id));
   const FROM = { projects: 'Project', boqs: 'Work order', boms: 'BOQ', material_approvals: 'Drawing submittal', sales_orders: 'Sales order', enquiries: 'Enquiry' };
-  const rows = db.prepare("SELECT id, code, project_no, name, site, stage, sales_order_id FROM projects WHERE COALESCE(status, 'Active') NOT IN ('Cancelled') ORDER BY id DESC").all().map(p => {
+  const rows = db.prepare("SELECT id, code, project_no, name, site, stage, sales_order_id, created_at FROM projects WHERE COALESCE(status, 'Active') NOT IN ('Cancelled') ORDER BY id DESC").all().map(p => {
     const ids = e => new Set(db.prepare(`SELECT id FROM ${e} WHERE project_id = ?`).all(p.id).map(r => r.id));
     const enq = new Set(db.prepare('SELECT enquiry_id FROM journeys WHERE project_id = ? AND enquiry_id IS NOT NULL').all(p.id).map(r => r.enquiry_id));
     const list = [...by('projects', new Set([p.id])), ...by('boqs', ids('boqs')), ...by('boms', ids('boms')), ...by('material_approvals', ids('material_approvals')),
       ...(p.sales_order_id ? by('sales_orders', new Set([p.sales_order_id])) : []), ...by('enquiries', enq)]
       .map(f => ({ ...f, from: FROM[f.entity] || f.entity }));
-    return { id: p.id, label: `${p.project_no || p.code || ''} ${p.name}`.trim(), site: p.site, stage: p.stage, drawings: list };
+    return { id: p.id, label: `${p.project_no || p.code || ''} ${p.name}`.trim(), site: p.site, stage: p.stage, drawings: list, ...designSteps(p, list) };
   });
   return { can_edit: mayEdit(user), rows };
+}
+// The design checklist of a project and its next action (in the order the work is done).
+function designSteps(p, drawings) {
+  const one = (sql, ...a) => db.prepare(sql).get(...a);
+  const wo = one("SELECT b.id, b.boq_no, (SELECT COUNT(*) FROM boq_items i WHERE i.boq_id = b.id AND i.kind = 'Item') n FROM boqs b WHERE b.project_id = ? ORDER BY b.id DESC LIMIT 1", p.id);
+  const so = p.sales_order_id ? one('SELECT id, so_no, status, approval_stage FROM sales_orders WHERE id = ?', p.sales_order_id) : null;
+  const gate = String(p.created_at || '').slice(0, 10) >= '2026-12-01' && getSettings().order_release_gate !== 'No';
+  const accepted = !!so && ['Approved', 'In Execution', 'Completed'].includes(so.status);
+  const bom = one("SELECT b.id, b.bom_no, b.status, b.reviews, (SELECT COUNT(*) FROM bom_items i WHERE i.bom_id = b.id AND COALESCE(i.qty, 0) > 0) n, (SELECT COUNT(*) FROM bom_items i WHERE i.bom_id = b.id AND COALESCE(i.qty, 0) > 0 AND i.item_id IS NOT NULL) linked FROM boms b WHERE b.project_id = ? ORDER BY b.id DESC LIMIT 1", p.id);
+  const reviews = (() => { try { return JSON.parse(bom?.reviews || '{}'); } catch { return {}; } })();
+  const reviewed = !!bom && Object.keys(reviews).length > 0 && Object.values(reviews).every(r => r?.status === 'Reviewed' || r?.decision === 'Reviewed' || r === 'Reviewed');
+  const final = !!bom && ['Final', 'Approved', 'In Progress', 'Completed'].includes(bom.status);
+  const pct = bom?.n ? Math.round(100 * bom.linked / bom.n) : 0;
+  const sub = one("SELECT id, submittal_no, revision, status FROM material_approvals WHERE project_id = ? AND category = 'Drawing' ORDER BY id DESC LIMIT 1", p.id);
+  const approved = !!sub && ['Approved', 'Approved with Comments'].includes(sub.status);
+  const steps = [
+    ['Work order in the CRM', !!wo, wo ? `${wo.boq_no} · ${wo.n} lines` : null, wo ? `#/boq/${wo.id}` : '#/list/boqs'],
+    ...(gate ? [['Order accepted (Finance + release)', accepted, so ? `${so.so_no} · ${accepted ? 'accepted' : so.approval_stage ? 'waiting for ' + so.approval_stage : so.status}` : null, so ? `#/view/sales_orders/${so.id}` : wo ? `#/boq/${wo.id}` : null]] : []),
+    ['Drawings on the project', drawings.length > 0, drawings.length ? `${drawings.length} drawing(s)` : null, null],
+    ['BOQ made', !!bom, bom ? `${bom.bom_no} · ${bom.n} components` : null, bom ? `#/bom/${bom.id}` : wo ? `#/boq/${wo.id}` : null],
+    ['BOQ reviewed by the departments', reviewed || final, bom && !final ? bom.status : null, bom ? `#/bom/${bom.id}` : null],
+    ['BOQ Final', final, null, bom ? `#/bom/${bom.id}` : null],
+    ['Store items linked (80%+)', !!bom && pct >= 80, bom ? `${pct}% (${bom.linked} of ${bom.n})` : null, bom ? `#/item-links?doc=b:${bom.id}` : null],
+    ['Drawings sent to the client', !!sub && sub.status !== 'Draft', sub ? `${sub.submittal_no || ''} rev ${sub.revision || 0} · ${sub.status}` : null, sub ? `#/view/material_approvals/${sub.id}` : `#/edit/material_approvals/new?project_id=${p.id}&category=Drawing`],
+    ['Client approved the drawings', approved, null, sub ? `#/view/material_approvals/${sub.id}` : null],
+  ].map(([label, done, note, href]) => ({ label, done, note, href }));
+  const NEXT = { 'Work order in the CRM': 'Import the work order Excel', 'Order accepted (Finance + release)': 'Get the order accepted (🤝 Order acceptance on the work order)',
+    'Drawings on the project': 'Add the drawings (⬆ Add drawing)', 'BOQ made': 'Generate the BOQ from the work order', 'BOQ reviewed by the departments': 'Send the BOQ for department review',
+    'BOQ Final': 'Make the BOQ Final', 'Store items linked (80%+)': 'Link the BOQ components to store items', 'Drawings sent to the client': 'Send the drawings to the client (submittal)',
+    'Client approved the drawings': 'Follow up the client approval of the drawings' };
+  const todo = steps.find(s => !s.done);
+  return { steps, done: steps.filter(s => s.done).length, next: todo ? { text: NEXT[todo.label], href: todo.href } : null };
 }
 export function uploadProjectDrawing(projectId, { filename, mime, note }, buf, user) {
   if (!mayEdit(user)) throw new HttpError(403, 'Only the design team adds drawings here');
