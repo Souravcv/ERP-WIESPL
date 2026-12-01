@@ -24,7 +24,7 @@ const lev = (a, b) => {
   return d[a.length][b.length];
 };
 // the same word, a longer form of it, or a misspelling (one letter in short words, two in long ones)
-const same = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)))
+const same = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && (Math.min(a.length, b.length) >= 5 || Math.min(a.length, b.length) / Math.max(a.length, b.length) >= 0.6) && (a.startsWith(b) || b.startsWith(a)))
   || (Math.min(a.length, b.length) >= 5 && lev(a, b) <= (Math.min(a.length, b.length) >= 8 ? 2 : 1) && a[0] === b[0]);
 
 let cache = null, cacheAt = 0;

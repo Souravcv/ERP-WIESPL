@@ -266,6 +266,7 @@ export async function boqView(root, boqId) {
           } catch (e) { fail(e); }
         } }, '↻ Read file again') : null,
         canEdit ? h('a.btn', { href: `#/edit/boq_items/new?boq_id=${boqId}${boq.project_id ? '&project_id=' + boq.project_id : ''}` }, '+ Line') : null,
+        rows.length ? h('a.btn', { href: `#/item-links?doc=w:${boqId}`, title: 'Give each line its store item (item code): stock, POs, GRNs and challans then follow it' }, '🔗 Store items (', rows.filter(r => r.kind === 'Item' && Number(r.qty) > 0 && r.item_id).length, '/', rows.filter(r => r.kind === 'Item' && Number(r.qty) > 0).length, ')') : null,
         canEdit ? h('a.btn', { href: `#/edit/boqs/${boqId}?details=1` }, '✏️ Details') : null,
         canWrite('dispatch_plans', state.user.role) ? h('a.btn', { href: `#/edit/dispatch_plans/new?boq_id=${boqId}${boq.project_id ? '&project_id=' + boq.project_id : ''}` }, '🚛 + Dispatch plan') : null,
         canWrite('boms', state.user.role) && rows.length ? h('button.btn.primary', { onclick: () => generateBomDialog(boqId).catch(fail), title: 'BOQ from the Standard Material Lists × work-order quantities' }, '⚙️ Generate BOQ') : null,

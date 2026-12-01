@@ -19,6 +19,7 @@ import * as notify from './notify.js';
 import { publicRouter, unfinishedLeads, briefFor } from './public.js';
 import { newRoom, cleanBrief } from '../public/js/brief-fields.js';
 import * as designDesk from './designdesk.js';
+import * as itemLinks from './itemlinks.js';
 import { migratePhotos, listPhotos, addPhoto, removePhoto } from './photos.js';
 import * as sig from './signatures.js';
 import { tx } from './db.js';
@@ -692,6 +693,9 @@ api.post('/boqs/:id/reimport', need('boqs'), wrap(req => dispatch.reimportBoq(re
 const mayLinkItems = user => ['boms', 'purchase_orders', 'requisitions'].some(e => canWrite(e, user.role));
 api.get('/boms/:id/item-matches', wrap(req => { if (!canView('boms', req.user.role)) throw new HttpError(403, 'No access to BOQs'); return flow.itemMatches(req.params.id, req.query.ids ? String(req.query.ids).split(',').map(Number) : null); }));
 api.post('/boms/:id/link-items', wrap(req => { if (!mayLinkItems(req.user)) throw new HttpError(403, 'You cannot link BOQ components to store items'); return flow.linkItems(req.params.id, req.body?.links, req.user); }));
+// all BOQs and work orders at once: lines grouped by what they say, one store item per group
+api.get('/item-links', wrap(req => { if (!canView('boms', req.user.role) && !canView('boqs', req.user.role)) throw new HttpError(403, 'No access to BOQs or work orders'); return itemLinks.groups({ doc: req.query.doc || null }); }));
+api.post('/item-links', wrap(req => { if (!mayLinkItems(req.user) && !canWrite('boqs', req.user.role)) throw new HttpError(403, 'You cannot link BOQ lines to store items'); return itemLinks.link(req.body?.links, req.user); }));
 api.post('/boms/:id/copy-from', need('boms'), wrap(req => { bomEditable(req.params.id, req.user); return flow.copyFromBom(req.params.id, req.body, req.user); }));
 api.post('/boms/:id/submit-review', need('boms'), wrap(req => flow.submitReview(req.params.id, req.user)));
 api.post('/boms/:id/review', wrap(req => flow.reviewSection(req.params.id, req.body, req.user)));

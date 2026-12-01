@@ -26,14 +26,14 @@ if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWor
 // Screens that are not a single module list, shown at the top of their menu group (visible with access to the module).
 const EXTRA_LINKS = {
   CRM: [['#/panels', '🖥️', 'Control Panels & OR App', 'enquiries'], ['#/design-desk', '📐', 'Design Desk (client drawings → design → quotation)', 'fn:design_desk']],
-  Purchase: [['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock'], ['#/materials', '📦', 'Material Tracker (needed by / promised)', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO Tracker', 'purchase_orders'], ['#/vendor-performance', '🏅', 'Vendor Performance & Approved List', 'vendors'], ['#/project-analysis', '📈', 'Project Analysis', 'projects'],
+  Purchase: [['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock'], ['#/materials', '📦', 'Material Tracker (needed by / promised)', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO Tracker', 'purchase_orders'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/vendor-performance', '🏅', 'Vendor Performance & Approved List', 'vendors'], ['#/project-analysis', '📈', 'Project Analysis', 'projects'],
     ['#/payables', '💼', 'Payables & Vendor Ledger', 'vendor_payments'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'vendor_payments']],
   Sales: [['#/receivables', '📒', 'Receivables & Customer Statement', 'invoices'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'payments']],
   Projects: [['#/journey', '🧭', 'Order Journey (enquiry → handover)', 'fn:screen_journey'], ['#/planner', '📅', 'Project Planner (Gantt)', 'schedule_activities'], ['#/site-material', '🧾', 'Site Material (sent · used · returned · lost)', 'projects'], ['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock']],
   Service: [['#/service', '📊', 'Service Dashboard', 'service_tickets']],
   HR: [['#/hr', '👥', 'HR & Attendance Dashboard', 'attendance']],
   Production: [['#/lots?tab=iqc', '🔍', 'IQC – incoming inspection (GRN)', 'fn:iqc_inspect'], ['#/production/orders', '🏭', 'Production Dashboard (plan & daily review)', 'production_orders'], ['#/production/daily', '📅', 'Finished Goods Output (daily)', 'production_entries'], ['#/production/stock', '📦', 'Production Stock (finished goods held)', 'production_entries'], ['#/project-qc', '✅', 'Project QC', 'project_qc']],
-  Store: [['#/stock-entry', '🔁', 'Stock Entry (GRN / Issue)', 'stock_moves'], ['#/stock-movements', '🗂️', 'Stock Movements (by GRN / slip)', 'stock_moves'], ['#/project-store', '🏗️', 'Project Store (in store / pending per project)', 'fn:see_store_stock'], ['#/dept-stores', '🏬', 'Department Stores (what each department holds)', 'fn:see_store_stock'], ['#/site-material', '🧾', 'Site Material (per site)', 'stock_moves'], ['#/list/scrap_register', '♻️', 'Scrap Register (weighed in / sold)', 'scrap_register'], ['#/lots', '🏷️', 'Lots, IQC & FIFO', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock Summary', 'fn:see_store_stock'], ['#/min-levels', '📉', 'Minimum Stock Levels (set quickly)', 'fn:see_store_stock'], ['#/store-check', '📦', 'BOQ Store Check', 'fn:see_store_stock']],
+  Store: [['#/stock-entry', '🔁', 'Stock Entry (GRN / Issue)', 'stock_moves'], ['#/stock-movements', '🗂️', 'Stock Movements (by GRN / slip)', 'stock_moves'], ['#/project-store', '🏗️', 'Project Store (in store / pending per project)', 'fn:see_store_stock'], ['#/dept-stores', '🏬', 'Department Stores (what each department holds)', 'fn:see_store_stock'], ['#/site-material', '🧾', 'Site Material (per site)', 'stock_moves'], ['#/list/scrap_register', '♻️', 'Scrap Register (weighed in / sold)', 'scrap_register'], ['#/lots', '🏷️', 'Lots, IQC & FIFO', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock Summary', 'fn:see_store_stock'], ['#/min-levels', '📉', 'Minimum Stock Levels (set quickly)', 'fn:see_store_stock'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/store-check', '📦', 'BOQ Store Check', 'fn:see_store_stock']],
 };
 // [href, icon, label, who: 'admin' or a function key]
 const ADMIN_LINKS = [
@@ -152,6 +152,7 @@ async function route() {
       case 'stock-entry': await stockEntryView(view); break;
       case 'stock-summary': await stockSummaryView(view); break;
       case 'min-levels': await minLevelsView(view); break;
+      case 'item-links': { const m = await import('./views/itemlinks.js'); await m.itemLinksView(view); break; }
       case 'stock-movements': await stockMovementsView(view); break;
       case 'grn-edit': await grnEditView(view); break;
       case 'slip-edit': await slipEditView(view); break;

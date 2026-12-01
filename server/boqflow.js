@@ -10,6 +10,7 @@ import { hasFunction, DEPARTMENTS } from '../public/js/schema.js';
 import { notify, notifyNew } from './notify.js';
 import { stockOf } from './stock.js';
 import { matchItem, storeItems } from './itemmatch.js';
+import { learnedLinks, keyOf } from './itemlinks.js';
 import { readBomWorkbook } from './dispatch.js';
 import { quoteTotals, lineQty } from '../public/js/calc.js';
 
@@ -156,7 +157,7 @@ export function generateBom(boqId, body = {}, user) {
     };
     // the full text of each heading (e.g. "AIR HANDLING UNIT : Make WIESPL, double skin …") for the items numbered under it
     const heads = new Map(db.prepare("SELECT section, sr_no, description FROM boq_items WHERE boq_id = ? AND kind = 'Heading' AND sr_no IS NOT NULL").all(wo.id).map(x => [`${x.section}|${x.sr_no}`, x.description]));
-    const items = storeItems();
+    const items = storeItems(), learned = learnedLinks();
     let linked = 0;
     for (const line of lines) {
       const picked = line.id in choice ? choice[line.id] : (suggest(line, all).list?.id || null);
@@ -175,7 +176,8 @@ export function generateBom(boqId, body = {}, user) {
         const component = firstLine(desc).slice(0, 160) || '(work-order line)';
         // the store item: the one linked on the work order, else a clear match by name and size
         let itemId = line.item_id || null;
-        if (!itemId) { const m = matchItem(component, [line.spec, line.make].filter(Boolean).join(' '), items); if (m.confident) { itemId = m.best.id; linked++; db.prepare('UPDATE boq_items SET item_id = ? WHERE id = ?').run(itemId, line.id); } }
+        if (!itemId && learned.get(keyOf(component, ''))) { itemId = learned.get(keyOf(component, '')); linked++; db.prepare('UPDATE boq_items SET item_id = ? WHERE id = ?').run(itemId, line.id); }
+        if (!itemId) { const m = matchItem(component, [line.spec, line.make].filter(Boolean).join(' '), items); if (m.confident && !/^(door\s*)?(size|capacity|rating|model|type)\b/i.test(component)) { itemId = m.best.id; linked++; db.prepare('UPDATE boq_items SET item_id = ? WHERE id = ?').run(itemId, line.id); } }
         add(`wo:${line.id}`, {
           section: line.section || 'General', component, spec, make: line.make || null,
           qty: line.qty ?? null, uom: line.uom || null, item_id: itemId, department: 'Design', note: 'no standard list – design to detail',
