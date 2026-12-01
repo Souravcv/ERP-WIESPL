@@ -47,14 +47,60 @@ const ADMIN_LINKS = [
 ];
 
 let tasksOpen = 0;
+// The daily screens of each role family, shown first ([href, icon, label, who: module or fn:function]); a screen the
+// role cannot open is left out. Admins and shop-floor roles keep the full menu.
+const FAMILY = {
+  store: ['store'], purchase: ['purchase', 'purchase_head'], site: ['engineer', 'project_head'],
+  design: ['design_engineer', 'design_head', 'chief_engineer', 'technical', 'project_documentation', 'planning'],
+  sales: ['sales', 'sales_service', 'sales_head', 'marketing'], accounts: ['accounts', 'finance_head'],
+  production: ['production', 'production_manager'], quality: ['quality_engineer', 'qc_head'], hr: ['hr'], management: ['manager', 'md'],
+};
+const DAILY = {
+  store: [['#/stock-entry', '🔁', 'Stock in / out', 'stock_moves'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'], ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'],
+    ['#/list/items', '🗃️', 'Items', 'items'], ['#/min-levels', '📉', 'Minimum stock', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock summary', 'fn:see_store_stock']],
+  purchase: [['#/list/requisitions', '📝', 'Requisitions', 'requisitions'], ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO tracker', 'purchase_orders'],
+    ['#/materials', '📦', 'Material tracker', 'purchase_orders'], ['#/list/vendors', '🏭', 'Vendors', 'vendors'], ['#/item-links', '🔗', 'Store item links', 'boms']],
+  site: [['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/site-material', '🧾', 'Site material', 'projects'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'],
+    ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'], ['#/planner', '📅', 'Project planner', 'schedule_activities'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
+  design: [['#/list/boqs', '📂', 'Work orders', 'boqs'], ['#/list/boms', '📑', 'BOQs', 'boms'], ['#/list/material_approvals', '📐', 'Drawing & material approvals', 'material_approvals'],
+    ['#/design-desk', '📐', 'Design desk', 'fn:design_desk'], ['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
+  sales: [['#/list/enquiries', '📥', 'Enquiries', 'enquiries'], ['#/list/quotations', '📄', 'Quotations', 'quotations'], ['#/list/customers', '🏥', 'Customers', 'customers'],
+    ['#/list/sales_orders', '🤝', 'Sales orders', 'sales_orders'], ['#/list/followups', '📞', 'Follow-ups', 'followups'], ['#/journey', '🧭', 'Order journey', 'fn:screen_journey']],
+  accounts: [['#/list/invoices', '🧾', 'Invoices', 'invoices'], ['#/list/payments', '💰', 'Payments received', 'payments'], ['#/receivables', '📒', 'Receivables', 'invoices'],
+    ['#/payables', '💼', 'Payables', 'vendor_payments'], ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/list/sales_orders', '🤝', 'Sales orders', 'sales_orders']],
+  production: [['#/production/orders', '🏭', 'Production dashboard', 'production_orders'], ['#/production/daily', '📅', 'Finished goods output', 'production_entries'],
+    ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'], ['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
+  quality: [['#/lots?tab=iqc', '🔍', 'Incoming inspection (IQC)', 'fn:iqc_inspect'], ['#/list/qc_inspections', '🔍', 'QC inspections', 'qc_inspections'], ['#/list/ncrs', '🚩', 'NCR / CAPA', 'ncrs'],
+    ['#/project-qc', '✅', 'Project QC', 'project_qc'], ['#/list/vendor_complaints', '⚠️', 'Vendor complaints', 'vendor_complaints']],
+  hr: [['#/hr', '👥', 'HR & attendance', 'attendance'], ['#/list/employees', '🧑‍💼', 'Employees', 'employees'], ['#/list/leave_requests', '🌴', 'Leave requests', 'leave_requests'], ['#/list/holidays', '📅', 'Holidays', 'holidays']],
+  management: [['#/journey', '🧭', 'Order journey', 'fn:screen_journey'], ['#/meetings', '🗣️', 'Meetings', 'projects'], ['#/list/projects', '🏗️', 'Projects', 'projects'],
+    ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/receivables', '📒', 'Receivables', 'invoices'], ['#/list/sales_orders', '🤝', 'Sales orders', 'sales_orders']],
+};
+const familyOf = role => Object.keys(FAMILY).find(k => FAMILY[k].includes(role)) || null;
+
 function buildNav(pending = 0) {
   const nav = $('nav');
   const role = state.user.role;
   $('btn-signature').style.display = WORKER_ROLES.includes(role) ? 'none' : ''; // no documents to sign
-  nav.replaceChildren(h('a', { href: '#/dashboard' }, '📊 Dashboard'), hasFunction(role, 'see_business') ? h('a', { href: '#/business' }, '💹 Business results') : null, h('a.nav-ai', { href: '#/ai' }, '🤖 WIESPL AI'), h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null), WORKER_ROLES.includes(role) ? null : h('a', { href: '#/drafts' }, '📝 My drafts'), h('a', { href: '#/attend' }, '🕘 My attendance'), h('a', { href: '#/policies' }, '📜 Company Policies'), h('a', { href: '#/performance' }, '📈 Performance'), hasFunction(role, 'screen_taskboard') ? h('a', { href: '#/taskboard' }, '🗂️ Task board') : null, hasFunction(role, 'screen_news') ? h('a', { href: '#/news' }, '📰 News') : null);
-  // each screen once (the first group that has it), with its short name; the explanation in brackets shows on hover
+  const family = role === 'admin' || WORKER_ROLES.includes(role) ? null : familyOf(role);
+  // each screen once (the first place that has it), with its short name; the explanation in brackets shows on hover
   const seen = new Set();
   const once = href => !seen.has(href) && seen.add(href);
+  const may = who => (who.startsWith('fn:') ? hasFunction(role, who.slice(3)) : canView(who, role));
+  const personal = [h('a.nav-ai', { href: '#/ai' }, '🤖 WIESPL AI'), WORKER_ROLES.includes(role) ? null : h('a', { href: '#/drafts' }, '📝 My drafts'), h('a', { href: '#/policies' }, '📜 Company Policies'),
+    h('a', { href: '#/performance' }, '📈 Performance'), hasFunction(role, 'screen_taskboard') ? h('a', { href: '#/taskboard' }, '🗂️ Task board') : null, hasFunction(role, 'screen_news') ? h('a', { href: '#/news' }, '📰 News') : null].filter(Boolean);
+  if (family) {
+    // a role family: its daily screens first; everything else under "All screens"; the personal extras under "Me & help"
+    ['#/dashboard', '#/tasks', '#/attend', '#/list/approvals'].forEach(once);
+    const daily = (DAILY[family] || []).filter(l => may(l[3]) && once(l[0])).map(([href, icon, label]) => h('a', { href }, `${icon} ${label}`));
+    nav.replaceChildren(h('a', { href: '#/dashboard' }, '📊 Dashboard'), hasFunction(role, 'see_business') ? h('a', { href: '#/business' }, '💹 Business results') : null,
+      h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null),
+      canView('approvals', role) ? h('a', { href: '#/list/approvals' }, '✅ Approvals', pending ? h('span.count', pending) : null) : null,
+      h('a', { href: '#/attend' }, '🕘 My attendance'), ...daily, h('div.nav-divider', 'All screens'));
+  } else {
+    nav.replaceChildren(h('a', { href: '#/dashboard' }, '📊 Dashboard'), hasFunction(role, 'see_business') ? h('a', { href: '#/business' }, '💹 Business results') : null, h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null),
+      h('a', { href: '#/attend' }, '🕘 My attendance'), ...personal);
+  }
   const short = label => { const m = String(label).match(/^(.*?)\s*\((.+)\)\s*$/); return m ? m[1] : label; };
   for (const g of GROUPS) {
     const links = [
@@ -67,6 +113,7 @@ function buildNav(pending = 0) {
   }
   const admin = ADMIN_LINKS.filter(l => (l[3] === 'admin' ? role === 'admin' : hasFunction(role, l[3])));
   navGroup(nav, 'Admin', admin.map(([href, icon, label]) => h('a', { href }, `${icon} ${label}`)));
+  if (family) navGroup(nav, 'Me & help', personal);
   highlightNav();
 }
 
