@@ -73,6 +73,31 @@ async function generateBomDialog(boqId) {
   location.hash = `#/bom/${r.bom.id}`;
 }
 
+// Order acceptance of a work order: its sales order (Finance check, then release), or the button to make one.
+async function orderButton(boqId, boq) {
+  const o = await api(`/boqs/${boqId}/order`).catch(() => null);
+  if (!o) return null;
+  if (o.so) {
+    const color = o.accepted ? 'var(--good)' : 'var(--warn)';
+    return h('a.btn', { href: `#/view/sales_orders/${o.so.id}`, title: 'Order acceptance: costs, margin, payment terms; Finance check, then release' },
+      '🤝 ', o.so.so_no, ' · ', h('b', { style: { color } }, o.accepted ? 'accepted' : o.so.approval_stage ? `waiting for ${o.so.approval_stage}` : o.so.status));
+  }
+  if (!canWrite('sales_orders', state.user.role)) return o.needed ? h('span.badge', { title: 'Sales or accounts make the sales order of this work order' }, '🤝 Order not accepted yet') : null;
+  return h('button.btn', { style: o.needed ? { borderColor: 'var(--warn)' } : {}, title: 'Make the sales order of this work order: costs, margin, payment terms, hidden costs → Finance → release', onclick: async () => {
+    try {
+      const custs = await refOptions('customers');
+      const cust = h('select', h('option', { value: '' }, 'Choose the client…'), custs.map(c => h('option', { value: c.id }, c.label)));
+      if (boq.customer_id) cust.value = boq.customer_id;
+      const val = h('input', { type: 'number', step: 'any', placeholder: 'Order value before GST (₹)' });
+      const so = await modal('Order acceptance: make the sales order', h('div.grid', { style: { gap: '8px' } },
+        h('p.muted', 'The sales order carries the order value, payment terms and the cost estimate (the margin is worked out). Finance checks it, then the work order is released.'),
+        h('label', 'Client', cust), h('label', 'Order value (basic ₹)', val)),
+      [{ label: 'Cancel', value: null }, { label: 'Make the sales order', cls: 'primary', action: () => api(`/boqs/${boqId}/sales-order`, { method: 'POST', body: { customer_id: cust.value || null, order_value: val.value || null } }) }]);
+      if (so) { toast(`${so.so_no} made: fill the costs and the hidden-cost check, then send it for approval`); location.hash = `#/edit/sales_orders/${so.id}`; }
+    } catch (e) { fail(e); }
+  } }, o.needed ? '🤝 Order acceptance (needed before the BOQ)' : '🤝 Order acceptance');
+}
+
 export async function boqView(root, boqId) {
   // Every department sees the master work order; the challans only with access to them.
   const seesChallans = canView('challans', state.user.role);
@@ -80,6 +105,7 @@ export async function boqView(root, boqId) {
     api(`/boqs/${boqId}`), api(`/boq_items?boq_id=${boqId}&limit=20000`), seesChallans ? api(`/challans?boq_id=${boqId}`) : [], refOptions('items'), api(`/boms?work_order_id=${boqId}`).catch(() => []),
   ]);
   const canEdit = canWrite('boqs', state.user.role), canSend = canWrite('challans', state.user.role);
+  const orderBtn = await orderButton(boqId, boq);
   rows.sort((a, b) => (a.sort ?? a.id) - (b.sort ?? b.id));
   const sections = [...new Set(rows.map(r => r.section || 'BOQ'))];
   let tab = sessionStorage.getItem(`boq-tab-${boqId}`);
@@ -269,6 +295,7 @@ export async function boqView(root, boqId) {
         rows.length ? h('a.btn', { href: `#/item-links?doc=w:${boqId}`, title: 'Give each line its store item (item code): stock, POs, GRNs and challans then follow it' }, '🔗 Store items (', rows.filter(r => r.kind === 'Item' && Number(r.qty) > 0 && r.item_id).length, '/', rows.filter(r => r.kind === 'Item' && Number(r.qty) > 0).length, ')') : null,
         canEdit ? h('a.btn', { href: `#/edit/boqs/${boqId}?details=1` }, '✏️ Details') : null,
         canWrite('dispatch_plans', state.user.role) ? h('a.btn', { href: `#/edit/dispatch_plans/new?boq_id=${boqId}${boq.project_id ? '&project_id=' + boq.project_id : ''}` }, '🚛 + Dispatch plan') : null,
+        orderBtn,
         canWrite('boms', state.user.role) && rows.length ? h('button.btn.primary', { onclick: () => generateBomDialog(boqId).catch(fail), title: 'BOQ from the Standard Material Lists × work-order quantities' }, '⚙️ Generate BOQ') : null,
         canWrite('boms', state.user.role) ? h('button.btn', { onclick: () => import('./bom.js').then(m => m.newBomDialog({ work_order_id: Number(boqId), project_id: boq.project_id })).catch(fail) }, '📑 + BOQ (Excel / by hand)') : null,
         canSend && rows.length ? h('button.btn', { onclick: () => dispatchSelected().catch(fail) }, '🚚 Dispatch selected (', pickCount, ')') : null)),

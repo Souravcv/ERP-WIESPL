@@ -691,6 +691,8 @@ api.get('/projects/:id/analysis', wrap(req => {
 api.post('/sales_orders/:id/work-order', need('boqs'), wrap(req => flow.workOrderFromSalesOrder(req.params.id, req.user)));
 api.get('/boqs/:id/bom-preview', wrap(req => { if (!canView('boms', req.user.role)) throw new HttpError(403, 'No access'); return flow.matchPreview(req.params.id); }));
 api.post('/boqs/:id/generate-bom', need('boms'), wrap(req => flow.generateBom(req.params.id, req.body, req.user)));
+api.get('/boqs/:id/order', wrap(req => { const wo = getRow('boqs', req.params.id); return { ...flow.orderOf(wo), needed: flow.needsAcceptance(wo) }; }));
+api.post('/boqs/:id/sales-order', need('sales_orders'), wrap(req => flow.salesOrderFromWorkOrder(req.params.id, req.body, req.user)));
 api.post('/boqs/:id/reimport', need('boqs'), wrap(req => dispatch.reimportBoq(req.params.id, req.user)));
 // BOQ components ↔ store items: what each looks like in the store, and linking them (design, purchase, store)
 const mayLinkItems = user => ['boms', 'purchase_orders', 'requisitions'].some(e => canWrite(e, user.role));

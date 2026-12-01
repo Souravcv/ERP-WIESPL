@@ -148,6 +148,10 @@ export const ROLE_INFO = {
 // Roles & Permissions). Admin and GM see everything.
 const BOQ_VIEW = ['boqs', 'boq_items', 'boms', 'bom_items', 'material_lists'];
 const SERVICE_VIEW = ['service_tickets', 'amc_contracts', 'service_work_orders', 'service_reports', 'rca_reports'];
+// The usual costs a client PO may not pay for (order acceptance check, editable on each sales order).
+export const HIDDEN_COST_ITEMS = ['Freight / transport to site', 'Unloading and shifting to the floor at site', 'Civil work (chasing, openings, false-ceiling cut-outs, flooring prep)',
+  'Electrical supply up to our panel', 'Plumbing / drain connections', 'Scaffolding, crane or lifting', 'Accommodation and travel of the site team', 'Extra site visits after handover',
+  'Validation / third-party testing (NABH, particle count, airflow)', 'Bank guarantee / performance guarantee', 'Retention money held by the client', 'Penalty / liquidated damages clause'];
 export const ROLE_SEES = {
   sales: ['customers', 'contacts', 'enquiries', 'followups', 'quotations', 'products', 'approvals', 'material_approvals', 'sales_orders', 'projects', 'costing_sheets', 'items'],
   accounts: ['customers', 'contacts', 'quotations', 'approvals', 'sales_orders', 'projects', 'challans', 'invoices', 'payments', 'credit_notes', 'vendors', 'requisitions',
@@ -197,7 +201,8 @@ export const FUNCTIONS = {
   tds_design: 'TDS step 1 – Design Head approval',
   tds_gm: 'TDS step 2 – GM approval',
   tds_md: 'TDS step 3 – MD approval',
-  approve_sales_order: 'Approve sales orders (GM)',
+  approve_sales_order: 'Order acceptance – release the work order (after Finance)',
+  order_finance: 'Order acceptance – Finance check of a sales order: payment terms, profitability, hidden costs',
   approve_requisition: 'Approve material requisitions (Purchase Head step)',
   po_check: 'PO step 1 – Purchase approval (Purchase Head: vendor, material & quantity)',
   po_technical: 'PO step 2 – Technical approval (Technical Manager: specifications)',
@@ -258,7 +263,7 @@ export const DEFAULT_FUNCTIONS = {
   sales_head: ['import', 'notify_enquiry', 'task_assign', 'meeting_run'],
   marketing: ['notify_enquiry'],
   chief_engineer: ['iqc_inspect', 'notify_work_order', 'notify_boq', 'boq_review', 'boq_final', 'po_technical', 'task_assign', 'schedule_baseline', 'qc_inspect', 'ncr_close', 'site_recon', 'design_desk', 'design_rules', 'meeting_run'],
-  finance_head: ['see_business', 'po_commercial', 'import', 'notify_po', 'notify_grn_without_po', 'pay_approve', 'pay_record', 'pay_final', 'task_assign', 'meeting_run'],
+  finance_head: ['see_business', 'order_finance', 'po_commercial', 'import', 'notify_po', 'notify_grn_without_po', 'pay_approve', 'pay_record', 'pay_final', 'task_assign', 'meeting_run'],
   design_head: ['notify_work_order', 'notify_boq', 'boq_review', 'boq_final', 'task_assign', 'schedule_baseline', 'tds_design', 'design_desk', 'design_rules', 'meeting_run'],
   qc_head: ['qc_inspect', 'qc_site', 'ncr_close', 'iqc_inspect', 'task_assign', 'notify_work_order', 'meeting_run'],
   project_head: ['notify_work_order', 'boq_review', 'qc_site', 'task_assign', 'schedule_baseline', 'notify_po', 'site_material', 'site_recon', 'meeting_run'],
@@ -301,7 +306,8 @@ export const EMPLOYMENT_TYPES = ['Probation', 'Confirmed', 'Fixed-term', 'Traine
 export const EXTRA_STAGE = 'Extra approval';
 export const APPROVAL_FLOWS = {
   Quotation: [{ stage: 'Approval', fn: 'approve_quotation' }],
-  'Sales Order': [{ stage: 'GM', fn: 'approve_sales_order' }],
+  // order acceptance: Finance checks terms, profit and hidden costs; then the work order is released (GM / MD, or the person set in Settings)
+  'Sales Order': [{ stage: 'Finance', fn: 'order_finance' }, { stage: 'Release', fn: 'approve_sales_order' }],
   Requisition: [{ stage: 'Purchase Head', fn: 'approve_requisition' }],
   // Three people approve a PO: Purchase → Commercial → GM. The GM may ask one more person (with remarks) before it is approved.
   'Purchase Order': [
@@ -684,7 +690,7 @@ export const ENTITIES = {
       { key: 'delivery_date', label: 'Committed Delivery', type: 'date' },
       { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Pending Approval', 'Approved', 'In Execution', 'Completed', 'Rejected', 'Cancelled'], default: 'Draft', readonly: true },
       { key: 'approval_stage', label: 'Waiting For', type: 'text', readonly: true },
-      { key: 'approved_by', label: 'Approved By (GM)', type: 'text', readonly: true },
+      { key: 'approved_by', label: 'Approved By (Finance · Release)', type: 'text', readonly: true },
       { key: 'payment_terms', label: 'Payment Terms', type: 'textarea', span: 2, default: '50% advance with PO, 45% against PI before dispatch & 5% against installation completion.' },
       { key: 'milestones', label: 'Billing Milestones', type: 'lines', span: 2, hint: 'Invoices are raised against these (Create Invoice); the % add up to 100',
         default: [{ description: 'Advance with PO', percent: 50, trigger: 'With PO / advance', days: 0 }, { description: 'Against PI before dispatch', percent: 45, trigger: 'Before dispatch', days: 0 }, { description: 'On installation completion', percent: 5, trigger: 'On installation', days: 30 }],
@@ -692,6 +698,22 @@ export const ENTITIES = {
           { key: 'trigger', label: 'When', type: 'select', options: MILESTONE_TRIGGERS, width: 190 }, { key: 'days', label: 'Credit days', type: 'number', width: 90 }] },
       { key: 'retention_pct', label: 'Retention %', type: 'number', default: 0, hint: 'Part of each invoice the client holds back (e.g. 5% till handover / defect liability)' },
       { key: 'retention_days', label: 'Retention Released After (days)', type: 'number', default: 365, hint: 'From the invoice date' },
+      // Order acceptance (1 Dec 2026): what the order costs us, what it leaves, what the client's PO does not pay for.
+      // Filled from the costing sheet of the quotation / enquiry when there is one. Finance checks it, then the work order is released.
+      { key: 'est_material', label: 'Acceptance: Material Cost (₹ estimate)', type: 'money', hint: 'From the costing sheet when there is one; else your estimate' },
+      { key: 'est_labour', label: 'Acceptance: Installation / Labour (₹)', type: 'money' },
+      { key: 'est_travel', label: 'Acceptance: Travel, Lodging & Site Expenses (₹)', type: 'money' },
+      { key: 'est_transport', label: 'Acceptance: Transport to Site (₹)', type: 'money' },
+      { key: 'est_other', label: 'Acceptance: Other Costs (₹)', type: 'money', hint: 'Bank guarantee, warranty visits, commission …' },
+      { key: 'hidden_costs', label: 'Acceptance: Hidden-cost Check', type: 'lines', span: 2, amounts: false, addLabel: '+ Add item',
+        hint: 'For each: is it in our price, in the client\'s scope, or a cost we carry that the price does not cover (give the amount: it is added to the cost)',
+        default: HIDDEN_COST_ITEMS.map(item => ({ item, who: '', amount: null, note: '' })), newLine: { item: '', who: '', amount: null, note: '' },
+        columns: [{ key: 'item', label: 'Item', type: 'text', width: 300 }, { key: 'who', label: 'Who pays', type: 'select', options: ['', 'In our price', 'Client scope', 'Our cost (not in price)', 'Not applicable'], width: 190 },
+          { key: 'amount', label: '₹ (our cost)', type: 'number', width: 110 }, { key: 'note', label: 'Note', type: 'text', width: 200 }] },
+      { key: 'est_cost', label: 'Acceptance: Total Cost (₹)', type: 'money', computed: `ROUND((COALESCE({t}.est_material,0) + COALESCE({t}.est_labour,0) + COALESCE({t}.est_travel,0) + COALESCE({t}.est_transport,0) + COALESCE({t}.est_other,0) + (SELECT COALESCE(SUM(json_extract(value, '$.amount')), 0) FROM json_each(CASE WHEN json_valid({t}.hidden_costs) THEN {t}.hidden_costs ELSE '[]' END) WHERE json_extract(value, '$.who') = 'Our cost (not in price)')), 2)` },
+      { key: 'est_margin', label: 'Acceptance: Margin (₹)', type: 'money', computed: `ROUND(COALESCE({t}.order_value,0) - (COALESCE({t}.est_material,0) + COALESCE({t}.est_labour,0) + COALESCE({t}.est_travel,0) + COALESCE({t}.est_transport,0) + COALESCE({t}.est_other,0) + (SELECT COALESCE(SUM(json_extract(value, '$.amount')), 0) FROM json_each(CASE WHEN json_valid({t}.hidden_costs) THEN {t}.hidden_costs ELSE '[]' END) WHERE json_extract(value, '$.who') = 'Our cost (not in price)')), 2)` },
+      { key: 'est_margin_pct', label: 'Acceptance: Margin %', type: 'number', computed: `CASE WHEN COALESCE({t}.order_value,0) > 0 THEN ROUND((COALESCE({t}.order_value,0) - (COALESCE({t}.est_material,0) + COALESCE({t}.est_labour,0) + COALESCE({t}.est_travel,0) + COALESCE({t}.est_transport,0) + COALESCE({t}.est_other,0) + (SELECT COALESCE(SUM(json_extract(value, '$.amount')), 0) FROM json_each(CASE WHEN json_valid({t}.hidden_costs) THEN {t}.hidden_costs ELSE '[]' END) WHERE json_extract(value, '$.who') = 'Our cost (not in price)'))) * 100.0 / {t}.order_value, 1) END` },
+      { key: 'acceptance_note', label: 'Acceptance: Risks / Remarks', type: 'textarea', span: 2, hint: 'Anything Finance and the MD should know: tight dates, penalty clause, low advance, new client …' },
       { key: 'remarks', label: 'Remarks', type: 'textarea', span: 2 },
     ],
   },

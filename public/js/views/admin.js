@@ -124,6 +124,7 @@ const SETTINGS_FORM = [
   ['Company', [['company_name', 'Company name'], ['company_short', 'Short name'], ['tagline', 'Tagline'], ['reg_address', 'Registered address', 'ta'], ['works_address', 'Works address', 'ta'],
     ['phone', 'Phone'], ['email', 'Email'], ['website', 'Website'], ['cin', 'CIN'], ['gstin', 'GSTIN'], ['state', 'State (for CGST/SGST vs IGST)'], ['bank_details', 'Bank details (printed on invoices)', 'ta']]],
   ['Numbering & approvals', [['quote_prefix', 'Document prefix (WIESPL/…)'], ['require_quote_approval', 'Quotations need manager approval', 'yn'], ['require_po_approval', 'Purchase orders need manager approval', 'yn'],
+    ['order_release_approver', 'Order acceptance: who releases the work order after Finance (a person\'s name, e.g. the MD; empty = GM / MD)'], ['order_release_gate', 'Order acceptance: new projects get no BOQ until the order is accepted', 'yn'],
     ['tds_po_check', 'TDS check on vendor POs (items marked "Needs a TDS"): Off · Warn = show it, the PO goes on · Block = no PO without an approved TDS', 'sel:Warn|Off|Block']]],
   ['Attendance & leave (HR Policy)', [['hr_grace_minutes', 'On time up to shift start + minutes; beyond is a late mark (default 15)'], ['hr_late_marks_free', 'Late marks free per month; each one after is half a day (default 3)'],
     ['hr_half_day_late_minutes', 'Late in + early out up to … minutes is half a day; more cuts the day (default 240)'], ['hr_short_leaves_month', 'Short leaves (1½ h) per month (default 2)'],

@@ -11,7 +11,10 @@ const stamp = () => new Date().toLocaleString('sv-SE').slice(0, 16);
 
 const DOCS = {
   Quotation: { entity: 'quotations', ref: 'quote_no', amount: 'grand_total', title: r => `${r.subject || 'Quotation'} — ${r.customer_id_label || ''}`, settingKey: 'require_quote_approval' },
-  'Sales Order': { entity: 'sales_orders', ref: 'so_no', amount: 'total_value', noLines: true, title: r => `Sales order – ${r.customer_id_label || ''}${r.client_po_no ? ' – client PO ' + r.client_po_no : ''}` },
+  'Sales Order': { entity: 'sales_orders', ref: 'so_no', amount: 'total_value', noLines: true,
+    title: r => `Order acceptance – ${r.customer_id_label || ''}${r.client_po_no ? ' – client PO ' + r.client_po_no : ''} · margin ${r.est_margin_pct != null ? r.est_margin_pct + '%' : '?'} (₹${Math.round(Number(r.est_margin) || 0).toLocaleString('en-IN')}) · ${String(r.payment_terms || '').slice(0, 80)}`,
+    // the Release step can also be given by the person named in Settings → Order acceptance (the MD, or anyone)
+    alsoBy: (r, step) => (step?.stage === 'Release' ? String(getSettings().order_release_approver || '').trim() || null : null) },
   'Purchase Order': { entity: 'purchase_orders', ref: 'po_no', amount: 'total', title: r => `PO to ${r.vendor_id_label || ''}${tdsNote(r)}`, settingKey: 'require_po_approval' },
   TDS: { entity: 'tds_sheets', ref: 'tds_no', amount: null, noLines: true, title: r => `TDS ${r.title || ''} – ${r.item_id_label || ''}${r.make ? ` (${r.make}${r.model ? ' ' + r.model : ''})` : ''}${Number(r.rev) ? ` rev ${r.rev}` : ''}` },
   Requisition: { entity: 'requisitions', ref: 'req_no', amount: null, title: r => `Requisition – ${r.project_name || r.project_id_label || ''} (${(r.lines || []).length} items)` },
@@ -47,7 +50,7 @@ export function canApprove(docType, stage, user, ap = null) {
 function openStep(docType, docId, row, stepIndex, user, requestedBy = user.name) {
   const d = DOCS[docType];
   const step = APPROVAL_FLOWS[docType][stepIndex];
-  const alsoBy = d.alsoBy?.(row) || null;
+  const alsoBy = d.alsoBy?.(row, step) || null;
   const ap = insertRow('approvals', {
     doc_type: docType, doc_id: Number(docId), doc_ref: row[d.ref] || `draft #${docId}`, stage: step.stage, title: d.title(row),
     amount: d.amount ? row[d.amount] : null, requested_by: requestedBy, requested_at: stamp(), status: 'Pending', also_by: alsoBy !== requestedBy ? alsoBy : null,
@@ -69,6 +72,16 @@ export function submitForApproval(docType, id, user) {
   if (!['Draft', 'Rejected', ...(d.submitFrom || [])].includes(row.status)) throw new HttpError(400, `Only Draft or Rejected documents can be submitted (current: ${row.status})`);
   if (docType === 'Confirmation' && !['Confirm', 'Extend probation', 'Not suitable – separate'].includes(row.recommendation)) throw new HttpError(400, 'Choose the recommendation (confirm, extend or not suitable) first');
   if (docType === 'Production Plan' && !(row.lines || []).some(l => l.order_id && Number(l.target) > 0)) throw new HttpError(400, 'Give at least one production order a target for the month');
+  if (docType === 'Sales Order') {
+    const miss = [];
+    if (!(Number(row.order_value) > 0)) miss.push('the order value');
+    if (!String(row.payment_terms || '').trim()) miss.push('the payment terms');
+    if (!(Number(row.est_cost) > 0)) miss.push('the cost estimate (material, labour, travel …)');
+    const open = (row.hidden_costs || []).filter(x => String(x.item || '').trim() && !x.who);
+    if (open.length) miss.push(`who pays for: ${open.map(x => x.item).slice(0, 4).join(', ')}${open.length > 4 ? ` and ${open.length - 4} more` : ''}`);
+    if ((row.hidden_costs || []).some(x => x.who === 'Our cost (not in price)' && !(Number(x.amount) > 0))) miss.push('the amount of each "Our cost" item');
+    if (miss.length) throw new HttpError(400, `Before Finance can check the order, fill in ${miss.join('; ')}`);
+  }
   if (docType !== 'Quotation' && !d.noLines && !(row.lines || []).some(l => Number(l.qty) > 0)) throw new HttpError(400, 'Add at least one line with a quantity first');
   const flow = APPROVAL_FLOWS[docType];
   if (d.settingKey && getSettings()[d.settingKey] === 'No') {

@@ -284,6 +284,14 @@ export function seedRoles() {
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('roles_site_material_v1', '\"1\"')").run();
   }
+  // Order acceptance (once, 1 Dec 2026): the Finance Head gets the Finance check of sales orders.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_order_accept_v1'").get()) {
+    for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {
+      const p = parse(r.perms);
+      if (r.builtin && (DEFAULT_FUNCTIONS[r.name] || []).includes('order_finance')) db.prepare('UPDATE roles SET perms = ? WHERE name = ?').run(JSON.stringify({ ...p, functions: [...new Set([...(p.functions || []), 'order_finance'])] }), r.name);
+    }
+    db.prepare("INSERT INTO settings (key, value) VALUES ('roles_order_accept_v1', ?)").run(JSON.stringify('1'));
+  }
   // Project meetings (once, 1 Dec 2026): built-in roles get the right to start and chair meetings.
   if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_meetings_v1'").get()) {
     for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {

@@ -4,7 +4,7 @@
 //  2. Design review: every department with components in the BOQ reviews (and may edit) its section.
 //  3. Final: the BOQ is locked, store stock is reserved for it and a Draft requisition is raised for the shortage.
 //  4. Store check: required − reserved stock − already on requisitions / POs = still to requisition, with order-by dates.
-import { db, tx, audit } from './db.js';
+import { db, tx, audit, getSettings } from './db.js';
 import { insertRow, updateRow, getRow, listRows, HttpError } from './crud.js';
 import { hasFunction, DEPARTMENTS } from '../public/js/schema.js';
 import { notify, notifyNew } from './notify.js';
@@ -113,8 +113,45 @@ export function matchPreview(boqId) {
   return { work_order: { id: wo.id, boq_no: wo.boq_no, title: wo.title, project_id: wo.project_id }, rows, lists: all.map(l => ({ id: l.id, label: `${l.code ? l.code + ' · ' : ''}${l.name}`, components: l.lines.length })), existing };
 }
 
+// ---------------------------------------------------------------- order acceptance (1 Dec 2026)
+// The sales order of a work order (its own, or its project's) and whether the order is accepted (Finance + release).
+export function orderOf(wo) {
+  const soId = wo.sales_order_id || (wo.project_id && db.prepare('SELECT sales_order_id FROM projects WHERE id = ?').get(wo.project_id)?.sales_order_id);
+  const so = soId ? db.prepare('SELECT id, so_no, status, approval_stage FROM sales_orders WHERE id = ?').get(soId) : null;
+  return { so, accepted: !!so && ['Approved', 'In Execution', 'Completed'].includes(so.status) };
+}
+const ORDER_GATE_SINCE = '2026-12-01'; // projects entered from this day need an accepted order before their BOQ
+export function needsAcceptance(wo) {
+  if (getSettings().order_release_gate === 'No') return false;
+  const p = wo.project_id && db.prepare('SELECT created_at FROM projects WHERE id = ?').get(wo.project_id);
+  return String(p?.created_at || wo.created_at || '').slice(0, 10) >= ORDER_GATE_SINCE;
+}
+// An Excel work order gets its sales order (order acceptance): customer, client PO no / date and value from the work
+// order and its project; the user then fills the costs and sends it to Finance.
+export function salesOrderFromWorkOrder(boqId, body = {}, user) {
+  const wo = getRow('boqs', boqId);
+  const have = orderOf(wo).so;
+  if (have) throw new HttpError(409, `This work order already has sales order ${have.so_no}`);
+  const p = wo.project_id ? db.prepare('SELECT * FROM projects WHERE id = ?').get(wo.project_id) : null;
+  const customer = Number(body.customer_id) || wo.customer_id || p?.customer_id;
+  if (!customer) throw new HttpError(400, 'Choose the customer (client) of this order');
+  return tx(() => {
+    const so = insertRow('sales_orders', { date: today(), customer_id: customer, client_po_no: wo.wo_no || p?.project_no || null, client_po_date: p?.work_order_date || wo.date || null,
+      order_value: Number(body.order_value) || p?.contract_value || null, status: 'Draft', remarks: `Made from work order ${wo.boq_no}${p ? ` (project ${p.project_no || p.name})` : ''}.` }, user);
+    db.prepare('UPDATE boqs SET sales_order_id = ?, customer_id = COALESCE(customer_id, ?) WHERE id = ?').run(so.id, customer, wo.id);
+    if (p) db.prepare('UPDATE projects SET sales_order_id = COALESCE(sales_order_id, ?), customer_id = COALESCE(customer_id, ?) WHERE id = ?').run(so.id, customer, p.id);
+    return so;
+  });
+}
+
 export function generateBom(boqId, body = {}, user) {
   const wo = getRow('boqs', boqId);
+  if (needsAcceptance(wo)) {
+    const o = orderOf(wo);
+    if (!o.accepted) throw new HttpError(409, o.so
+      ? `Order acceptance first: sales order ${o.so.so_no} is ${o.so.status}${o.so.approval_stage ? ` (waiting for ${o.so.approval_stage})` : ''}. The BOQ is made once Finance has checked it and the work order is released.`
+      : 'Order acceptance first: make the sales order of this work order (🤝 Order acceptance), fill the costs and send it to Finance. The BOQ is made once the work order is released.');
+  }
   const all = lists();
   const byId = new Map(all.map(l => [l.id, l]));
   const choice = body.mapping || {}; // work-order line id → list id (null = no list)

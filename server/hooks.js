@@ -132,6 +132,19 @@ const parse = (v, dflt) => {
   try { return JSON.parse(v); } catch { return dflt; }
 };
 
+// A new sales order takes its cost estimate from the costing sheet of its quotation (or enquiry), and its value from the
+// quotation, when those are not given (order acceptance).
+function costingToOrder(row) {
+  const cs = (row.quotation_id && db.prepare("SELECT * FROM costing_sheets WHERE quotation_id = ? AND COALESCE(status, '') <> 'Cancelled' ORDER BY id DESC LIMIT 1").get(Number(row.quotation_id)))
+    || (row.enquiry_id && db.prepare("SELECT * FROM costing_sheets WHERE enquiry_id = ? AND COALESCE(status, '') <> 'Cancelled' ORDER BY id DESC LIMIT 1").get(Number(row.enquiry_id)));
+  if (cs && ![row.est_material, row.est_labour, row.est_travel, row.est_transport, row.est_other].some(v => Number(v) > 0)) {
+    const n = v => Number(v) || 0;
+    Object.assign(row, { est_material: n(cs.material_cost) || null, est_labour: (n(cs.labour) + n(cs.visit_days) * n(cs.day_rate)) || null, est_travel: n(cs.travel) || null,
+      est_transport: n(cs.transport) || null, est_other: n(cs.other_cost) || null });
+    if (!row.acceptance_note) row.acceptance_note = `Costs from costing sheet ${cs.cs_no || cs.id}.`;
+  }
+  if (!(Number(row.order_value) > 0) && row.quotation_id) { const q = db.prepare('SELECT basic_total FROM quotations WHERE id = ?').get(Number(row.quotation_id)); if (q?.basic_total) row.order_value = q.basic_total; }
+}
 export function beforeSave(name, row, existing, user) {
   const date = row.date || existing?.date || today();
   switch (name) {
@@ -193,6 +206,7 @@ export function beforeSave(name, row, existing, user) {
     }
     case 'sales_orders':
       if (!existing && !row.so_no) row.so_no = docNo('so', date, (n, fy) => `${prefix()}/SO/${fy}/${n}`);
+      if (!existing) costingToOrder(row);
       break;
     case 'vendor_evaluations': {
       if (!existing && !row.eval_no) row.eval_no = docNo('vendor_eval', date, (n, fy) => `VE-${n}/20${fy}`);
