@@ -297,10 +297,12 @@ function cleanRow(module, row, role, full = false) {
   }
   return out;
 }
-const viewable = role => Object.keys(ENTITIES).filter(m => canView(m, role));
+// approvals are per person (approvalVisible): the assistant reads them only for the GM, the MD and admins
+const aiSees = (m, role) => canView(m, role) && (m !== 'approvals' || ['admin', 'manager', 'md'].includes(role));
+const viewable = role => Object.keys(ENTITIES).filter(m => aiSees(m, role));
 function mustSee(module, role) {
   if (!ENTITIES[module]) throw new Error(`There is no module "${module}". Use one of the module names listed.`);
-  if (!canView(module, role)) throw new Error(`Your role cannot see ${ENTITIES[module].label}.`);
+  if (!aiSees(module, role)) throw new Error(`Your role cannot see ${ENTITIES[module].label}.`);
   return ENTITIES[module];
 }
 const TOOLS = [
@@ -736,7 +738,7 @@ function findRecord(text, screen, role) {
   const named = REC_WORDS.find(([, re]) => re.test(text))?.[0];
   const module = named || (onScreen && ENTITIES[onScreen[1]] ? onScreen[1] : null);
   if (!module) return null;
-  if (!canView(module, role)) return { module, denied: true };
+  if (!aiSees(module, role)) return { module, denied: true };
   const ent = ENTITIES[module], get = id => { try { return getRow(module, Number(id)); } catch { return null; } };
   const words = (String(text).match(/[\p{L}\p{N}][\p{L}\p{N}./_-]*/gu) || []).filter(w => !STOP.has(w.toLowerCase()) && !TASK_WORDS.test(w) && !REC_WORDS.some(([, re]) => re.test(w)) && !/^(this|these|current|here|it|for|of|the|a|an|to|on|with|in|please)$/i.test(w));
   const ids = words.filter(w => /\d/.test(w)), names = words.filter(w => !/\d/.test(w) && w.length > 2);

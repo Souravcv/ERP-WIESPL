@@ -430,7 +430,7 @@ api.get('/dashboard', wrap(req => {
       collected: sees('payments') ? one("SELECT COALESCE(SUM(amount),0) v FROM payments WHERE status = 'Received' AND date BETWEEN ? AND ?", from, to).v : undefined,
       active_projects: sees('projects') ? one("SELECT COUNT(*) n FROM projects WHERE status = 'Active'").n : undefined,
       open_tickets: sees('service_tickets') ? one("SELECT COUNT(*) n FROM service_tickets WHERE status NOT IN ('Resolved','Closed')").n : undefined,
-      pending_approvals: sees('approvals') ? one("SELECT COUNT(*) n FROM approvals WHERE status = 'Pending'").n : undefined,
+      pending_approvals: sees('approvals') ? all("SELECT * FROM approvals WHERE status = 'Pending'").filter(a => wf.approvalVisible(a, req.user)).length : undefined,
       pending_material: sees('material_approvals') ? one("SELECT COUNT(*) n FROM material_approvals WHERE status IN ('Submitted','Resubmit')").n : undefined,
     },
     enquiry_status: enqCounts,
@@ -449,7 +449,7 @@ api.get('/dashboard', wrap(req => {
       SELECT 'followup', f.id, e.enquiry_no, f.notes, f.next_date, f.assigned_to, f.status
         FROM followups f LEFT JOIN enquiries e ON e.id = f.enquiry_id WHERE f.status = 'Open' AND f.next_date IS NOT NULL AND f.next_date <= date(?, '+7 day')
       ORDER BY due LIMIT 30`, today, today),
-    approvals: !sees('approvals') ? [] : all("SELECT id, doc_type, doc_ref, title, amount, requested_by, requested_at FROM approvals WHERE status = 'Pending' ORDER BY id DESC LIMIT 20"),
+    approvals: !sees('approvals') ? [] : all("SELECT id, doc_type, doc_ref, stage, title, amount, requested_by, requested_at, also_by, decided_by, approver_role FROM approvals WHERE status = 'Pending' ORDER BY id DESC").filter(a => wf.approvalVisible(a, req.user)).slice(0, 20),
     low_stock: !sees('items') ? [] : all(`SELECT * FROM (SELECT t.id, t.code, t.name, t.uom, t.reorder_level, ${STOCK_SQL.replaceAll('{t}', 't')} AS stock
         FROM items t) WHERE reorder_level > 0 AND stock <= reorder_level ORDER BY name LIMIT 20`),
     stock_value: !sees('items') ? undefined : one(`SELECT COALESCE(SUM(v), 0) v FROM (SELECT ${STOCK_SQL.replaceAll('{t}', 't')} * COALESCE(t.rate, 0) AS v FROM items t)`).v,
@@ -1352,12 +1352,14 @@ api.get('/:entity/options', wrap(req => { entityOr404(req.params.entity); if (!p
 api.get('/:entity', wrap(req => {
   viewable(req);
   const rows = listRows(req.params.entity, req.query);
+  if (req.params.entity === 'approvals') return rows.filter(a => wf.approvalVisible(a, req.user)); // only the approvals that concern this person
   return req.params.entity === 'work_tasks' ? wt.visibleTasks(rows, req.user) : rows; // each person: tasks given to or by them
 }));
 api.get('/:entity/:id', wrap(req => {
   viewable(req);
   const row = getRow(req.params.entity, req.params.id);
   if (req.params.entity === 'work_tasks' && !wt.mayView(row, req.user)) throw new HttpError(403, 'This task is not yours');
+  if (req.params.entity === 'approvals' && !wf.approvalVisible(row, req.user)) throw new HttpError(403, 'This approval is not for you');
   return row;
 }));
 api.post('/:entity', wrap(req => {

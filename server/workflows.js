@@ -40,6 +40,15 @@ const gmNeeded = (docType, row) => {
 };
 const STAGED = ['tds_sheets', 'purchase_orders', 'vendor_payments', 'expenses', 'credit_notes', 'sales_orders', 'leave_requests', 'schedule_baselines', 'probation_reviews', 'production_plans'];
 
+// Who sees an approval (owner, 1 Dec 2026: purchase approvals were shown to everyone): the GM, the MD and admins see
+// all; anyone else only the ones they asked for, can give (their step), were asked to give, or gave.
+export const SEES_ALL_APPROVALS = ['admin', 'manager', 'md'];
+export function approvalVisible(ap, user) {
+  if (!ap || !user) return false;
+  if (SEES_ALL_APPROVALS.includes(user.role)) return true;
+  if ([ap.requested_by, ap.also_by, ap.decided_by].includes(user.name)) return true;
+  return canApprove(ap.doc_type, ap.stage, user, ap);
+}
 export function canApprove(docType, stage, user, ap = null) {
   if (docType === JOURNEY_DOC) return !!ap && mayDecide(user.role, ap.approver_role);
   if (stage === EXTRA_STAGE) return user.role === 'admin' || (!!ap?.also_by && ap.also_by === user.name);
