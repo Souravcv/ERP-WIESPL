@@ -245,6 +245,7 @@ export const FUNCTIONS = {
   design_rules: 'Design Desk: set and confirm the design rules (heat-load factors, outdoor design, air speeds)',
   see_store_stock: 'Store: see the store stock – quantities in the store, stock movements and the store screens (hidden from everyone else)',
   site_material: 'Site material: confirm challans on arrival at site, count the high-value items weekly (Projects → Site Material)',
+  see_business: 'MD view: business results – profit per project, monthly P&L, cash in / out, receivables and payables',
   site_recon: 'Projects head – site material: installed / billed quantities, wastage allowance, approve material above the BOQ, sign the site closure',
 };
 // Departments a BOQ section belongs to; each one is reviewed before the BOQ can be made Final.
@@ -257,7 +258,7 @@ export const DEFAULT_FUNCTIONS = {
   sales_head: ['import', 'notify_enquiry', 'task_assign', 'meeting_run'],
   marketing: ['notify_enquiry'],
   chief_engineer: ['iqc_inspect', 'notify_work_order', 'notify_boq', 'boq_review', 'boq_final', 'po_technical', 'task_assign', 'schedule_baseline', 'qc_inspect', 'ncr_close', 'site_recon', 'design_desk', 'design_rules', 'meeting_run'],
-  finance_head: ['po_commercial', 'import', 'notify_po', 'notify_grn_without_po', 'pay_approve', 'pay_record', 'pay_final', 'task_assign', 'meeting_run'],
+  finance_head: ['see_business', 'po_commercial', 'import', 'notify_po', 'notify_grn_without_po', 'pay_approve', 'pay_record', 'pay_final', 'task_assign', 'meeting_run'],
   design_head: ['notify_work_order', 'notify_boq', 'boq_review', 'boq_final', 'task_assign', 'schedule_baseline', 'tds_design', 'design_desk', 'design_rules', 'meeting_run'],
   qc_head: ['qc_inspect', 'qc_site', 'ncr_close', 'iqc_inspect', 'task_assign', 'notify_work_order', 'meeting_run'],
   project_head: ['notify_work_order', 'boq_review', 'qc_site', 'task_assign', 'schedule_baseline', 'notify_po', 'site_material', 'site_recon', 'meeting_run'],
@@ -710,6 +711,7 @@ export const ENTITIES = {
       { key: 'work_order_date', label: 'Work Order Date', type: 'date' },
       { key: 'sales_order_id', label: 'Sales Order', type: 'ref', ref: 'sales_orders' },
       { key: 'quotation_id', label: 'BOQ / Quotation', type: 'ref', ref: 'quotations' },
+      { key: 'contract_value', label: 'Order Value (basic ₹)', type: 'money', hint: 'Value of the order without GST. Used for the profit when the project has no sales order' },
       { key: 'porter_cost', label: 'Porter Charges (₹)', type: 'money', computed: "(SELECT COALESCE(SUM(c.porter_amount),0) FROM challans c WHERE c.project_id = {t}.id AND c.status IN ('Dispatched','Delivered'))" },
       { key: 'material_cost', label: 'Material Issued (₹)', type: 'money', computed: "(SELECT COALESCE(SUM(CASE WHEN m.type IN ('OUTWARD','OUT','TRANSFER') THEN m.qty * COALESCE(m.rate,0) WHEN m.type = 'RETURN' THEN -m.qty * COALESCE(m.rate,0) ELSE 0 END),0) FROM stock_moves m WHERE m.project_id = {t}.id)" },
       { key: 'po_value', label: 'PO Value (₹)', type: 'money', computed: "(SELECT COALESCE(SUM(p.total),0) FROM purchase_orders p WHERE p.project_id = {t}.id AND p.status NOT IN ('Cancelled','Rejected','Draft','Archived (old)'))" },

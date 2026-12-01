@@ -300,6 +300,14 @@ export function seedRoles() {
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('roles_design_desk_v1', ?)").run(JSON.stringify('1'));
   }
+  // MD view (once, 1 Dec 2026): built-in roles get "see business results" as in their defaults (MD, GM, Finance Head).
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_business_v1'").get()) {
+    for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {
+      const p = parse(r.perms);
+      if (r.builtin && (DEFAULT_FUNCTIONS[r.name] || []).includes('see_business')) db.prepare('UPDATE roles SET perms = ? WHERE name = ?').run(JSON.stringify({ ...p, functions: [...new Set([...(p.functions || []), 'see_business'])] }), r.name);
+    }
+    db.prepare("INSERT INTO settings (key, value) VALUES ('roles_business_v1', '\"1\"')").run();
+  }
   // Store stock (once, 25 Nov 2026): built-in roles get their default; a role made here keeps the store if it sees its value.
   if (!db.prepare("SELECT 1 FROM settings WHERE key = 'roles_store_stock_v1'").get()) {
     for (const r of db.prepare('SELECT name, perms, builtin FROM roles').all()) {

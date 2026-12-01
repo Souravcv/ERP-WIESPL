@@ -61,6 +61,7 @@ import * as tds from './tds.js';
 import * as pofollow from './pofollow.js';
 import * as news from './news.js';
 import * as loginlog from './loginlog.js';
+import * as business from './business.js';
 const { draftRow } = sf;
 import { exportEntity, importEnquiries } from './excel.js';
 import { ENTITIES, canWrite, canView, canDelete, hasFunction, STOCK_SQL, WORKER_ROLES, MOVE_TYPES, isStockValueField, isStoreStockField } from '../public/js/schema.js';
@@ -969,6 +970,12 @@ api.get('/stock/available/:itemId', wrap(req => { itemView(req); return { stock:
 api.get('/stock/summary', wrap(req => { itemView(req); return stock.stockSummary(req.query); }));
 api.get('/stock/min-levels', wrap(req => { itemView(req); return stock.minLevels(); }));
 api.post('/stock/min-levels', need('items'), wrap(req => stock.setMinLevels(req.body, req.user)));
+// MD view: business results (profit per project, monthly P&L, cash). Only with "see business results".
+const needBusiness = req => { if (!hasFunction(req.user.role, 'see_business')) throw new HttpError(403, 'Business results are for the MD (Roles: see business results)'); };
+api.get('/business/overview', wrap(req => { needBusiness(req); return business.overview({ fy: req.query.fy }); }));
+api.get('/business/projects', wrap(req => { needBusiness(req); return business.projects({ all: req.query.all === '1' }); }));
+api.get('/business/unlinked', wrap(req => { needBusiness(req); return business.unlinked(); }));
+api.post('/business/link', wrap(req => { needBusiness(req); if (!canWrite('stock_moves', req.user.role) && !canWrite('projects', req.user.role)) throw new HttpError(403, 'You cannot change store issues or projects'); return business.link(req.body, req.user); }));
 api.get('/dashboard/accounts', wrap(req => { if (!canView('invoices', req.user.role) && !hasFunction(req.user.role, 'po_commercial')) throw new HttpError(403, 'No access to accounts'); return stock.accountsDashboard(); }));
 api.post('/products/import-boq', need('products'), express.raw({ type: () => true, limit: '30mb' }), wrap(req => importer.importProductBoq(req.body, req.query.set, req.user)));
 api.get('/dashboard/store', wrap(req => { if (!canView('items', req.user.role)) throw new HttpError(403, 'No access to the store'); return stock.storeDashboard(req.query); }));
