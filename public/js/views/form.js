@@ -1325,6 +1325,10 @@ export async function recordView(root, entity, id) {
   const secs = [];
   let grid = h('div.form-grid'), target = grid;
   if (sectioned) grid = h('div.sec-form');
+  // Long forms (ent.more): fields left empty or at their default on most records go under "More details" at the end.
+  const moreSet = new Set(sectioned ? [] : ent.more || []), moreBody = h('div.form-grid');
+  let moreFilled = 0;
+  const into = f => { if (!moreSet.has(f.key)) return target; const v = row[f.key]; if (Array.isArray(v) ? v.length : v != null && String(v).trim() !== '') moreFilled++; return moreBody; };
   for (const f of ent.fields) {
     if (f.hidden || f.type === 'json') continue;
     if (f.type === 'section' && sectioned && !f.sub) {
@@ -1347,7 +1351,7 @@ export async function recordView(root, entity, id) {
         extras: f.poTotals ? () => Object.fromEntries([...PO_CHARGES.map(([k]) => k), 'other_charges_label', 'charges_gst'].map(k => [k, inputs[k]?.get?.() ?? row[k]])) : null,
       });
       inputs[f.key] = ed;
-      target.append(h('div.span-all', h('label', h('span', f.label, f.required || f.mandatory ? h('span.req', { title: 'Required' }, ' *') : '')), ed.el));
+      into(f).append(h('div.span-all', h('label', h('span', f.label, f.required || f.mandatory ? h('span.req', { title: 'Required' }, ' *') : '')), ed.el));
       continue;
     }
     const w = fieldInput(f, row[f.key], { readonly: !writable });
@@ -1358,8 +1362,9 @@ export async function recordView(root, entity, id) {
       lbl.append(h('a', { href: recordHref(f.ref, row[f.key]), style: { fontWeight: 400 } }, 'open ›'));
     }
     if (f.showIf) conditional.push([f, lbl]);
-    target.append(lbl);
+    into(f).append(lbl);
   }
+  if (moreBody.children.length) grid.append(h('details.span-all.more-fold', h('summary', `More details · ${moreBody.children.length} fields${moreFilled ? `, ${moreFilled} filled` : ''}`), moreBody));
   // Fields that only apply to some movement types (e.g. supplier & invoice for Inward).
   const applyShowIf = () => {
     for (const [f, lbl] of conditional) {

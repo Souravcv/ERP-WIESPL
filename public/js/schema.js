@@ -672,6 +672,7 @@ export const ENTITIES = {
     list: ['so_no', 'date', 'customer_id', 'quotation_id', 'client_po_no', 'order_value', 'status', 'delivery_date'],
     statusField: 'status',
     related: [['projects', 'sales_order_id'], ['boqs', 'sales_order_id'], ['invoices', 'sales_order_id'], ['payments', 'sales_order_id']],
+    more: ['enquiry_id', 'retention_pct', 'retention_days', 'remarks'],
     fields: [
       { key: 'so_no', label: 'SO No', type: 'text', readonly: true },
       { key: 'date', label: 'Date', type: 'date', default: 'today', required: true },
@@ -1527,6 +1528,7 @@ export const ENTITIES = {
     search: ['emp_code', 'name', 'login', 'department', 'designation', 'mobile'],
     list: ['emp_code', 'name', 'department', 'designation', 'mobile', 'field_staff', 'default_location_id', 'status'],
     statusField: 'status',
+    more: ['confirmation_date', 'gender', 'date_of_birth', 'married_at_joining', 'probation_end', 'notice_days', 'father_name', 'address', 'emergency_contact', 'pan_no', 'aadhaar_no', 'uan_no', 'esic_no', 'bank_account', 'bank_ifsc', 'bond_signed_on', 'bond_years', 'bond_amount', 'nominee_name', 'nominee_relation', 'induction_ack_on', 'leaving_date', 'notes'],
     fields: [
       { key: 'emp_code', label: 'Employee Code', type: 'text', readonly: true, hint: 'Auto: EMP-001' },
       { key: 'name', label: 'Name', type: 'text', required: true },
@@ -1909,6 +1911,7 @@ export const ENTITIES = {
     list: ['vendor_code', 'name', 'code_group', 'city', 'vendor_status', 'rating_band', 'last_review', 'contact_person', 'phone', 'incomplete'],
     statusField: 'vendor_status',
     related: [['purchase_orders', 'vendor_id'], ['vendor_evaluations', 'vendor_id'], ['vendor_complaints', 'vendor_id'], ['vendor_audits', 'vendor_id'], ['stock_moves', 'vendor_id']],
+    more: ['valid_till', 'contacts', 'bank_details', 'msme_no', 'iso_cert', 'doc_gst', 'doc_pan', 'doc_cheque', 'doc_msme', 'factory_visit', 'trial_order', 'critical', 'alternate_vendor_id', 'risk_notes', 'bcp_review', 'notes'],
     fields: [
       { key: 'name', label: 'Vendor Name', type: 'text', required: true, span: 2 },
       { key: 'vendor_code', label: 'Vendor Code', type: 'text', readonly: true, hint: 'Auto: VND-EL-001 (group + running number)' },
@@ -2111,6 +2114,7 @@ export const ENTITIES = {
     list: ['po_no', 'date', 'vendor_id', 'project_id', 'total', 'paid', 'balance', 'approval_stage', 'status'],
     statusField: 'status', print: 'po',
     related: [['po_followups', 'po_id'], ['vendor_bills', 'po_id'], ['vendor_payments', 'po_id'], ['debit_notes', 'po_id']],
+    more: ['requisition_id', 'bom_id', 'quotation_ref', 'quotation_date', 'vendor_contact', 'vendor_phone', 'delivery_address', 'contact_person', 'contact_phone', 'contact_emails', 'freight_charges', 'packing_charges', 'installation_charges', 'transport_charges', 'other_charges', 'other_charges_label', 'charges_gst', 'term_advance', 'term_balance', 'term_delivery', 'term_warranty', 'term_freight', 'term_validity', 'term_invoice', 'term_jurisdiction', 'terms', 'prepared_by', 'remarks'],
     fields: [
       { key: 'po_no', label: 'PO No', type: 'text', readonly: true, hint: 'Auto: 008/2026-27, restarts every April' },
       { key: 'revision', label: 'Revision', type: 'number', readonly: true, hint: 'Rev. 1, 2 … each time an approved PO is revised' },
@@ -2315,6 +2319,7 @@ export const ENTITIES = {
     search: ['code', 'name', 'category', 'location', 'hsn', 'description'],
     list: ['code', 'name', 'category', 'uom', 'stock', 'rate', 'stock_value', 'reorder_level'],
     related: [['stock_moves', 'item_id']],
+    more: ['needs_tds', 'location', 'alternate_vendor_id', 'notes', 'site_watch', 'iqc_norms'],
     fields: [
       { key: 'code', label: 'Item Code', type: 'text', hint: 'Leave blank for the next number' },
       { key: 'name', label: 'Item Name', type: 'text', required: true },

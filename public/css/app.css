@@ -6,6 +6,8 @@
   --bad: #b42318; --bad-bg: #fde8e6; --info: #1f4e9a; --info-bg: #e6eefb; --neutral-bg: #eef1f5;
   --bar: #2563c9; --grid: #e7ebf1;
   --radius: 8px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --fs-sm: 12px; --fs-base: 14px; --fs-md: 16px;
+  --radius-sm: 6px; --radius-lg: 12px; --tap: 44px; --focus: 2px solid var(--brand-2);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -184,6 +186,11 @@ table.data tfoot td { font-weight: 700; background: var(--surface-2); }
 .toast.show { opacity: 1; transform: none; }
 .toast.err { background: #b42318; }
 .empty { padding: 30px; text-align: center; color: var(--muted); }
+/* long forms: the fields used less often, folded at the end */
+details.more-fold { border: 1px dashed var(--border); border-radius: var(--radius); padding: var(--space-2) var(--space-3); margin-top: var(--space-2); }
+details.more-fold > summary { cursor: pointer; color: var(--brand-2); font-weight: 600; padding: var(--space-1) 0; }
+details.more-fold[open] > summary { margin-bottom: var(--space-3); }
+details.more-fold > summary:focus-visible { outline: var(--focus); outline-offset: 2px; }
 .timeline { display: grid; gap: 6px; font-size: 13px; }
 .timeline div { border-left: 2px solid var(--border); padding-left: 10px; }
 
@@ -192,12 +199,13 @@ table.data tfoot td { font-weight: 700; background: var(--surface-2); }
   .sidebar.open { left: 0; }
   .menu-btn { display: block; }
   .view { padding: 16px; }
-  .cols-2, .cols-3 { grid-template-columns: 1fr; }
+  .cols-2, .cols-3 { grid-template-columns: minmax(0, 1fr); } /* a wide table must not widen the page */
   .form-grid .span-2 { grid-column: auto; }
   .user-box #user-name { display: none; }
   .bar-row { grid-template-columns: 90px 1fr 36px; }
   /* finger-size targets on phones and tablets */
-  .btn:not(.small), nav a { min-height: 44px; }
+  .btn:not(.small), nav a { min-height: var(--tap); }
+  .card > table.data, .card > table { display: block; overflow-x: auto; } /* a wide table scrolls inside its card, not the page */
   nav a { align-items: center; }
 }
 
