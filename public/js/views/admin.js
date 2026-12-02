@@ -283,6 +283,8 @@ const IMPORT_KINDS = [
   ['opening', 'Opening stock (1 April)', 'One row per item: code, quantity and price as on 1 April.'],
   ['stock', 'Stock movements', 'Inward / Outward / Transfer / Return / Scrap / Adjust rows.'],
   ['vendors', 'Vendors', 'Template, or your “Purchase Address with GST Details” sheet (name, address, email and GSTIN in one cell are split automatically; state comes from the GSTIN).'],
+  ['customers', 'Customers / client list', 'Template, or the “WIESPL CLIENT LIST” workbook (Hospital Name, Dr. Name, City, State, System Detail, Qty, Status). The same hospital written twice becomes one customer; a name used in several cities gets its city.'],
+  ['complaints', 'Complaint register', 'Template, or the “Complaint Register” workbook with all its year sheets. Import the client list first, so each complaint is linked to its customer. You can import a newer copy later: only what is new or closed since is taken.'],
   ['purchase_orders', 'Past purchase orders', 'Template (one row per line), or a PO saved in the WIESPL PO format (e.g. “008 Venti-Tron … .xlsx”).'],
   ['requisitions', 'Material requisitions', 'Template, one row per material line.'],
   ['projects', 'Projects / work orders', 'Project / work order no, name, client, site, work order date.'],
@@ -317,7 +319,11 @@ export async function importView(root) {
       return;
     }
     const p = await api(`/import/preview/${kindSel.value}`, { method: 'POST', raw });
-    const mode = h('select', { style: { width: 'auto' } }, h('option', { value: 'skip' }, 'Skip them (keep what is in the CRM)'), h('option', { value: 'update' }, 'Update the CRM records from the file'), h('option', { value: 'add' }, 'Add them anyway as new records'));
+    const people = ['customers', 'complaints'].includes(kindSel.value), q = p.complaints;
+    const mode = h('select', { style: { width: 'auto' } }, h('option', { value: 'skip' }, 'Skip them (keep what is in the CRM)'), h('option', { value: 'update' }, 'Update the CRM records from the file'), people ? null : h('option', { value: 'add' }, 'Add them anyway as new records'));
+    if (people) mode.value = 'update';
+    const oldOpen = q?.notClosedOld ? h('select', { style: { width: 'auto' } }, h('option', { value: 'close' }, 'Close them, with the remark “Not marked closed in the old register”'), h('option', { value: 'open' }, 'Keep them open')) : null;
+    const fold = (title, list) => (list?.length ? h('details', { style: { margin: '8px 0' } }, h('summary', title), h('ul', { style: { fontSize: '13px', maxHeight: '260px', overflow: 'auto' } }, list.map(x => h('li', x)))) : null);
     const c = p.counts;
     const filter = h('select', { style: { width: 'auto' } }, h('option', { value: 'error' }, `Errors (${c.error})`), h('option', { value: 'new' }, 'New'), h('option', { value: 'duplicate' }, 'Duplicates'), h('option', { value: '' }, 'All shown'));
     const rowsBox = h('div');
@@ -363,7 +369,11 @@ export async function importView(root) {
         h('tbody', p.sheets.map(s => h('tr', h('td', s.sheet), h('td.num', s.total), h('td.num', s.new), h('td.num', s.duplicate), h('td.num', { style: { color: s.error ? 'var(--bad)' : '' } }, s.error))))),
       c.noCodeItems ? h('p', { style: { color: 'var(--warn)' } }, `⚠ ${c.noCodeRows} movement rows refer to ${c.noCodeItems} items that are not in the Item Master (no item code, or a code with a blank row in the master). Your Excel stock summary ignores these rows, so they are not imported. To bring them in, add the item to the Item Master sheet first (code + name), then import again.`) : null,
       modeLabel,
-      dupNote,
+      q ? h('div', h('p', `${q.linked} complaint(s) are linked to their customer. ${q.notClosed} of this year ${q.notClosed === 1 ? 'is' : 'are'} not closed and will be open in the CRM.`),
+        oldOpen ? h('label', { style: { margin: '8px 0' } }, `${q.notClosedOld} complaint(s) of earlier years were never marked closed. What should happen to them?`, oldOpen) : null,
+        fold(`${q.unlinked.length} hospital(s) are not in the customer list (or not clear which one): their complaints are saved with the name only`, q.unlinked)) : null,
+      fold(`${p.notes?.length} correction(s) made while reading: please check`, p.notes),
+      people ? null : dupNote,
       h('div.toolbar', h('b', 'Rows:'), filter),
       rowsBox,
       h('div', { style: { display: 'flex', gap: '8px', marginTop: '12px' } },
@@ -372,12 +382,12 @@ export async function importView(root) {
           try {
             const replace = syncSel ? syncSel.value === 'replace' : false;
             if (replace && s.previous && !(await confirmBox(`Replace the ${s.replace} stock movements of earlier Smart Store imports with this workbook${removeChk?.checked ? ` and remove ${s.removable} unused item(s)` : ''}? A backup is taken first.`, 'Replace'))) { e.target.disabled = false; return; }
-            const r = await api('/import/commit', { method: 'POST', body: { token: p.token, mode: mode.value, ...(syncSel ? { sync: replace, removeItems: !!removeChk?.checked } : {}) } });
+            const r = await api('/import/commit', { method: 'POST', body: { token: p.token, mode: mode.value, oldOpen: oldOpen?.value, ...(syncSel ? { sync: replace, removeItems: !!removeChk?.checked } : {}) } });
             clearRefCache();
             const ck = r.check;
             out.replaceChildren(h('div.card', h('h2', '✅ Import finished'),
               h('p', r.sync ? `Store data replaced: ${r.replaced || 0} earlier movements removed, ${r.moves} loaded from this workbook · ${r.updated} items updated · ${r.created} created${r.itemsRemoved ? ` · ${r.itemsRemoved} unused items removed` : ''}${r.noCode ? ` · ${r.noCode} rows without item code skipped` : ''} · ${r.errors} rows with errors not imported`
-                : `${r.created} records created · ${r.updated} updated · ${r.moves} stock movements added · ${r.skipped} skipped as duplicates${r.noCode ? ` · ${r.noCode} rows without item code skipped` : ''} · ${r.errors} rows with errors not imported`),
+                : `${r.created} records created · ${r.updated} updated${people ? '' : ` · ${r.moves} stock movements added`} · ${r.skipped} skipped as duplicates${r.noCode ? ` · ${r.noCode} rows without item code skipped` : ''} · ${r.errors} rows with errors not imported`),
               r.backup ? h('p.muted', `Backup taken first: ${r.backup}`) : null,
               ck ? h('div', h('h3', 'Check against the workbook’s Stock Summary'),
                 h('p', `${ck.matched} item(s) have the same closing stock as the workbook${ck.different ? `; ${ck.different} differ (below)` : ' ✓'}. ${ck.negative} item(s) are negative${ck.negative ? ' (in the workbook too, e.g. FG parts issued without an FG Inward entry)' : ''}.`),
@@ -385,7 +395,7 @@ export async function importView(root) {
                 ck.list.length ? h('table.data', { style: { maxWidth: '760px' } }, h('thead', h('tr', h('th', 'Code'), h('th', 'Item'), h('th.num', 'CRM'), h('th.num', 'Workbook'))),
                   h('tbody', ck.list.map(d => h('tr', h('td', d.code), h('td', d.name), h('td.num', d.crm), h('td.num', d.sheet))))) : null) : null,
               r.failed?.length ? h('ul', r.failed.map(x => h('li', x))) : null,
-              h('div.toolbar', h('a.btn', { href: '#/stock-summary' }, 'Stock Summary'), h('a.btn', { href: '#/list/items' }, 'Items'), h('a.btn', { href: '#/list/vendors' }, 'Vendors'), h('a.btn', { href: '#/list/purchase_orders' }, 'Purchase Orders'))));
+              people ? h('a.btn.primary', { href: kindSel.value === 'customers' ? '#/list/customers' : '#/list/service_tickets' }, kindSel.value === 'customers' ? 'Open Customers' : 'Open Complaint Register') : h('div.toolbar', h('a.btn', { href: '#/stock-summary' }, 'Stock Summary'), h('a.btn', { href: '#/list/items' }, 'Items'), h('a.btn', { href: '#/list/vendors' }, 'Vendors'), h('a.btn', { href: '#/list/purchase_orders' }, 'Purchase Orders'))));
           } catch (err) { e.target.disabled = false; fail(err); }
         } }, `Import ${c.total - c.error} rows`),
         h('button.btn', { onclick: () => out.replaceChildren() }, 'Cancel'))));

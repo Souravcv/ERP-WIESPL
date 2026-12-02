@@ -974,7 +974,6 @@ api.post('/costing_sheets/:id/to-quotation', wrap(req => svc.costingToQuotation(
 api.post('/costing_sheets/:id/proforma', wrap(req => svc.costingPI(req.params.id, req.user)));
 api.get('/costing_sheets/:id/selling', wrap(req => { if (!canView('costing_sheets', req.user.role)) throw new HttpError(403, 'No access'); return svc.sellingLines(getRow('costing_sheets', req.params.id)); }));
 api.get('/dashboard/service', wrap(req => { if (!canView('service_tickets', req.user.role)) throw new HttpError(403, 'No access to service'); return svc.serviceDashboard(); }));
-api.post('/service/import/complaints', need('service_tickets'), express.raw({ type: () => true, limit: '20mb' }), wrap(req => svc.importComplaints(req.body, req.user)));
 api.post('/service/import/amc', need('amc_contracts'), express.raw({ type: () => true, limit: '20mb' }), wrap(req => svc.importAmc(req.body, req.user)));
 
 // ---------------------------------------------------------------- draft issue slips / dispatch challans / transfers
@@ -1150,7 +1149,7 @@ api.get('/import/template/:kind', wrap(async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="WIESPL-import-${req.params.kind}.xlsx"`);
   res.end(Buffer.from(buf));
 }));
-const IMPORT_RIGHTS = { items: 'items', opening: 'stock_moves', stock: 'stock_moves', vendors: 'vendors', projects: 'projects', purchase_orders: 'purchase_orders', requisitions: 'requisitions' };
+const IMPORT_RIGHTS = { customers: 'customers', complaints: 'service_tickets', items: 'items', opening: 'stock_moves', stock: 'stock_moves', vendors: 'vendors', projects: 'projects', purchase_orders: 'purchase_orders', requisitions: 'requisitions' };
 api.post('/import/preview/:kind', express.raw({ type: () => true, limit: '60mb' }), wrap(async req => {
   const ent = IMPORT_RIGHTS[req.params.kind];
   if (!ent) throw new HttpError(404, 'Unknown import type');
@@ -1171,7 +1170,7 @@ api.post('/import/commit', wrap(req => {
   const ent = IMPORT_RIGHTS[importer.planKind(req.body?.token)];
   if (ent && !canWrite(ent, req.user.role)) throw new HttpError(403, 'You do not have permission to import this');
   return importer.commit(req.body?.token, req.body?.mode || 'skip', req.user, {
-    createMissing: !!req.body?.createMissing, sync: req.body?.sync, removeItems: req.body?.removeItems, canSync: hasFunction(req.user.role, 'import'),
+    oldOpen: req.body?.oldOpen, createMissing: !!req.body?.createMissing, sync: req.body?.sync, removeItems: req.body?.removeItems, canSync: hasFunction(req.user.role, 'import'),
   });
 }));
 

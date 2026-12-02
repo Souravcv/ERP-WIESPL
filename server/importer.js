@@ -10,6 +10,7 @@ import { nextItemCode } from './hooks.js';
 import { GST_STATE_CODES, STATES, ITEM_CATEGORIES, UOMS, MOVE_TYPES, STOCK_SQL } from '../public/js/schema.js';
 import { fyOf, round2, poTotals } from '../public/js/calc.js';
 import { addReceipts } from './stock.js';
+import { isClientList, isComplaintRegister, parseClients, parseComplaints, saveClientOp } from './clientimport.js';
 
 // ---------------------------------------------------------------- helpers
 const norm = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -720,6 +721,10 @@ export const TEMPLATES = {
     example: ['OUTWARD', '2026-04-02', '001/2026-27', '1001', '', 2, 'Nos', 596, '', '', '', '', '', 'DY Patil Pune', '', '', '', '', ''], note: `Type: ${Object.keys(MOVE_TYPES).join(', ')}` },
   vendors: { title: 'Vendors', cols: ['Vendor Name', 'GSTIN', 'PAN', 'Address', 'City', 'State', 'Pincode', 'Contact Person', 'Phone', 'Emails', 'Category Supplied', 'Payment Terms'],
     example: ['VRS Engineering', '27AGOPT4035C1ZB', '', 'Plot No.275, Sector 7, PCNTDA Bhosari', 'Pune', 'Maharashtra', '411026', '', '', 'vrsengineering9@gmail.com', 'SS sheets', ''] },
+  customers: { title: 'Customers', cols: ['Hospital Name', 'Dr. Name', 'Phone', 'Email', 'Address', 'City', 'State', 'Pincode', 'GSTIN', 'System Detail', 'System Qty', 'System Status'],
+    example: ['Example Hospital', 'Dr. Patil', '9800000000', '', '', 'Pune', 'Maharashtra', '411001', '', 'MOT', 2, 'AMC'] },
+  complaints: { title: 'Complaint Register', cols: ['Sr. No.', 'Date of Complaint', 'Mode Of Complaint', 'Customer Name', 'Address', 'Contact Person', 'Contact No', 'Instrument Name', 'Complaint Status', 'Problem', 'Assigned person', 'Solution', 'Date of completion', 'Remark'],
+    example: ['1', '2.04.2026', 'Telephonic', 'Example Hospital', 'Pune', 'Dr. Patil', '9800000000', 'ODU', 'Closed', 'Cooling issue in OT 1', 'Ritesh', 'Gas top up done', '3.04.2026', 'Completed'] },
   projects: { title: 'Projects', cols: ['Project No', 'Project Name', 'Client', 'Site', 'Work Order Date', 'Status'], example: ['WIESPL / 1001 / 04/2026-27', 'H V Desai - Pune Lasik OT', 'PBMA H V Desai Eye Hospital', 'Pune', '2026-04-15', 'Active'] },
   purchase_orders: { title: 'Purchase Orders (one row per line)', cols: ['PO No', 'PO Date', 'Vendor Name', 'Vendor GSTIN', 'Project No', 'Item Code', 'Item Name', 'HSN', 'Specification', 'Qty', 'UOM', 'Rate', 'GST %', 'Status', 'Received Qty'],
     example: ['008/2025-26', '2026-04-08', 'Venti-Tron Enterprises Pvt Ltd', '09AAJCV5514E1Z9', 'WIESPL / 1010 / 01/2025-26', '', 'Fire Damper', '84798999', 'Size 850 x 350 mm', 2, 'Nos', 2595, 18, 'Closed', 2] },
@@ -841,7 +846,14 @@ export async function preview(kind, buffer, user) {
   let detected;
   const plan = newPlan(kind, hash);
   dateFixes.length = 0;
-  if (names.includes('Item Master') && (names.includes('Inward') || names.includes('Outward'))) {
+  if (kind === 'customers' || kind === 'complaints') {
+    const reg = isComplaintRegister(wb), list = !reg && isClientList(wb);
+    if (kind === 'customers' ? !list : !reg) throw new HttpError(400, reg ? 'This is the complaint register. Choose "Complaint register" above.' : list ? 'This is the client list. Choose "Customers / client list" above.'
+      : kind === 'customers' ? 'No sheet with Hospital Name, City and State was found' : 'No sheet with Date of Complaint, Customer Name and Problem was found');
+    detected = kind === 'customers' ? 'Client list' : 'Complaint register';
+    (kind === 'customers' ? parseClients : parseComplaints)(wb, plan, addOp);
+    if (!plan.ops.length) throw new HttpError(400, 'The file has no rows');
+  } else if (names.includes('Item Master') && (names.includes('Inward') || names.includes('Outward'))) {
     detected = 'WIESPL Smart Store workbook';
     parseStoreWorkbook(wb, plan);
     plan.sync = syncPreview(plan);
@@ -872,7 +884,7 @@ export async function preview(kind, buffer, user) {
   return {
     token, detected, warning: plan.warning || null, openingDate: plan.openingDate || null, dateFixes: plan.dateFixes || [],
     sync: plan.sync ? { ...plan.sync, removable: plan.sync.removable.length, kept: plan.sync.kept.length, removableList: plan.sync.removable.slice(0, 60).map(r => r.label), keptList: plan.sync.kept.slice(0, 60).map(r => `${r.label} (${r.uses})`) } : null,
-    sheets: Object.values(plan.sheets),
+    sheets: Object.values(plan.sheets), notes: plan.notes || [], complaints: plan.complaints || null,
     counts: {
       total: plan.ops.length, new: plan.ops.filter(o => !o.errors?.length && !o.dupId).length, duplicate: plan.ops.filter(o => !o.errors?.length && o.dupId).length, error: errors.length,
       autoItems: plan.ops.filter(o => o.autoCreated && !o.nameOnly).length,
@@ -942,7 +954,9 @@ export function commit(token, mode, user, opts = {}) {
     result.failed = failed;
     function runOp(op) {
       const dup = !!op.dupId;
-      if (op.kind === 'item') {
+      if (op.kind === 'customer' || op.kind === 'ticket') {
+        result[saveClientOp(op, mode, user, opts)]++;
+      } else if (op.kind === 'item') {
         const d = op.data;
         if (dup && mode === 'skip') { op.id = op.dupId; result.skipped++; return; }
         if (dup && mode === 'update') {

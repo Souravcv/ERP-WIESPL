@@ -430,7 +430,7 @@ export const ENTITIES = {
     label: 'Customers', singular: 'Customer', group: 'CRM', icon: '🏥', write: CRM.concat('accounts'),
     display: "{t}.name",
     search: ['name', 'contact_person', 'phone', 'place', 'district', 'gstin'],
-    list: ['name', 'category', 'contact_person', 'phone', 'place', 'district', 'state'],
+    list: ['name', 'category', 'contact_person', 'phone', 'place', 'district', 'state', 'systems', 'service_status'],
     related: [['contacts', 'customer_id'], ['enquiries', 'customer_id'], ['quotations', 'customer_id'], ['sales_orders', 'customer_id'], ['projects', 'customer_id'], ['invoices', 'customer_id'], ['service_tickets', 'customer_id']],
     fields: [
       { key: 'name', label: 'Hospital / Customer Name', type: 'text', required: true, span: 2 },
@@ -448,6 +448,9 @@ export const ENTITIES = {
       { key: 'credit_days', label: 'Credit Days', type: 'number', default: 30, hint: 'Invoice due date = invoice date + these days, unless the milestone says otherwise' },
       { key: 'credit_limit', label: 'Credit Limit (₹)', type: 'money', hint: 'Most this customer may owe at one time. Blank = no limit. Receivables and “Issue invoice” warn when it is near (80%) or crossed' },
       { key: 'capacity', label: 'Hospital Capacity (beds)', type: 'text' },
+      { key: 'systems', label: 'Systems Installed', type: 'text', span: 2, hint: 'e.g. MOT × 2 (AMC); ICU × 1 (Warranty). Filled from the client list' },
+      { key: 'system_qty', label: 'Number of Systems', type: 'number' },
+      { key: 'service_status', label: 'Service Status', type: 'select', options: ['AMC', 'CAMC', 'Warranty', 'Paid', 'Prospective', 'In process', 'NA'], hint: 'As in the client list. The dates and the amount are in the AMC / Warranty Register' },
       { key: 'notes', label: 'Notes', type: 'textarea', span: 2 },
     ],
   },
@@ -1234,11 +1237,12 @@ export const ENTITIES = {
   service_tickets: {
     label: 'Complaint Register', singular: 'Complaint', group: 'Service', icon: '🛠️', write: SERVICE.concat('store'),
     display: "{t}.ticket_no || ' ' || COALESCE({t}.hospital, '')",
-    search: ['ticket_no', 'hospital', 'city', 'equipment', 'complaint', 'assigned_to', 'resolution'],
-    list: ['ticket_no', 'date', 'hospital', 'ot', 'category', 'cover', 'complaint', 'assigned_to', 'charges', 'payment', 'status', 'closed_date'],
+    search: ['ticket_no', 'register_no', 'hospital', 'city', 'equipment', 'complaint', 'assigned_to', 'resolution'],
+    list: ['ticket_no', 'date', 'hospital', 'city', 'ot', 'category', 'cover', 'complaint', 'assigned_to', 'charges', 'payment', 'status', 'closed_date'],
     statusField: 'status',
     fields: [
       { key: 'ticket_no', label: 'Ticket No', type: 'text', readonly: true },
+      { key: 'register_no', label: 'No. in the Excel Register', type: 'text', readonly: true },
       { key: 'date', label: 'Date', type: 'date', default: 'today', required: true },
       { key: 'mode', label: 'Mode of Complaint', type: 'select', options: ['Telephonic', 'WhatsApp', 'Email', 'Visit', 'Other'], default: 'Telephonic' },
       { key: 'hospital', label: 'Customer / Hospital Name', type: 'text', required: true },
@@ -1265,7 +1269,7 @@ export const ENTITIES = {
       { key: 'client_po', label: 'Client PO / PR No', type: 'text', hint: 'The client\'s purchase order / request for a chargeable call' },
       { key: 'invoice_id', label: 'Proforma / Invoice', type: 'ref', ref: 'invoices' },
       { key: 'payment', label: 'Payment', type: 'text', computed: "(SELECT CASE WHEN i.id IS NULL THEN NULL WHEN i.status = 'Draft' THEN 'PI not sent yet' WHEN i.status = 'Paid' THEN 'Paid' WHEN i.status = 'Cancelled' THEN 'PI cancelled' ELSE 'Payment pending' END FROM invoices i WHERE i.id = {t}.invoice_id)" },
-      { key: 'days_open', label: 'Days Open', type: 'number', computed: "CAST(julianday(COALESCE(NULLIF({t}.closed_date, ''), date('now', 'localtime'))) - julianday({t}.date) AS INTEGER)" },
+      { key: 'days_open', label: 'Days Open', type: 'number', computed: "CASE WHEN {t}.status IN ('Closed', 'Resolved') AND COALESCE({t}.closed_date, '') = '' THEN NULL ELSE CAST(julianday(COALESCE(NULLIF({t}.closed_date, ''), date('now', 'localtime'))) - julianday({t}.date) AS INTEGER) END" },
     ],
   },
 

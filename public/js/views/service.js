@@ -8,15 +8,14 @@ import { newRecord } from './list.js';
 const kpi = (l, v, sub, href, c) => h(href ? 'a.kpi' : 'div.kpi', href ? { href } : {}, h('div.label', l), h('div.value', { style: c ? { color: c } : {} }, v), sub ? h('div.sub', sub) : null);
 const table = (cols, rows) => (rows.length ? h('table.data', h('thead', h('tr', cols.map(c => h('th', c)))), h('tbody', rows)) : h('p.muted', 'None'));
 
-async function importRegister(kind) {
+async function importAmc() {
   const file = h('input', { type: 'file', accept: '.xlsx' });
-  const ok = await modal(kind === 'amc' ? 'Import AMC / warranty register' : 'Import complaint register', h('div.grid',
-    h('p.muted', kind === 'amc' ? 'The WIESPL “AMC WARRANTY SERVICE REGISTER” workbook: one row per client system (Client ID, Hospital Name … S1–S4, Start / End of AMC, AMC Amount). Rows already in the CRM are updated.'
-      : 'The WIESPL “Complaint Register” workbook (Date of Complaint, Mode, Customer Name … Solution, Date of completion). Complaints already in the CRM are skipped.'), file),
+  const ok = await modal('Import AMC / warranty register', h('div.grid',
+    h('p.muted', 'The WIESPL “AMC WARRANTY SERVICE REGISTER” workbook: one row per client system (Client ID, Hospital Name … S1–S4, Start / End of AMC, AMC Amount). Rows already in the CRM are updated.'), file),
     [{ label: 'Cancel', value: false }, { label: '📥 Import', cls: 'primary', value: true }]);
   if (!ok || !file.files[0]) return false;
-  const r = await api(`/service/import/${kind === 'amc' ? 'amc' : 'complaints'}`, { method: 'POST', raw: await file.files[0].arrayBuffer() });
-  toast(kind === 'amc' ? `${r.added} added, ${r.updated} updated` : `${r.added} complaint(s) added, ${r.skipped} already there`);
+  const r = await api('/service/import/amc', { method: 'POST', raw: await file.files[0].arrayBuffer() });
+  toast(`${r.added} added, ${r.updated} updated`);
   return true;
 }
 
@@ -29,8 +28,8 @@ export async function serviceView(root, { embedded = false } = {}) {
     canWrite('service_reports', role) ? h('button.btn', { onclick: () => newRecord('service_reports', {}) }, '+ Service report') : null,
     canWrite('service_work_orders', role) ? h('button.btn', { onclick: () => newRecord('service_work_orders', {}) }, '+ Work order (parts)') : null,
     canWrite('costing_sheets', role) ? h('button.btn', { onclick: () => newRecord('costing_sheets', { kind: 'Service' }) }, '🧮 Service costing') : null,
-    canWrite('service_tickets', role) ? h('button.btn', { onclick: () => importRegister('complaints').then(x => x && serviceView(root, { embedded })).catch(fail) }, '📥 Complaint register') : null,
-    canWrite('amc_contracts', role) ? h('button.btn', { onclick: () => importRegister('amc').then(x => x && serviceView(root, { embedded })).catch(fail) }, '📥 AMC register') : null));
+    canWrite('service_tickets', role) ? h('a.btn', { href: '#/import?kind=complaints' }, '📥 Complaint register') : null,
+    canWrite('amc_contracts', role) ? h('button.btn', { onclick: () => importAmc().then(x => x && serviceView(root, { embedded })).catch(fail) }, '📥 AMC register') : null));
   const late = s => ({ color: s ? 'var(--bad)' : '' });
   root.replaceChildren(head,
     h('div.kpis',

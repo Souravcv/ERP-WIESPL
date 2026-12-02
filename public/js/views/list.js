@@ -6,7 +6,7 @@ export const recordHref = (entity, id) => (ENTITIES[entity].editor === 'quotatio
   : ENTITIES[entity].editor === 'bom' ? `#/bom/${id}` : `#/view/${entity}/${id}`);
 
 // Lists with an Excel import (opens Import with the right kind chosen).
-const IMPORTABLE = { vendors: 'vendors', items: 'items', projects: 'projects', purchase_orders: 'purchase_orders', requisitions: 'requisitions', stock_moves: 'items', enquiries: 'enquiries' };
+const IMPORTABLE = { customers: 'customers', service_tickets: 'complaints', vendors: 'vendors', items: 'items', projects: 'projects', purchase_orders: 'purchase_orders', requisitions: 'requisitions', stock_moves: 'items', enquiries: 'enquiries' };
 
 const NUMERIC = ['money', 'number'];
 

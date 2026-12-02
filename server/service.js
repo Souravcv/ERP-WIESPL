@@ -1,5 +1,5 @@
-// Service: work orders to the store, AMC proforma invoices, the service dashboard and the imports of the complaint and
-// AMC / warranty registers. Costing sheets: lines into a quotation (sales) or a proforma invoice (service).
+// Service: work orders to the store, AMC proforma invoices, the service dashboard and the import of the AMC / warranty
+// register (the complaint register: clientimport.js). Costing sheets: lines into a quotation (sales) or a proforma invoice (service).
 import ExcelJS from 'exceljs';
 import { db, tx, audit, getSettings } from './db.js';
 import { getRow, insertRow, updateRow, listRows, HttpError } from './crud.js';
@@ -201,29 +201,6 @@ function sheetRows(ws, want) {
     out.push(Object.fromEntries(Object.entries(best.cols).map(([k, i]) => [k, row.getCell(i).value])));
   }
   return out;
-}
-
-export async function importComplaints(buffer, user) {
-  const wb = new ExcelJS.Workbook();
-  try { await wb.xlsx.load(buffer); } catch { throw new HttpError(400, 'Upload the complaint register as .xlsx'); }
-  const want = { date: /^dateofcomplaint|^date$/, mode: /modeofcomplaint|^mode/, hospital: /customername|hospital/, address: /^address|^city/, contact: /contactperson/, phone: /contactno|mobile|phone/,
-    instrument: /instrument|equipment/, status: /complaintstatus|^status/, problem: /^problem|^complaintdetail|^natureofcomplaint/, person: /assigned/, solution: /solution/, done: /dateofcompli|dateofcomplet|completiondate/, remark: /^remark/ };
-  let added = 0, skipped = 0;
-  tx(() => {
-    for (const ws of wb.worksheets) for (const r of sheetRows(ws, want)) {
-      const hospital = text(r.hospital), problem = text(r.problem), date = toDate(r.date);
-      if (!hospital || !problem || !date) continue;
-      if (db.prepare('SELECT 1 FROM service_tickets WHERE date = ? AND lower(hospital) = lower(?) AND complaint = ?').get(date, hospital, problem)) { skipped++; continue; }
-      const st = text(r.status).toLowerCase();
-      const cust = db.prepare('SELECT id FROM customers WHERE lower(trim(name)) = lower(?)').get(hospital);
-      insertRow('service_tickets', { date, mode: text(r.mode) || 'Telephonic', hospital, customer_id: cust?.id || null, city: text(r.address) || null, contact_person: text(r.contact) || null, contact_no: text(r.phone) || null,
-        equipment: text(r.instrument) || null, complaint: problem, assigned_to: text(r.person) || null, resolution: text(r.solution) || null, status: st.startsWith('close') || toDate(r.done) ? 'Closed' : 'Open',
-        closed_date: toDate(r.done), remark: text(r.remark) || null }, user, { system: true });
-      added++;
-    }
-  });
-  audit(user.name, 'service_tickets', null, 'import', `${added} complaint(s), ${skipped} already there`);
-  return { added, skipped };
 }
 
 export async function importAmc(buffer, user) {
