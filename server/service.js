@@ -3,6 +3,7 @@
 import { db, tx, audit, getSettings } from './db.js';
 import { getRow, insertRow, updateRow, listRows, HttpError } from './crud.js';
 import { canWrite, canView } from '../public/js/schema.js';
+import { ownReport, visitDone, isOpen } from './serviceplan.js';
 import { partOf, problemsOf, peopleReader } from '../public/js/servicestats.js';
 import { siteKey } from './clientimport.js';
 import { submitMR } from './storeflow.js';
@@ -164,7 +165,7 @@ export function serviceDashboard() {
   const amc = listRows('amc_contracts', { limit: 20000 });
   const visits = [];
   // Visits of a current cover only (old periods in the register are history), in the AMC period.
-  for (const a of amc) if (['AMC Active', 'Renewal Due', 'In Warranty'].includes(a.cover_status)) for (const p of a.service_plan || []) if (p.planned && !p.done && p.planned <= monthEnd && (!a.amc_start || p.planned >= a.amc_start || a.cover_status === 'In Warranty')) visits.push({ id: a.id, hospital: a.hospital, city: a.city, visit: p.visit, planned: p.planned, late: p.planned < t });
+  for (const a of amc) if (['AMC Active', 'Renewal Due', 'In Warranty'].includes(a.cover_status)) for (const p of a.service_plan || []) if (isOpen(p) && (p.fixed || p.planned) <= monthEnd && (!a.amc_start || p.planned >= a.amc_start || a.cover_status === 'In Warranty')) visits.push({ id: a.id, hospital: a.hospital, city: a.city, visit: p.visit, planned: p.fixed || p.planned, person: p.person || '', late: (p.fixed || p.planned) < t });
   visits.sort((x, y) => x.planned.localeCompare(y.planned));
   const fy0 = (() => { const d = new Date(t + 'T00:00:00'); const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; return `${y}-04-01`; })();
   return {
@@ -197,11 +198,10 @@ export function serviceDashboard() {
 // ================================================================ service team (owner, 25 Nov 2026)
 const READER = { name: 'system', role: 'admin' }; // reads the Service department's holdings for the service team
 const team = () => db.prepare('SELECT name, role FROM users WHERE active = 1').all().filter(u => !['admin', 'manager', 'md'].includes(u.role) && canWrite('service_reports', u.role)).map(u => u.name);
-const mayService = user => { if (!canWrite('service_reports', user.role)) throw new HttpError(403, 'Only the service team does this'); };
 
 // What the Service department holds (material the store transferred to it): the engineers use it at the client's site.
-export function serviceStock(user) {
-  if (!canView('service_reports', user.role)) throw new HttpError(403, 'No access');
+export function serviceStock(user, own) {
+  if (!own && !canView('service_reports', user.role)) throw new HttpError(403, 'No access');
   return placeDetail('Service', READER).rows.filter(r => r.balance > 0).map(r => ({ item_id: r.item_id, code: r.code, name: r.name, uom: r.uom, holds: r.balance }));
 }
 
@@ -209,8 +209,7 @@ export function serviceStock(user) {
 // feedback; the complaint follows the result; material used comes off the Service stock; a breakdown call needs its RCA
 // within 4 days; an AMC visit is ticked off; a particle count updates the AMC register.
 export function completeReport(id, body, user) {
-  mayService(user);
-  const r = getRow('service_reports', id);
+  const r = ownReport(id, user, true); // the service team, or the person the visit was given to
   if (r.status === 'Completed') throw new HttpError(409, 'This service report is already completed and signed');
   const result = body?.result || r.result;
   if (!result) throw new HttpError(400, 'Say whether the problem is solved');
@@ -264,15 +263,7 @@ export function completeReport(id, body, user) {
     }
     // an AMC visit is ticked off in the register; a particle count gives the AMC its date and the next one
     if (r.amc_id) {
-      const a = getRow('amc_contracts', r.amc_id);
-      const patch = {};
-      if (r.call_type === 'AMC Service Visit' || r.call_type === 'Warranty') {
-        const plan = (a.service_plan || []).map(p => ({ ...p }));
-        const v = plan.find(p => p.planned && !p.done);
-        if (v) { v.done = r.end_date || r.date || today(); v.report = r.report_no; patch.service_plan = plan; patch.next_service = plan.find(p => p.planned && !p.done)?.planned || null; }
-      }
-      if (r.particle_count === 'Done') { patch.particle_count_date = r.date || today(); patch.particle_next = null; }
-      if (Object.keys(patch).length) updateRow('amc_contracts', a.id, patch, user, { system: true });
+      visitDone(r, user);
       if (r.particle_count === 'Done') notify({ userNames: team(), kind: 'service', title: `Particle count recorded: ${r.hospital || ''}`, body: `${r.report_no}${r.particle_result ? ' – ' + r.particle_result : ''}`, link: `#/view/service_reports/${r.id}` }, user);
     }
     audit(user.name, 'service_reports', r.id, 'completed and signed', `${result} · signed by ${name}`);
@@ -337,10 +328,12 @@ export function dailyService() {
     if (a.amc_end && a.cover_status !== 'Expired') for (const m of [60, 30, 7, 0]) if (days(a.amc_end) <= m && days(a.amc_end) > m - (m ? 23 : 1) && days(a.amc_end) >= 0)
       once(`renew:${a.id}:${a.amc_end}:${m}`, { title: `AMC renewal${m ? ` in ${days(a.amc_end)} days` : ' today'}: ${a.hospital}`, body: `AMC ends ${a.amc_end.split('-').reverse().join('-')}${a.amc_amount ? ` · ₹ ${Math.round(a.amc_amount).toLocaleString('en-IN')}` : ''}. Send the renewal proforma.`, link: `#/view/amc_contracts/${a.id}` });
     if (!live) continue;
-    for (const p of a.service_plan || []) if (p.planned && !p.done) {
-      const dd = days(p.planned);
-      if (dd >= 0 && dd <= 7) once(`visit:${a.id}:${p.visit}:${p.planned}`, { title: `${p.visit} service visit in ${dd} day${dd === 1 ? '' : 's'}: ${a.hospital}`, body: `Planned ${p.planned.split('-').reverse().join('-')}. Fix the date with the client.`, link: `#/view/amc_contracts/${a.id}` });
-      else if (dd < 0) once(`visitlate:${a.id}:${p.visit}:${p.planned}`, { title: `${p.visit} service visit overdue: ${a.hospital}`, body: `It was planned for ${p.planned.split('-').reverse().join('-')}.`, link: `#/view/amc_contracts/${a.id}` });
+    for (const p of a.service_plan || []) if (isOpen(p)) {
+      const on = p.fixed || p.planned, dd = days(on);
+      // the person of the visit, the day before and on the day
+      if (p.person && dd >= 0 && dd <= 1 && !sent[`mine:${a.id}:${p.visit}:${on}`]) { sent[`mine:${a.id}:${p.visit}:${on}`] = t; n += notify({ userNames: String(p.person).split(',').map(x => x.trim()), kind: 'service', title: `Your service visit ${dd ? 'tomorrow' : 'today'}: ${a.hospital}`, body: [a.city, a.contact_person, a.mobile].filter(Boolean).join(', '), link: '#/my-visits' }, null); }
+      if (dd >= 0 && dd <= 7) once(`visit:${a.id}:${p.visit}:${on}`, { title: `${p.visit} service visit in ${dd} day${dd === 1 ? '' : 's'}: ${a.hospital}`, body: `${p.fixed ? 'Fixed for' : 'Due'} ${on.split('-').reverse().join('-')}${p.person ? `, ${p.person}` : '. Fix the day and the person in the Service Planner'}.`, link: `#/view/amc_contracts/${a.id}` });
+      else if (dd < 0) once(`visitlate:${a.id}:${p.visit}:${on}`, { title: `${p.visit} service visit overdue: ${a.hospital}`, body: `It was planned for ${on.split('-').reverse().join('-')}.`, link: '#/service-plan' });
     }
     if (a.particle_next && days(a.particle_next) <= 15) once(`particle:${a.id}:${a.particle_next}`, { title: `Particle count ${days(a.particle_next) < 0 ? 'overdue' : 'due'}: ${a.hospital}`, body: `Due ${a.particle_next.split('-').reverse().join('-')}. Do it on the next visit and mark it on the service report.`, link: `#/view/amc_contracts/${a.id}` });
     if (a.cover_status === 'AMC Active' && a.amc_invoice === 'Not raised' && a.amc_amount > 0) once(`amcinv:${a.id}:${a.amc_start || ''}`, { title: `AMC invoice not raised: ${a.hospital}`, body: 'Make the AMC proforma invoice from the AMC register.', link: `#/view/amc_contracts/${a.id}` });
@@ -348,7 +341,7 @@ export function dailyService() {
   const SUM = { renew: 'AMC renewals are near', visit: 'service visits are due this week', visitlate: 'service visits are overdue', particle: 'particle counts are due', amcinv: 'AMCs have no invoice yet' };
   for (const [k, list] of Object.entries(many)) {
     if (list.length <= 5) for (const msg of list) n += notify({ userNames: to, kind: 'service', ...msg }, null);
-    else n += notify({ userNames: to, kind: 'service', title: `${list.length} ${SUM[k]}`, body: 'They are listed on the Service dashboard, under AMC, warranty and service work.', link: '#/service' }, null);
+    else n += notify({ userNames: to, kind: 'service', title: `${list.length} ${SUM[k]}`, body: 'They are listed on the Service dashboard, under AMC, warranty and service work.', link: k === 'visit' || k === 'visitlate' || k === 'particle' ? '#/service-plan' : '#/service' }, null);
   }
   for (const r of db.prepare("SELECT id, rca_no, hospital, action_by, due_date FROM rca_reports WHERE status = 'Draft' AND due_date IS NOT NULL AND due_date < ?").all(t))
     if (!sent[`rca:${r.id}`]) { sent[`rca:${r.id}`] = t; n += notify({ userNames: [...new Set([r.action_by, ...to].filter(Boolean))], kind: 'service', title: `RCA overdue: ${r.hospital || r.rca_no}`, body: `It was due ${r.due_date.split('-').reverse().join('-')}.`, link: `#/view/rca_reports/${r.id}` }, null); }

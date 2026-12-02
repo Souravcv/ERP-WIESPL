@@ -748,6 +748,7 @@ function actionsFor(entity, row, reload, ctx = {}) {
         if (await completeServiceDialog(await api(`/service_reports/${id}`))) reload();
       }) }, '✍️ Complete – client signs'));
       if (row.status === 'Completed') A.push(h('span.badge', { style: { background: '#dcfce7', color: '#166534' } }, `✔ Signed by ${row.signed_by || row.customer_rep || 'client'}`));
+      A.push(h('button.btn.good', { onclick: go(async () => { const { sendReportDialog } = await import('./airbalance.js'); await sendReportDialog(await api(`/service_reports/${id}`)); reload(); }) }, '📤 Send PDF to client'));
       A.push(h('a.btn', { href: `#/print/servicereport/${id}`, target: '_blank' }, '🖨 Print service report'));
       if (can('service_reports')) A.push(h('button.btn', { onclick: go(serviceStockDialog) }, '📦 Our Service stock'));
       break;
@@ -1881,7 +1882,7 @@ export async function completeServiceDialog(r) {
   const box = (t, ...c) => h('div', { style: { border: '1px solid var(--border)', borderRadius: '10px', padding: '10px 12px', margin: '8px 0' } }, h('div', { style: { fontWeight: 700, marginBottom: '6px' } }, t), ...c);
   const used = (r.material_used || []).filter(l => l.item_id && Number(l.qty) > 0);
   // what the client signs for: the report in short, with the photos
-  const { reportPhotos, photoUrl } = await import('./servicereport.js');
+  const { reportPhotos, photoUrl, reportApi } = await import('./servicereport.js');
   const photos = await reportPhotos(r.id);
   const filledReadings = (r.readings || []).filter(x => Object.entries(x).some(([k, v]) => k !== 'timing' && v !== '' && v != null));
   const line = (l, v) => (v ? h('div', { style: { margin: '2px 0' } }, h('b', `${l}: `), v) : null);
@@ -1894,11 +1895,11 @@ export async function completeServiceDialog(r) {
     line('Dampers', (r.dampers || []).filter(d => d.damper).map(d => `${d.damper}${d.ot ? ' ' + d.ot : ''}${d.condition ? ': ' + d.condition : ''}`).join(' · ')),
     line('Particle count', [r.particle_count, r.particle_result].filter(Boolean).join(' – ')),
     line('Material used', used.map(l => `${l.description || l.item_id_label || ''} × ${l.qty} ${l.uom || ''}`).join(' · ')),
-    photos.length ? h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(90px, 1fr))', gap: '6px', marginTop: '6px' } }, photos.map(p => h('a', { href: photoUrl(p.id), target: '_blank', rel: 'noopener', style: { position: 'relative', display: 'block' } },
-      h('img', { src: photoUrl(p.id), style: { width: '100%', height: '80px', objectFit: 'cover', borderRadius: '6px', display: 'block' } }),
+    photos.length ? h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(90px, 1fr))', gap: '6px', marginTop: '6px' } }, photos.map(p => h('a', { href: photoUrl(p.id, r.id), target: '_blank', rel: 'noopener', style: { position: 'relative', display: 'block' } },
+      h('img', { src: photoUrl(p.id, r.id), style: { width: '100%', height: '80px', objectFit: 'cover', borderRadius: '6px', display: 'block' } }),
       h('span', { style: { position: 'absolute', left: '4px', bottom: '4px', background: 'rgba(0,0,0,.6)', color: '#fff', fontSize: '11px', padding: '1px 5px', borderRadius: '4px' } }, p.note || 'Photo'))))
       : h('div.muted', { style: { marginTop: '4px' } }, 'No photos attached.'),
-    h('a', { href: `#/print/servicereport/${r.id}`, target: '_blank', style: { fontSize: '13px', display: 'inline-block', marginTop: '6px' } }, '🖨 Open the full report'));
+    h('a', { href: `/api/my-visits/report/${r.id}/pdf`, target: '_blank', style: { fontSize: '13px', display: 'inline-block', marginTop: '6px' } }, '📄 Open the full report'));
   return modal(`Complete ${r.report_no} – ${r.hospital || ''}`, h('div',
     review,
     box('2 · Result', h('label', 'Problem solved? *', result), notSolved),
@@ -1906,7 +1907,7 @@ export async function completeServiceDialog(r) {
     box('4 · Client signature: the work done and the report above', pad, h('div', { style: { display: 'flex', gap: '8px', alignItems: 'end', flexWrap: 'wrap', marginTop: '6px' } }, h('label', { style: { flex: '2 1 200px' } }, 'Name *', name), h('label', { style: { flex: '1 1 160px' } }, 'Designation', desig, dl), clear))),
   [{ label: 'Cancel', value: false }, { label: '✔ Complete & save signature', cls: 'primary', action: async () => {
     if (!drawn) throw new Error('The client signs in the box first');
-    const out = await api(`/service_reports/${r.id}/complete`, { method: 'POST', body: { result: result.value, next_action: next.value, revisit_date: revisit.value || null, additional_feedback: more.value,
+    const out = await api(`${reportApi(r.id)}/complete`, { method: 'POST', body: { result: result.value, next_action: next.value, revisit_date: revisit.value || null, additional_feedback: more.value,
       ...Object.fromEntries(FB.map(([k]) => [k, fb[k].value])), name: name.value, designation: desig.value, sign: pad.toDataURL('image/png') } });
     toast(`Completed${out.slip ? ` · Service stock slip ${out.slip}` : ''}${out.rca ? ` · RCA due ${dmy(out.rca.due_date)}` : ''}`);
     return true;

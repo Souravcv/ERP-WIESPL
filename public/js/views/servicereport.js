@@ -2,13 +2,13 @@
 // Testing values: first set when the readings start and how often (that makes the reading times), then fill one reading
 // at a time with "Next reading". Same fields as the record, so the print and "Complete – client signs" are unchanged.
 import { h, api, state, toast, fail, busy, today, fmtDate, hashParams, setHashParam, redirect } from '../ui.js';
-import { canWrite, SERVICE_TESTS } from '../schema.js';
+import { canWrite, canView, SERVICE_TESTS } from '../schema.js';
+import { balanceSection, anyParticles, sendReportDialog } from './airbalance.js';
+import { hasBalance } from '../airbalance.js';
 
 const RC = [['ot_temp', 'OT temp', '°C'], ['rh', 'RH', '%'], ['comp1', 'Compressor AC1', 'A'], ['comp2', 'Compressor AC2', 'A'], ['blower', 'Blower', 'A'],
   ['heater_r', 'Heater R', 'A'], ['heater_y', 'Heater Y', 'A'], ['heater_b', 'Heater B', 'A'], ['coil', 'Coil temp', '°C'], ['suction', 'Suction', 'PSI'], ['discharge', 'Discharge', 'PSI']];
 const RGROUPS = [['🌡️ Room', ['ot_temp', 'rh']], ['⚙️ Compressor & blower', ['comp1', 'comp2', 'blower']], ['🔥 Heater', ['heater_r', 'heater_y', 'heater_b']], ['❄️ Coil & refrigerant', ['coil', 'suction', 'discharge']]];
-const AIR = [['r1', 'Return R1'], ['r2', 'Return R2'], ['r3', 'Return R3'], ['r4', 'Return R4'], ['h1', 'HEPA 1'], ['h2', 'HEPA 2'], ['h3', 'HEPA 3'], ['h4', 'HEPA 4'], ['h5', 'HEPA 5'], ['h6', 'HEPA 6'],
-  ['return_open', 'Return damper open %'], ['fresh_open', 'Fresh air damper open %'], ['bypass_open', 'Bypass damper open %']];
 // A phone photo made smaller before it is sent (longest side 1600 px, JPEG): quick on mobile data, clear on the print.
 async function shrink(file) {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 400e3) return file;
@@ -21,17 +21,20 @@ async function shrink(file) {
     return blob && blob.size < file.size ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
   } catch { return file; }
 }
-export const photoUrl = id => `/api/files/${id}?inline=1`;
+// Someone without the Service module opens only the own reports, through /my-visits.
+export const ownOnly = () => !canView('service_reports', state.user.role);
+export const reportApi = id => (ownOnly() ? `/my-visits/report/${id}` : `/service_reports/${id}`);
+export const photoUrl = (id, report) => (ownOnly() ? `/api/my-visits/report/${report}/photos/${id}` : `/api/files/${id}?inline=1`);
 const ORDER = { Before: 0, After: 1 }; // before-work photos first, then after, then the others
 export async function reportPhotos(id) {
-  return (await api(`/attachments/service_reports/${id}`).catch(() => [])).filter(a => /^image\//.test(a.mime || '') || /\.(jpe?g|png|webp|gif)$/i.test(a.filename))
+  return (await api(ownOnly() ? `/my-visits/report/${id}/photos` : `/attachments/service_reports/${id}`).catch(() => [])).filter(a => /^image\//.test(a.mime || '') || /\.(jpe?g|png|webp|gif)$/i.test(a.filename))
     .sort((x, y) => (ORDER[x.note] ?? 2) - (ORDER[y.note] ?? 2) || x.id - y.id);
 }
 const CALLS = ['AMC Service Visit', 'Break Down Call', 'Warranty', 'Chargeable Basis'];
 const RESULTS = ['Solved', 'Not solved – revisit needed', 'Not solved – parts needed'];
 const EDIT = ['date', 'time_in', 'hospital', 'customer_id', 'call_type', 'ticket_id', 'amc_id', 'complaint_from', 'contact_name', 'mobile', 'email', 'ot_no', 'ahu_capacity', 'ac_tr', 'odu_count', 'plc_sr', 'gsm_sr',
-  'problem', 'work_done', 'attended_by', 'end_date', 'end_time', 'checklist', 'vfd_hz', 'hepa_pa', 'positive_pa', 'ambient_c', 'readings', 'reading_start', 'reading_every', 'airflow', 'dampers', 'tests_done',
-  'particle_count', 'particle_result', 'result', 'next_action', 'revisit_date', 'material_used'];
+  'problem', 'work_done', 'attended_by', 'end_date', 'end_time', 'checklist', 'vfd_hz', 'hepa_pa', 'positive_pa', 'ambient_c', 'readings', 'reading_start', 'reading_every', 'dampers', 'tests_done',
+  'particle_count', 'particle_result', 'result', 'next_action', 'revisit_date', 'material_used', 'balance', 'instrument', 'visit'];
 
 function css() {
   if (document.getElementById('srv-css')) return;
@@ -66,6 +69,8 @@ function css() {
 .srv-times button { min-width: 64px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--card, #fff); cursor: pointer; font-size: 13px; }
 .srv-times button.cur { outline: 2px solid var(--primary, #2563eb); }
 .srv-times button.full { background: #f0fdf4; border-color: #16a34a; }
+.bal input { font-size: 16px; } .bal-read { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 8px 0 4px; } .srv .bal-read label { font-size: 11px; font-weight: 400; }
+@media (max-width: 600px) { .bal-read { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .srv-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: 8px; justify-content: center; align-items: center; padding: 10px 12px; background: var(--card, #fff); border-top: 1px solid var(--border); box-shadow: 0 -2px 10px rgba(0,0,0,.06); }
 .srv-bar .btn { min-height: 42px; }
 .srv-bar .st { font-size: 12px; color: var(--muted, #64748b); }
@@ -99,19 +104,19 @@ export async function serviceReportView(root, idArg) {
     const { ENTITIES } = await import('../schema.js');
     const f = ENTITIES.service_reports.fields.find(x => x.key === 'checklist');
     r.checklist = JSON.parse(JSON.stringify(f?.default || []));
-  } else r = await api(`/service_reports/${idArg}`);
-  const writable = canWrite('service_reports', state.user.role) && r.status !== 'Completed';
-  const amc = r.amc_id ? await api(`/amc_contracts/${r.amc_id}`).catch(() => null) : null;
-  const ots = (amc?.ot_systems || []).filter(x => x.ot);
-  const stock = writable ? await api('/service/stock').catch(() => []) : [];
+  } else r = await api(`/my-visits/report/${idArg}`);
+  const own = ownOnly(), writable = (own || canWrite('service_reports', state.user.role)) && r.status !== 'Completed';
+  const last = r.last || null; let ots = (r.ots || []).filter(x => x.ot); delete r.last; delete r.ots;
+  if (isNew && r.amc_id) ots = ((await api(`/amc_contracts/${r.amc_id}`).catch(() => null))?.ot_systems || []).filter(x => x.ot);
+  const stock = writable ? await api(own ? '/my-visits/stock' : '/service/stock').catch(() => []) : [];
   let photos = r.id ? await reportPhotos(r.id) : [];
   let photoTag = 'Before';
   r.readings = Array.isArray(r.readings) ? r.readings : [];
-  r.airflow = Array.isArray(r.airflow) ? r.airflow : [];
   r.dampers = Array.isArray(r.dampers) ? r.dampers : [];
+  r.balance = Array.isArray(r.balance) ? r.balance : [];
   r.material_used = Array.isArray(r.material_used) ? r.material_used : [];
   r.tests_done = Array.isArray(r.tests_done) ? r.tests_done : (r.tests_done ? String(r.tests_done).split(/,\s*/) : []);
-  let dirty = false, cur = 0, curAir = 0;
+  let dirty = false, cur = 0; const balState = {};
   const status = h('span.st', isNew ? 'Not saved yet' : r.status === 'Completed' ? `✔ Completed · signed by ${r.signed_by || r.customer_rep || 'client'}` : 'Saved');
   const set = (k, v) => { r[k] = v; dirty = true; status.textContent = 'Not saved'; refreshNav(); };
   const out = h('div.srv');
@@ -121,7 +126,7 @@ export async function serviceReportView(root, idArg) {
     if (!writable) return r;
     if (!String(r.hospital || '').trim()) throw new Error('Enter the hospital name (section 1)');
     const body = Object.fromEntries(EDIT.filter(k => k in r).map(k => [k, r[k] === '' ? null : r[k]]));
-    const saved = isNew && !r.id ? await api('/service_reports', { method: 'POST', body }) : await api(`/service_reports/${r.id}`, { method: 'PUT', body });
+    const saved = isNew && !r.id ? await api('/service_reports', { method: 'POST', body }) : await api(reportApi(r.id), { method: 'PUT', body });
     const wasNew = !r.id;
     Object.assign(r, saved);
     dirty = false; status.textContent = `Saved ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
@@ -140,9 +145,9 @@ export async function serviceReportView(root, idArg) {
   sec('call', '📞 Call', () => [
     h('div.srv-sub', 'Type of call'), seg(CALLS.map(c => [c, c]), r.call_type, v => set('call_type', v)),
     h('div.srv-grid.wide', field('Hospital *', txt(r.hospital, v => set('hospital', v))), field('Date', txt(r.date, v => set('date', v), { type: 'date' })), field('Time in', txt(r.time_in, v => set('time_in', v), { type: 'time' })),
-      field('Contact person (Mr. / Ms.)', txt(r.contact_name, v => set('contact_name', v))), field('Mobile', txt(r.mobile, v => set('mobile', v), { type: 'tel', inputMode: 'tel' })), field('Complaint from', txt(r.complaint_from, v => set('complaint_from', v))),
-      field('Call attended by', txt(r.attended_by, v => set('attended_by', v)))),
-    r.ticket_id ? h('p.muted', { style: { margin: '8px 0 0' } }, '🛠️ Complaint: ', h('a', { href: `#/view/service_tickets/${r.ticket_id}` }, r.ticket_id_label || `#${r.ticket_id}`)) : null,
+      field('Contact person (Mr. / Ms.)', txt(r.contact_name, v => set('contact_name', v))), field('Mobile', txt(r.mobile, v => set('mobile', v), { type: 'tel', inputMode: 'tel' })), field('Email', txt(r.email, v => set('email', v), { type: 'email', inputMode: 'email' })), field('Complaint from', txt(r.complaint_from, v => set('complaint_from', v))),
+      own ? null : field('Call attended by', txt(r.attended_by, v => set('attended_by', v))), r.amc_id ? field('AMC visit', txt(r.visit, v => set('visit', v), { placeholder: 'S1, S2 … or Particle count', readOnly: own })) : null),
+    r.ticket_id ? h('p.muted', { style: { margin: '8px 0 0' } }, '🛠️ Complaint: ', own ? (r.ticket_id_label || '') : h('a', { href: `#/view/service_tickets/${r.ticket_id}` }, r.ticket_id_label || `#${r.ticket_id}`)) : null,
   ], () => !!(r.hospital && r.call_type));
 
   sec('system', '🏭 OT & system', () => {
@@ -169,7 +174,7 @@ export async function serviceReportView(root, idArg) {
       let n = 0;
       for (const f0 of files) {
         const f = await shrink(f0);
-        const res = await fetch(`/api/attachments/service_reports/${r.id}?name=${encodeURIComponent(f.name)}&note=${encodeURIComponent(photoTag)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-file-type': f.type || 'image/jpeg' }, body: f });
+        const res = await fetch(`/api${own ? `/my-visits/report/${r.id}/photos` : `/attachments/service_reports/${r.id}`}?name=${encodeURIComponent(f.name)}&note=${encodeURIComponent(photoTag)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-file-type': f.type || 'image/jpeg' }, body: f });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Photo not saved');
         n++;
       }
@@ -184,9 +189,9 @@ export async function serviceReportView(root, idArg) {
         h('div.srv-seg', h('button', { type: 'button', style: { fontWeight: 700 }, onclick: () => pickCam.click() }, '📷 Take photo'), h('button', { type: 'button', onclick: () => pickGal.click() }, '🖼 From gallery'), pickCam, pickGal)] : null,
       photos.length ? tags.filter(t => byTag(t).length).map(t => [h('div.srv-sub', `${t === 'Before' ? 'Before work' : t === 'After' ? 'After work' : t} (${byTag(t).length})`),
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '8px' } }, byTag(t).map(p => h('div', { style: { position: 'relative' } },
-          h('a', { href: photoUrl(p.id), target: '_blank', rel: 'noopener' }, h('img', { src: photoUrl(p.id), loading: 'lazy', alt: p.filename, style: { width: '100%', height: '110px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--border)', display: 'block' } })),
+          h('a', { href: photoUrl(p.id, r.id), target: '_blank', rel: 'noopener' }, h('img', { src: photoUrl(p.id, r.id), loading: 'lazy', alt: p.filename, style: { width: '100%', height: '110px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--border)', display: 'block' } })),
           writable && p.uploaded_by === state.user.name ? h('button', { type: 'button', title: 'Remove', style: { position: 'absolute', top: '4px', right: '4px', border: 0, borderRadius: '50%', width: '26px', height: '26px', background: 'rgba(0,0,0,.6)', color: '#fff', cursor: 'pointer' },
-            onclick: busy(async () => { if (!confirm('Remove this photo?')) return; await api(`/files/${p.id}`, { method: 'DELETE' }); photos = await reportPhotos(r.id); redraw(); }) }, '✕') : null)))])
+            onclick: busy(async () => { if (!confirm('Remove this photo?')) return; await api(own ? `/my-visits/report/${r.id}/photos/${p.id}` : `/files/${p.id}`, { method: 'DELETE' }); photos = await reportPhotos(r.id); redraw(); }) }, '✕') : null)))])
         : h('p.muted', writable ? 'No photos yet. Take a photo before the work and after it: the client sees them before signing.' : 'No photos.')];
   }, () => photos.length > 0);
 
@@ -238,36 +243,29 @@ export async function serviceReportView(root, idArg) {
     return [card, h('details', h('summary', { style: { cursor: 'pointer', fontWeight: 600 } }, '📋 All readings (table)'), table), h('details', h('summary', { style: { cursor: 'pointer', margin: '8px 0', fontWeight: 600 } }, '⏱ Change the reading times'), setup), fixed];
   }, () => r.readings.length > 0 && r.readings.every(filled));
 
-  // air flow & dampers, OT by OT
-  sec('air', '💨 Air flow & dampers', () => {
-    const list = r.airflow;
-    const addOt = name => { list.push({ ot: name || '' }); set('airflow', list); curAir = list.length - 1; sections.find(s => s.key === 'air').draw(); };
-    const otChoices = [...new Set([r.ot_no, ...ots.map(o => o.ot)].filter(Boolean))];
-    const pick = h('div.srv-seg', list.map((a, i) => h('button', { type: 'button', class: i === curAir ? 'on' : '', onclick: () => { curAir = i; sections.find(s => s.key === 'air').draw(); } }, a.ot || `OT ${i + 1}`)),
-      writable ? otChoices.filter(o => !list.some(a => a.ot === o)).map(o => h('button', { type: 'button', onclick: () => addOt(o) }, `+ ${o}`)) : null,
-      writable ? h('button', { type: 'button', onclick: () => addOt('') }, '+ Another OT') : null);
-    curAir = Math.max(0, Math.min(curAir, list.length - 1));
-    const a = list[curAir];
-    const one = a ? h('div.srv-card', h('div.srv-grid', field('OT', txt(a.ot, v => { a.ot = v; set('airflow', list); }))),
-      h('div.srv-sub', 'Return air grills (velocity m/s or CFM)'), h('div.srv-grid', AIR.slice(0, 4).map(([k, l]) => field(l, num(a[k], v => { a[k] = v; set('airflow', list); })))),
-      h('div.srv-sub', 'Supply HEPA (velocity m/s or CFM)'), h('div.srv-grid', AIR.slice(4, 10).map(([k, l]) => field(l, num(a[k], v => { a[k] = v; set('airflow', list); })))),
-      h('div.srv-sub', 'Damper opening'), h('div.srv-grid', AIR.slice(10).map(([k, l]) => field(l, num(a[k], v => { a[k] = v; set('airflow', list); })))),
-      writable ? h('button.btn.small.danger', { type: 'button', style: { marginTop: '8px' }, onclick: () => { if (filled(a) && !confirm('Remove this OT\'s air flow readings?')) return; list.splice(curAir, 1); set('airflow', list); sections.find(s => s.key === 'air').draw(); } }, 'Remove this OT') : null) : h('p.muted', 'Add the OT you are measuring.');
+  // air balancing: readings and calculations, room by room (airbalance.js), then the dampers
+  sec('air', '💨 Air balancing', () => {
+    const redraw = () => sections.find(x => x.key === 'air').draw();
+    const particles = () => { if (anyParticles(r.balance) && r.particle_count !== 'Done') { set('particle_count', 'Done'); sections.find(x => x.key === 'particle').draw(); } };
+    return [...balanceSection({ r, ots, last, writable, st: balState, redraw, changed: () => { set('balance', r.balance); particles(); } }), h('div', { style: { marginTop: '8px' } }, field('Instrument used', txt(r.instrument, v => set('instrument', v), { placeholder: 'Make, serial no, calibration valid till' })))];
+  }, () => hasBalance(r.balance).length > 0);
+
+  sec('damper', '🎚️ Dampers', () => {
     // dampers in detail
     const dl = r.dampers;
-    const addDamper = (preset = {}) => { dl.push({ ot: r.ot_no || a?.ot || '', damper: 'Return air', ...preset }); set('dampers', dl); sections.find(s => s.key === 'air').draw(); };
-    const fromAmc = ots.find(o => o.ot === (a?.ot || r.ot_no));
+    const addDamper = (preset = {}) => { dl.push({ ot: r.ot_no || '', damper: 'Return air', ...preset }); set('dampers', dl); sections.find(s => s.key === 'damper').draw(); };
+    const fromAmc = ots.find(o => o.ot === r.ot_no);
     const dampers = h('div', h('div.srv-sub', 'Return air / fresh air dampers in detail'),
-      ...dl.map((d, i) => h('div.srv-card', h('div.srv-seg', ['Return air', 'Fresh air', 'Bypass', 'Supply'].map(t => h('button', { type: 'button', class: d.damper === t ? 'on' : '', onclick: () => { d.damper = t; set('dampers', dl); sections.find(s => s.key === 'air').draw(); } }, t))),
+      ...dl.map((d, i) => h('div.srv-card', h('div.srv-seg', ['Return air', 'Fresh air', 'Bypass', 'Supply'].map(t => h('button', { type: 'button', class: d.damper === t ? 'on' : '', onclick: () => { d.damper = t; set('dampers', dl); sections.find(s => s.key === 'damper').draw(); } }, t))),
         h('div.srv-grid', field('OT', txt(d.ot, v => { d.ot = v; set('dampers', dl); })), field('Size', txt(d.size, v => { d.size = v; set('dampers', dl); }, { placeholder: '600x300' })), field('Qty', num(d.qty, v => { d.qty = v; set('dampers', dl); })),
           field('Opening', num(d.opening, v => { d.opening = v; set('dampers', dl); }), '%'), field('Velocity / CFM', num(d.velocity, v => { d.velocity = v; set('dampers', dl); }))),
         h('div.srv-sub', 'Condition'), seg(['OK', 'Cleaned', 'Adjusted', 'Needs repair', 'Replaced'].map(c => [c, c]), d.condition, v => { d.condition = v; set('dampers', dl); }),
         field('Remark', txt(d.remark, v => { d.remark = v; set('dampers', dl); })),
-        writable ? h('button.btn.small', { type: 'button', onclick: () => { dl.splice(i, 1); set('dampers', dl); sections.find(s => s.key === 'air').draw(); } }, '✕ Remove') : null)),
+        writable ? h('button.btn.small', { type: 'button', onclick: () => { dl.splice(i, 1); set('dampers', dl); sections.find(s => s.key === 'damper').draw(); } }, '✕ Remove') : null)),
       writable ? h('div.srv-seg', h('button', { type: 'button', onclick: () => addDamper({ damper: 'Return air' }) }, '+ Return air damper'), h('button', { type: 'button', onclick: () => addDamper({ damper: 'Fresh air' }) }, '+ Fresh air damper'),
-        fromAmc && (fromAmc.return_dampers || fromAmc.fresh_dampers) && !dl.length ? h('button', { type: 'button', onclick: () => { if (fromAmc.return_dampers) dl.push({ ot: fromAmc.ot, damper: 'Return air', size: fromAmc.return_dampers }); if (fromAmc.fresh_dampers) dl.push({ ot: fromAmc.ot, damper: 'Fresh air', size: fromAmc.fresh_dampers }); set('dampers', dl); sections.find(s => s.key === 'air').draw(); } }, `+ ${fromAmc.ot}'s dampers from the AMC`) : null) : null);
-    return [pick, one, dampers];
-  }, () => r.airflow.some(filled) || r.dampers.some(filled));
+        fromAmc && (fromAmc.return_dampers || fromAmc.fresh_dampers) && !dl.length ? h('button', { type: 'button', onclick: () => { if (fromAmc.return_dampers) dl.push({ ot: fromAmc.ot, damper: 'Return air', size: fromAmc.return_dampers }); if (fromAmc.fresh_dampers) dl.push({ ot: fromAmc.ot, damper: 'Fresh air', size: fromAmc.fresh_dampers }); set('dampers', dl); sections.find(s => s.key === 'damper').draw(); } }, `+ ${fromAmc.ot}'s dampers from the AMC`) : null) : null);
+    return [dampers];
+  }, () => r.dampers.some(filled));
 
   sec('particle', '🔬 Particle count', () => [seg([['Done', 'Done'], ['Not done', 'Not done']], r.particle_count, v => { set('particle_count', v); }),
     field('Result / report no', txt(r.particle_result, v => set('particle_result', v), { placeholder: 'e.g. ISO 7 met, report PC-12' })),
@@ -294,14 +292,14 @@ export async function serviceReportView(root, idArg) {
     !isNew && r.id && !done && writable ? h('button.btn.good', { onclick: busy(async () => {
       await save({ quiet: true });
       const { completeServiceDialog } = await import('./form.js');
-      if (await completeServiceDialog(await api(`/service_reports/${r.id}`))) serviceReportView(root, r.id);
+      if (await completeServiceDialog(await api(reportApi(r.id)))) { await serviceReportView(root, r.id); await sendReportDialog(await api(reportApi(r.id))); }
     }) }, '✍️ Complete – client signs') : null,
-    !isNew && r.id ? h('a.btn', { href: `#/print/servicereport/${r.id}`, target: '_blank' }, '🖨 Print') : null);
+    !isNew && r.id ? h(done ? 'button.btn.good' : 'button.btn', { type: 'button', onclick: busy(async () => { if (writable && dirty) await save({ quiet: true }); await sendReportDialog(await api(reportApi(r.id))); }) }, done ? '📤 Send PDF to client' : '📄 PDF') : null);
   out.replaceChildren(nav, ...sections.map(s => s.el), bar);
   root.replaceChildren(h('div.page-head', h('h1', `📋 ${r.report_no || 'New service report'}`, r.hospital ? h('span.muted', { style: { fontSize: '15px', fontWeight: 400, marginLeft: '8px' } }, r.hospital) : null),
-    h('div.actions', r.ticket_id ? h('a.btn', { href: `#/view/service_tickets/${r.ticket_id}` }, '‹ Complaint') : h('a.btn', { href: '#/list/service_reports' }, '‹ Service reports'),
-      !isNew ? h('a.btn', { href: `#/edit/service_reports/${r.id}?full=1` }, 'Full form') : null)),
-  done ? h('div.card', { style: { borderLeft: '4px solid #16a34a' } }, `✔ Completed and signed by ${r.signed_by || r.customer_rep || 'the client'}${r.signed_designation ? ', ' + r.signed_designation : ''}${r.signed_at ? ' on ' + r.signed_at : ''}. It can no longer be changed.`) : null,
+    h('div.actions', own ? h('a.btn', { href: '#/my-visits' }, '‹ My visits') : r.ticket_id ? h('a.btn', { href: `#/view/service_tickets/${r.ticket_id}` }, '‹ Complaint') : h('a.btn', { href: '#/list/service_reports' }, '‹ Service reports'),
+      !isNew && !own ? h('a.btn', { href: `#/edit/service_reports/${r.id}?full=1` }, 'Full form') : null)),
+  done ? h('div.card', { style: { borderLeft: '4px solid #16a34a' } }, `✔ Completed and signed by ${r.signed_by || r.customer_rep || 'the client'}${r.signed_designation ? ', ' + r.signed_designation : ''}${r.signed_at ? ' on ' + r.signed_at : ''}. It can no longer be changed.${r.sent_to_client ? ` Sent: ${r.sent_to_client}.` : ' Not sent to the client yet.'}`) : null,
   out);
   // warn before leaving with unsaved changes
   const leave = e => { if (dirty && writable) { e.preventDefault(); e.returnValue = ''; } };

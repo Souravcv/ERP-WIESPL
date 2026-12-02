@@ -13,6 +13,7 @@ import { beforeSaveTask, afterSaveTask } from './worktasks.js';
 import { applyBaseline } from './schedule.js';
 import { afterDispatchPlan, challanToPlan } from './planning.js';
 import { coverOn } from './clientimport.js';
+import { makeVisits } from './serviceplan.js';
 import { vendorCode, weighted, bandOf, afterEvaluation } from './vendors.js';
 import { prepOrder, prepPlan, prepReport, beforeReport, afterReport } from './production.js';
 import { prepInspection, prepNcr } from './quality.js';
@@ -667,13 +668,13 @@ export function beforeSave(name, row, existing, user) {
       const ws = row.warranty_start ?? existing?.warranty_start;
       if (ws && months && !(row.warranty_end ?? existing?.warranty_end)) row.warranty_end = addMonths(ws, months, -1);
       const pc = row.particle_count_date ?? existing?.particle_count_date;
-      if (pc && !(row.particle_next ?? existing?.particle_next)) row.particle_next = addMonths(pc, 12, -1);
-      // A new AMC period without a visit plan: S1 at the start, then every 12 / n months.
+      if (pc && !(row.particle_next ?? existing?.particle_next)) row.particle_next = addMonths(pc, Number(row.particle_every ?? existing?.particle_every) || 12, -1);
+      // A new or renewed AMC without visits in its period: every 4 months, or every 12 / n months when n services are agreed.
       const start = row.amc_start ?? existing?.amc_start;
       const plan = parse(row.service_plan ?? existing?.service_plan, []);
-      const nVis = Number(row.services_covered ?? existing?.services_covered) || 0;
-      if (start && nVis > 0 && !plan.length) {
-        row.service_plan = JSON.stringify(Array.from({ length: nVis }, (_, k) => ({ visit: `S${k + 1}`, planned: addMonths(start, Math.round(k * 12 / nVis)), done: '', report: '', remark: '' })));
+      const end = row.amc_end ?? existing?.amc_end;
+      if (start && end && end > start && (!plan.length || (existing && start !== existing.amc_start && !plan.some(p => (p.planned || p.done || '') >= start)))) {
+        row.service_plan = JSON.stringify(makeVisits({ ...existing, ...row, service_plan: plan }));
       }
       const cid = row.customer_id ?? existing?.customer_id;
       if (cid && !(row.hospital ?? existing?.hospital)) row.hospital = db.prepare('SELECT name FROM customers WHERE id = ?').get(Number(cid))?.name || null;
@@ -923,16 +924,6 @@ export function afterSave(name, id, user, deleted) {
     if (r?.status === 'Completed') {
       if (r.ticket_id) db.prepare("UPDATE service_tickets SET status = 'Closed', closed_date = COALESCE(NULLIF(closed_date, ''), ?), resolution = COALESCE(NULLIF(resolution, ''), ?) WHERE id = ? AND status <> 'Closed'")
         .run(r.end_date || r.date, r.work_done || null, r.ticket_id);
-      if (r.amc_id && r.call_type === 'AMC Service Visit') {
-        const a = db.prepare('SELECT service_plan FROM amc_contracts WHERE id = ?').get(r.amc_id);
-        const plan = parse(a?.service_plan, []);
-        if (!plan.some(p => p.report === r.report_no)) {
-          const next = plan.filter(p => !p.done).sort((x, y) => String(x.planned || '9999').localeCompare(String(y.planned || '9999')))[0];
-          if (next) { next.done = r.end_date || r.date; next.report = r.report_no; }
-          else plan.push({ visit: `S${plan.length + 1}`, planned: '', done: r.end_date || r.date, report: r.report_no, remark: 'extra visit' });
-          db.prepare('UPDATE amc_contracts SET service_plan = ? WHERE id = ?').run(JSON.stringify(plan), r.amc_id);
-        }
-      }
     }
   }
   if (name === 'leave_requests' && !deleted) markLeave(id, user);

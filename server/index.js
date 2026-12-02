@@ -26,6 +26,8 @@ import { tx } from './db.js';
 import { nextItemCode } from './hooks.js';
 import * as wf from './workflows.js';
 import * as bill from './servicebill.js';
+import * as plan from './serviceplan.js';
+import * as spdf from './servicepdf.js';
 import { documentMailReady } from './mail.js';
 import * as flow from './boqflow.js';
 import { myTasks } from './tasks.js';
@@ -146,7 +148,7 @@ api.use(authenticate);
 
 // Least-access roles (shop floor, site): only what is listed here and the modules their role is given; every other route
 // is refused, also routes added later. /:entity/options: only for fields of the modules they see (their forms need the lists).
-const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'performance', 'hr', 'logout', 'ai', 'version']);
+const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'performance', 'hr', 'logout', 'ai', 'version', 'my-visits']);
 // The pick lists a role's forms need: the modules it sees and every module their fields point to (labels only).
 const pickable = (entity, role) => canView(entity, role) || Object.entries(ENTITIES).some(([k, e]) => canView(k, role)
   && e.fields.some(f => f.ref === entity || (f.itemRef && entity === 'items') || (f.columns || []).some(c => c.ref === entity)));
@@ -977,6 +979,38 @@ api.post('/invoices/:id/sent', wrap(req => svc.markInvoiceSent(req.params.id, re
 api.post('/costing_sheets/:id/to-quotation', wrap(req => svc.costingToQuotation(req.params.id, req.body?.quotation_id, req.user)));
 api.post('/costing_sheets/:id/proforma', wrap(req => svc.costingPI(req.params.id, req.user)));
 api.get('/costing_sheets/:id/selling', wrap(req => { if (!canView('costing_sheets', req.user.role)) throw new HttpError(403, 'No access'); return svc.sellingLines(getRow('costing_sheets', req.params.id)); }));
+// Service planner, and the own visits of a person (who may have no other access to the Service module): server/serviceplan.js
+api.get('/service-plan', wrap(req => plan.planBoard(req.user)));
+api.post('/service-plan/assign', wrap(req => plan.assign(req.body, req.user)));
+api.post('/service-plan/settle', wrap(req => plan.settle(req.body, req.user)));
+api.post('/service-plan/make', wrap(req => plan.makePlan(req.body, req.user)));
+api.get('/my-visits', wrap(req => plan.myVisits(req.user)));
+api.get('/my-visits/stock', wrap(req => { const m = plan.myVisits(req.user); return m.rows.length || m.reports.length ? svc.serviceStock(req.user, true) : []; }));
+api.post('/my-visits/start', wrap(req => plan.startReport(req.body, req.user)));
+const REPORT_EDIT = ['date', 'time_in', 'hospital', 'call_type', 'complaint_from', 'contact_name', 'mobile', 'email', 'ot_no', 'ahu_capacity', 'ac_tr', 'odu_count', 'plc_sr', 'gsm_sr', 'problem', 'work_done', 'end_date', 'end_time', 'checklist', 'vfd_hz', 'hepa_pa', 'positive_pa',
+  'ambient_c', 'readings', 'reading_start', 'reading_every', 'dampers', 'tests_done', 'particle_count', 'particle_result', 'result', 'next_action', 'revisit_date', 'material_used', 'balance', 'instrument'];
+const ownOpen = req => { const r = plan.ownReport(req.params.id, req.user, true); if (r.status === 'Completed') throw new HttpError(409, 'This service report is signed: it cannot change'); return r; };
+api.get('/my-visits/report/:id', wrap(req => { const r = plan.ownReport(req.params.id, req.user); return { ...r, ots: r.amc_id ? getRow('amc_contracts', r.amc_id).ot_systems || [] : [], last: plan.lastBalance(r) }; }));
+api.put('/my-visits/report/:id', wrap(req => { ownOpen(req); return updateRow('service_reports', req.params.id, Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => REPORT_EDIT.includes(k))), req.user); }));
+api.post('/my-visits/report/:id/complete', wrap(req => svc.completeReport(req.params.id, req.body, req.user)));
+api.get('/my-visits/report/:id/photos', wrap(req => { plan.ownReport(req.params.id, req.user); return roles.listAttachments('service_reports', req.params.id); }));
+api.post('/my-visits/report/:id/photos', express.raw({ type: () => true, limit: '40mb' }), wrap(req => {
+  ownOpen(req);
+  if (!/^image\//.test(String(req.headers['x-file-type'] || ''))) throw new HttpError(400, 'Choose a photo');
+  return roles.saveAttachment('service_reports', req.params.id, { filename: req.query.name, mime: req.headers['x-file-type'], note: req.query.note }, req.body, req.user);
+}));
+const ownPhoto = req => { const a = roles.attachmentFile(req.params.photo); if (a.entity !== 'service_reports' || a.record_id !== Number(req.params.id)) throw new HttpError(404, 'File not found'); return a; };
+api.get('/my-visits/report/:id/photos/:photo', wrap((req, res) => { plan.ownReport(req.params.id, req.user); const a = ownPhoto(req); if (!/^image\/(jpe?g|png|webp|gif)$/.test(a.mime || '')) throw new HttpError(404, 'Not a photo'); res.setHeader('Content-Type', a.mime); res.sendFile(a.full); }));
+api.delete('/my-visits/report/:id/photos/:photo', wrap(req => { ownOpen(req); ownPhoto(req); roles.deleteAttachment(req.params.photo, req.user, false); return { ok: true }; }));
+api.get('/my-visits/report/:id/pdf', wrap((req, res) => {
+  const { pdf, lost, name } = spdf.reportPdf(plan.ownReport(req.params.id, req.user));
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `${req.query.save ? 'attachment' : 'inline'}; filename="${name}"`);
+  if (lost) res.setHeader('X-Text-Left-Out', '1');
+  res.end(pdf);
+}));
+api.post('/my-visits/report/:id/send-mail', wrap(req => spdf.mailReport(plan.ownReport(req.params.id, req.user, true), req.body, req.user)));
+api.post('/my-visits/report/:id/sent', wrap(req => spdf.markReportSent(plan.ownReport(req.params.id, req.user, true), req.body, req.user)));
 api.get('/service/price/:id', wrap(req => bill.itemPrice(req.params.id, req.user)));
 api.get('/service_tickets/:id/bills', wrap(req => bill.ticketBills(req.params.id, req.user)));
 api.post('/service_tickets/:id/bill', wrap(req => bill.saveBill(req.params.id, req.body, req.user)));
@@ -1440,6 +1474,7 @@ const LOCKED = {
   probation_reviews: ['Pending Approval', 'Approved'],
   schedule_baselines: ['Draft', 'Pending Approval', 'Approved', 'Rejected', 'Superseded'],
   tds_sheets: ['Pending Approval', 'Approved'],
+  service_reports: ['Completed'],
 };
 
 api.get('/:entity/options', wrap(req => { entityOr404(req.params.entity); if (!pickable(req.params.entity, req.user.role)) throw new HttpError(403, 'You do not have access to this list'); return options(req.params.entity, req.query.q); }));

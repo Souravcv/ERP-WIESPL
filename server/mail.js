@@ -70,7 +70,7 @@ export async function sendEnquiryMail(enquiry, d) {
 
 export const documentMailReady = (s = getSettings()) => !!s.web_mail_host && EMAIL.test(s.web_mail_from || '');
 // A document (proforma invoice …) to a client, with the mail server set up under Settings → client website.
-export async function sendDocument({ to, cc, subject, html, text, hiddenCopy = true }) {
+export async function sendDocument({ to, cc, subject, html, text, attachments, hiddenCopy = true }) {
   const s = getSettings();
   const list = String(to || '').split(/[,;\s]+/).filter(Boolean);
   const stop = m => Object.assign(new Error(m), { status: 409 });
@@ -80,6 +80,6 @@ export async function sendDocument({ to, cc, subject, html, text, hiddenCopy = t
   const mailer = nodemailer.createTransport({ host: s.web_mail_host, port, secure: port === 465, connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 60000,
     ...(s.web_mail_user ? { auth: { user: s.web_mail_user, pass: s.web_mail_pass || '' } } : {}) });
   const ccList = String(cc || '').split(/[,;\s]+/).filter(x => EMAIL.test(x));
-  await mailer.sendMail({ from: { name: s.company_short || 'WIESPL', address: s.web_mail_from }, to: list, ...(ccList.length ? { cc: ccList } : {}), subject, text, html,
+  await mailer.sendMail({ from: { name: s.company_short || 'WIESPL', address: s.web_mail_from }, to: list, ...(ccList.length ? { cc: ccList } : {}), subject, text, html, ...(attachments ? { attachments } : {}),
     ...(hiddenCopy && EMAIL.test(s.web_mail_bcc || '') ? { bcc: s.web_mail_bcc } : {}) });
 }

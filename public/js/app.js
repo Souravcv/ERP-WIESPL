@@ -31,7 +31,7 @@ const EXTRA_LINKS = {
   Accounts: [['#/accounts', '🧮', 'Accounts Desk (dispatch, invoices, bills to finish)', 'invoices'], ['#/project-cost', '💹', 'Project Budget & Profit (all projects)', 'cost'], ['#/receivables', '📒', 'Receivables & Customer Statement', 'invoices'],
     ['#/payables', '💼', 'Payables & Vendor Ledger', 'vendor_payments'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'payments'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'vendor_payments'], ['#/po-links', '🔗', 'Link POs to Projects', 'fn:po_commercial']],
   Projects: [['#/meetings', '🗣️', 'Project Meetings (recorded minutes → tasks)', 'projects'], ['#/journey', '🧭', 'Order Journey (enquiry → handover)', 'fn:screen_journey'], ['#/planner', '📅', 'Project Planner (Gantt)', 'schedule_activities'], ['#/site-material', '🧾', 'Site Material (sent · used · returned · lost)', 'projects'], ['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock']],
-  Service: [['#/service', '📊', 'Service Dashboard', 'service_tickets']],
+  Service: [['#/service', '📊', 'Service Dashboard', 'service_tickets'], ['#/service-plan', '🗓️', 'Service Planner', 'amc_contracts'], ['#/my-visits', '🧰', 'My Service Visits', 'service_reports']],
   HR: [['#/hr', '👥', 'HR & Attendance Dashboard', 'attendance']],
   Production: [['#/lots?tab=iqc', '🔍', 'IQC – incoming inspection (GRN)', 'fn:iqc_inspect'], ['#/production/orders', '🏭', 'Production Dashboard (plan & daily review)', 'production_orders'], ['#/production/daily', '📅', 'Finished Goods Output (daily)', 'production_entries'], ['#/production/stock', '📦', 'Production Stock (finished goods held)', 'production_entries'], ['#/project-qc', '✅', 'Project QC', 'project_qc']],
   Store: [['#/stock-entry', '🔁', 'Stock Entry (GRN / Issue)', 'stock_moves'], ['#/stock-movements', '🗂️', 'Stock Movements (by GRN / slip)', 'stock_moves'], ['#/project-store', '🏗️', 'Project Store (in store / pending per project)', 'fn:see_store_stock'], ['#/dept-stores', '🏬', 'Department Stores (what each department holds)', 'fn:see_store_stock'], ['#/site-material', '🧾', 'Site Material (per site)', 'stock_moves'], ['#/list/scrap_register', '♻️', 'Scrap Register (weighed in / sold)', 'scrap_register'], ['#/lots', '🏷️', 'Lots, IQC & FIFO', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock Summary', 'fn:see_store_stock'], ['#/min-levels', '📉', 'Minimum Stock Levels (set quickly)', 'fn:see_store_stock'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/store-check', '📦', 'BOQ Store Check', 'fn:see_store_stock']],
@@ -88,7 +88,7 @@ function buildNav(pending = 0) {
   const seen = new Set();
   const once = href => !seen.has(href) && seen.add(href);
   const may = who => (who === 'cost' ? hasFunction(role, 'see_business') && (role === 'admin' || String(state.settings?.project_cost_on || '') === '1') : who.startsWith('set:') ? String(state.settings?.[who.slice(4)] || '') === '1' : who.startsWith('fn:') ? hasFunction(role, who.slice(3)) : canView(who, role));
-  const personal = [h('a.nav-ai', { href: '#/ai' }, '🤖 WIESPL AI'), WORKER_ROLES.includes(role) ? null : h('a', { href: '#/drafts' }, '📝 My drafts'), h('a', { href: '#/policies' }, '📜 Company Policies'),
+  const personal = [/technician|mot_installer|site_installation/.test(role) ? h('a', { href: '#/my-visits' }, '🧰 My service visits') : null, h('a.nav-ai', { href: '#/ai' }, '🤖 WIESPL AI'), WORKER_ROLES.includes(role) ? null : h('a', { href: '#/drafts' }, '📝 My drafts'), h('a', { href: '#/policies' }, '📜 Company Policies'),
     h('a', { href: '#/performance' }, '📈 Performance'), hasFunction(role, 'screen_taskboard') ? h('a', { href: '#/taskboard' }, '🗂️ Task board') : null, hasFunction(role, 'screen_news') ? h('a', { href: '#/news' }, '📰 News') : null].filter(Boolean);
   if (family) {
     // a role family: its daily screens first; everything else under "All screens"; the personal extras under "Me & help"
@@ -240,6 +240,8 @@ async function route() {
       case 'attend': { const { attendView } = await import('./views/attend.js'); await attendView(view); break; }
       case 'performance': { const { performanceView } = await import('./views/performance.js'); await performanceView(view); break; }
       case 'hr': { const { hrView } = await import('./views/hrview.js'); await hrView(view, a || 'today'); break; }
+      case 'service-plan': { const { servicePlanView } = await import('./views/serviceplan.js'); await servicePlanView(view); break; }
+      case 'my-visits': { const { myVisitsView } = await import('./views/serviceplan.js'); await myVisitsView(view); break; }
       case 'service': { const { serviceView } = await import('./views/service.js'); await serviceView(view); break; }
       case 'project-qc': { const { projectQcView } = await import('./views/projectqc.js'); await projectQcView(view, a); break; }
       case 'production': { const { productionView } = await import('./views/production.js'); await productionView(view, a); break; }

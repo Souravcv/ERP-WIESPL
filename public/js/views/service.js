@@ -15,6 +15,7 @@ export async function serviceView(root, { embedded = false } = {}) {
   const c = d.complaints, a = d.amc;
   const head = h('div.page-head', embedded ? null : h('h1', '🛠️ Service'), h('div.actions',
     canWrite('service_tickets', role) ? h('button.btn.primary', { onclick: () => newRecord('service_tickets', {}) }, '+ Complaint') : null,
+    h('a.btn', { href: '#/service-plan' }, '🗓️ Service planner'),
     canWrite('service_reports', role) ? h('button.btn', { onclick: () => newRecord('service_reports', {}) }, '+ Service report') : null,
     canWrite('service_work_orders', role) ? h('button.btn', { onclick: () => newRecord('service_work_orders', {}) }, '+ Work order (parts)') : null,
     canWrite('costing_sheets', role) ? h('button.btn', { onclick: () => newRecord('costing_sheets', { kind: 'Service' }) }, '🧮 Service costing') : null,
@@ -28,7 +29,7 @@ export async function serviceView(root, { embedded = false } = {}) {
     h('div.kpis',
       kpi('Waiting for parts', c.waiting_parts, `of ${c.open} open complaints`, '#/list/service_tickets', c.waiting_parts ? 'var(--warn)' : null),
       kpi('AMC active', a.active, `₹ ${inr(a.value, 0)} a year · ${a.warranty} in warranty`, '#/list/amc_contracts'),
-      kpi('Visits due this month', a.visits_due.length, `${a.visits_due.filter(v => v.late).length} overdue`, null, a.visits_due.some(v => v.late) ? 'var(--bad)' : null),
+      kpi('Visits due this month', a.visits_due.length, `${a.visits_due.filter(v => v.late).length} overdue · open the planner`, '#/service-plan', a.visits_due.some(v => v.late) ? 'var(--bad)' : null),
       kpi('Renewals (60 days)', a.renewals.length, 'AMC ending / ended', null, a.renewals.length ? 'var(--warn)' : null),
       kpi('Work orders pending', d.swo_pending, 'parts not dispatched', '#/list/service_work_orders'),
       kpi('Reports this month', d.reports_month, `${d.unsigned} not signed yet`, '#/list/service_reports', d.unsigned ? 'var(--warn)' : null),
@@ -49,8 +50,8 @@ export async function serviceView(root, { embedded = false } = {}) {
         d.breakdowns.map(v => h('tr.clickable', { onclick: () => (location.hash = `#/view/amc_contracts/${v.id}`) }, h('td', v.hospital), h('td', v.used))))) : null,
       h('div.card', h('h2', '📦 Our Service stock'), stock.length ? table(['Material', 'We hold'], stock.slice(0, 15).map(r => h('tr', h('td', [r.code, r.name].filter(Boolean).join(' · ')), h('td.num', `${inr(r.holds, 2)} ${r.uom || ''}`))))
         : h('p.muted', 'Nothing yet: the store transfers material to “Service” (Stock Entry → Material Transfer, To: Service).')),
-      card('📅 AMC visits due (this month and overdue)', a.visits_due, () => table(['Planned', 'Visit', 'Hospital', 'City'],
-        a.visits_due.map(v => h('tr.clickable', { onclick: () => (location.hash = `#/view/amc_contracts/${v.id}`) }, h('td.nowrap', { style: late(v.late) }, fmtDate(v.planned)), h('td', v.visit), h('td', v.hospital), h('td', v.city || ''))))),
+      card('📅 AMC visits due (this month and overdue)', a.visits_due, () => table(['Planned', 'Visit', 'Hospital', 'City', 'Person'],
+        a.visits_due.map(v => h('tr.clickable', { onclick: () => (location.hash = `#/view/amc_contracts/${v.id}`) }, h('td.nowrap', { style: late(v.late) }, fmtDate(v.planned)), h('td', v.visit), h('td', v.hospital), h('td', v.city || ''), h('td', v.person || '—'))))),
       card('🔁 AMC renewals', a.renewals, () => table(['AMC end', 'Hospital', 'Amount', 'Status'],
         a.renewals.map(v => h('tr.clickable', { onclick: () => (location.hash = `#/view/amc_contracts/${v.id}`) }, h('td.nowrap', fmtDate(v.amc_end)), h('td', v.hospital), h('td.num', `₹ ${inr(v.amount, 0)}`), h('td', v.status))))),
       card('🛡️ Warranty ending (60 days)', a.warranty_ending, () => table(['Warranty end', 'Hospital'], a.warranty_ending.map(v => h('tr.clickable', { onclick: () => (location.hash = `#/view/amc_contracts/${v.id}`) }, h('td', fmtDate(v.warranty_end)), h('td', v.hospital))))),

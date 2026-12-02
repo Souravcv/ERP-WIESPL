@@ -1,3 +1,4 @@
+import { balance, hasBalance, STATE_WORD } from '../airbalance.js';
 import { h, api, state, fmtDate, navDepth } from '../ui.js';
 import { loadSigns, sigImg, stampImg, plainSigner } from '../signs.js';
 import { bomDoc } from './bom.js';
@@ -244,6 +245,8 @@ function serviceReportDoc(r, s) {
         ['Engineer / Technician – Name & Signature', r.attended_by])),
     check.length ? page(companyHead(s, 'ANNEXURE I : CHECK LIST'),
       h('table', h('thead', h('tr', ['Sr. No', 'Service Protocol Steps', 'Yes / No'].map(x => h('th', x)))), h('tbody', check.map((c, i) => h('tr', h('td', i + 1), h('td', c.step), h('td', { style: { textAlign: 'center' } }, c.done || '')))))) : null,
+    hasBalance(r.balance).length ? page(companyHead(s, 'AIR BALANCING'), ...hasBalance(r.balance).map(q => { const c = balance(q); return h('div', { style: { marginTop: '8px', breakInside: 'avoid' } }, h('b', `${q.ot || 'Room'} · ${q.room} · ${c.result}`),
+      h('table', { style: { marginTop: '4px' } }, h('thead', h('tr', ['Check', 'Measured', 'Needed', '', 'Remark'].map(x => h('th', x)))), h('tbody', c.checks.filter(k => k.value).map(k => h('tr', h('td', k.name), h('td', k.value), h('td', k.need), h('td', STATE_WORD[k.state]), h('td', k.note)))))); })) : null,
     read.length || air.length || dampers.length ? page(companyHead(s, 'TESTING PARAMETERS / AIR FLOW AND DAMPER OPENING STATUS'),
       grid([['Client Name', r.hospital], ['OT No', r.ot_no], ['VFD Freq (Hz)', r.vfd_hz], ['HEPA Pressure (Pa)', r.hepa_pa], ['Positive Pressure (Pa)', r.positive_pa], ['Ambient Temp (°C)', r.ambient_c], ['Date', fmtDate(r.date)]]),
       read.length ? h('table', { style: { marginTop: '8px', fontSize: '10px' } }, h('thead', h('tr', ['Timing', 'OT °C', 'RH %', 'Comp AC1 A', 'Comp AC2 A', 'Blower A', 'Heater R', 'Heater Y', 'Heater B', 'Coil °C', 'Suction PSI', 'Discharge PSI', 'Remark'].map(x => h('th', x)))),
