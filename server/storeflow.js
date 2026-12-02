@@ -191,9 +191,14 @@ export function prefillProduction(row) {
   const lines = arr(row.lines);
   const fgs = fgList(row);
   if (lines.some(l => l.item_id && Number(l.qty)) || !fgs.length) return;
-  // the raw material per piece of each finished good, from its last posted entry that made only that finished good
+  // the raw material of each finished good: from its recipe (an active Material List that "makes" it: per unit × qty made,
+  // per job once), else per piece from its last posted entry that made only that finished good
   const need = new Map();
+  const add = (l, q) => { const k = Number(l.item_id), cur = need.get(k); need.set(k, cur ? { ...cur, qty: r3(cur.qty + q) } : { item_id: k, description: l.description || null, uom: l.uom || null, qty: r3(q) }); };
   for (const fg of fgs) {
+    const recipe = db.prepare("SELECT per_uom, lines FROM material_lists WHERE makes_item_id = ? AND COALESCE(active, 'Yes') = 'Yes' ORDER BY id DESC LIMIT 1").get(fg.item_id);
+    const parts = recipe ? arr(recipe.lines).filter(l => l.item_id && Number(l.qty) > 0) : [];
+    if (parts.length) { for (const l of parts) add(l, l.basis === 'Per job' || recipe.per_uom === 'Lot' ? Number(l.qty) : Number(l.qty) * fg.qty); continue; }
     const last = db.prepare("SELECT qty, lines, fg_lines FROM production_entries WHERE fg_item_id = ? AND status = 'Posted' AND qty > 0 ORDER BY date DESC, id DESC LIMIT 1").get(fg.item_id);
     if (!last || arr(last.fg_lines).filter(l => l.item_id && Number(l.qty) > 0).length > 1) continue;
     const k = fg.qty / last.qty;

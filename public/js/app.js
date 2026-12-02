@@ -334,6 +334,8 @@ async function start() {
   else route();
 }
 
+// the 👁 on the login screen shows the password while typing (and hides it again)
+$('pw-eye')?.addEventListener('click', () => { const i = $('login-form').password; const show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('pw-eye').textContent = show ? '🙈' : '👁'; $('pw-eye').setAttribute('aria-label', show ? 'Hide password' : 'Show password'); i.focus(); });
 $('login-form').addEventListener('submit', async e => {
   e.preventDefault();
   const fd = new FormData(e.target);
@@ -364,6 +366,25 @@ $('global-search').addEventListener('submit', e => {
   if (q) location.hash = `#/search/${encodeURIComponent(q)}`;
 });
 window.addEventListener('hashchange', () => state.user && route());
+// The app and browser tabs stay open for days: when the person comes back after a while (or every 10 min), a new
+// version of the CRM reloads the page; otherwise the screen fetches its data again. Never while someone is typing.
+let runningVersion = null, hiddenAt = 0;
+const typing = () => { const a = document.activeElement; return !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable) || !!document.querySelector('.modal-back'); };
+async function checkVersion(back) {
+  if (!state.user) return;
+  try {
+    const { v } = await fetch('/api/version', { cache: 'no-store' }).then(r => r.json());
+    if (!runningVersion) runningVersion = v;
+    else if (v !== runningVersion && !typing()) { location.reload(); return; }
+    if (back && !typing() && !location.hash.startsWith('#/edit/') && !location.hash.startsWith('#/meetings/')) route();
+  } catch { /* offline: try again later */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > 60e3) checkVersion(true);
+});
+setInterval(() => document.visibilityState === 'visible' && checkVersion(false), 10 * 60e3);
+setTimeout(() => checkVersion(false), 5000);
 window.addEventListener('logged-out', () => { state.user = null; $('app').classList.add('hidden'); $('login').classList.remove('hidden'); });
 window.addEventListener('approvals-changed', refreshPending);
 $('login-lang').textContent = $('btn-lang').textContent;

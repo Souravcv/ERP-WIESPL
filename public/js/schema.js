@@ -933,7 +933,7 @@ export const ENTITIES = {
       { key: 'product_id', label: 'Catalog product', type: 'ref', ref: 'products', hint: 'The quotation product this list is for: a work order made from a quotation uses this list for that product automatically' },
       { key: 'boq_section', label: 'BOQ section', type: 'text', hint: 'Section heading in the bill of material, e.g. MODULAR WALL / CEILING PANEL, PLENUM, CONTROL PANEL (blank = the work-order section)' },
       { key: 'per_uom', label: 'Quantities are per 1', type: 'text', default: 'Nos', suggest: ['Nos', 'Set', 'Sq. Ft', 'Sq. Mtr', 'RFt', 'Mtr', 'Lot'], hint: 'Unit of the work-order line, e.g. 1 Nos door or 1 Sq. Ft of panel' },
-      { key: 'makes_item_id', label: 'Sub-assembly: makes store item', type: 'ref', ref: 'items', hint: 'Set this when the list is the build list of something made in-house (e.g. 32" surgeon control panel). Wherever that item appears in a BOQ, these parts are added for the making department' },
+      { key: 'makes_item_id', label: 'Recipe of (finished good / small part made in-house)', type: 'ref', ref: 'items', hint: 'Set this when the list is the build list of something made in-house (e.g. 32" surgeon control panel). Wherever that item appears in a BOQ, these parts are added for the making department' },
       { key: 'match_words', label: 'Match words', type: 'text', span: 2, hint: 'Comma-separated words found in work-order descriptions, e.g. sliding door, hermetic. Used to pick this list automatically' },
       { key: 'active', label: 'Active', type: 'yn', default: 'Yes' },
       { key: 'lines', label: 'Components', type: 'lines', span: 2, itemRef: true, amounts: false, hint: 'Per unit = qty for 1 unit of the work-order line (× its qty). Per job = fixed qty once per BOQ (rivets, silicone, tools …). Pick the store item where there is one, so stock can be checked and reserved', columns: [
@@ -1233,9 +1233,9 @@ export const ENTITIES = {
       { key: 'contact_no', label: 'Contact No', type: 'tel' },
       { key: 'amc_id', label: 'AMC / Warranty', type: 'ref', ref: 'amc_contracts' },
       { key: 'project_id', label: 'Project', type: 'ref', ref: 'projects' },
-      { key: 'category', label: 'Category', type: 'select', options: ['Breakdown', 'Preventive Maintenance', 'Warranty', 'AMC Visit', 'Validation', 'Installation Support', 'Other'], default: 'Breakdown' },
+      { key: 'category', label: 'Category', type: 'select', options: ['Breakdown', 'AMC Preventive Maintenance', 'Warranty Preventive Maintenance', 'Preventive Maintenance', 'Warranty', 'AMC Visit', 'Validation', 'Installation Support', 'Other'], default: 'Breakdown' },
       { key: 'priority', label: 'Priority', type: 'select', options: ['Low', 'Medium', 'High', 'Critical'], default: 'Medium' },
-      { key: 'equipment', label: 'Instrument Name', type: 'text', suggest: ['ODU', 'AHU', 'AHU Control Panel', 'PLC', 'LAF System', 'Surgeon Control Panel', 'Door', 'Sky Light', 'VMR', 'VFD', 'Motor', 'Pendant', 'MGPS', 'Pass Box', 'Other'] },
+      { key: 'equipment', label: 'Instrument Name', type: 'text', suggest: ['ODU', 'AHU', 'AHU Control Panel', 'PLC', 'LAF System', 'Surgeon Control Panel', 'Door', 'Sky Light', 'Regular Light', 'X-ray Viewer', 'Scrub Station', 'VMR', 'VFD', 'Motor', 'Pendant', 'MGPS', 'Pass Box', 'Other'] },
       { key: 'under_warranty', label: 'Under Warranty / AMC', type: 'yn', hidden: true },
       { key: 'cover', label: 'Cover', type: 'select', options: SERVICE_COVERS, hint: 'Filled from the AMC / warranty register by the complaint date; out of warranty or AMC breakdowns used up = chargeable' },
       { key: 'ot', label: 'OT / Room', type: 'text', hint: 'Which OT of the system (as in the AMC register)' },
@@ -2414,7 +2414,7 @@ export const ENTITIES = {
       { key: 'bom_id', label: 'Against BOQ', type: 'ref', ref: 'boms' },
       { key: 'made_by', label: 'Made By / Supervisor', type: 'person', default: 'me' },
       { key: 'lines', label: 'Raw Material Used (from production stock)', type: 'lines', span: 2, itemRef: true, amounts: false,
-        hint: 'Blank = the same material per piece as the last entry of this finished good', columns: [
+        hint: 'Leave blank: filled from the item\'s recipe (the Material List that makes it, × qty made), else the same material per piece as its last entry', columns: [
           { key: 'description', label: 'Material', type: 'text', width: 260 },
           { key: 'qty', label: 'Qty Used', type: 'number', width: 90 },
           { key: 'uom', label: 'UOM', type: 'text', width: 70 },

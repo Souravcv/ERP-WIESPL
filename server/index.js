@@ -137,7 +137,7 @@ api.use(authenticate);
 
 // Least-access roles (shop floor, site): only what is listed here and the modules their role is given; every other route
 // is refused, also routes added later. /:entity/options: only for fields of the modules they see (their forms need the lists).
-const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'performance', 'hr', 'logout', 'ai']);
+const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'performance', 'hr', 'logout', 'ai', 'version']);
 // The pick lists a role's forms need: the modules it sees and every module their fields point to (labels only).
 const pickable = (entity, role) => canView(entity, role) || Object.entries(ENTITIES).some(([k, e]) => canView(k, role)
   && e.fields.some(f => f.ref === entity || (f.itemRef && entity === 'items') || (f.columns || []).some(c => c.ref === entity)));
@@ -240,6 +240,9 @@ api.use((req, res, next) => {
   next();
 });
 
+// the running version (changes on every update): the screens reload themselves when it changes
+const RUNNING = new Date().toISOString();
+api.get('/version', (req, res) => res.json({ v: RUNNING }));
 api.get('/me', wrap(req => {
   const r = roles.listRoles().find(x => x.name === req.user.role);
   // the company's settings (terms, bank details ...) are not for the least-access roles
