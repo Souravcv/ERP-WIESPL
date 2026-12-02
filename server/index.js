@@ -973,6 +973,7 @@ api.post('/invoices/:id/sent', wrap(req => svc.markInvoiceSent(req.params.id, re
 api.post('/costing_sheets/:id/to-quotation', wrap(req => svc.costingToQuotation(req.params.id, req.body?.quotation_id, req.user)));
 api.post('/costing_sheets/:id/proforma', wrap(req => svc.costingPI(req.params.id, req.user)));
 api.get('/costing_sheets/:id/selling', wrap(req => { if (!canView('costing_sheets', req.user.role)) throw new HttpError(403, 'No access'); return svc.sellingLines(getRow('costing_sheets', req.params.id)); }));
+api.get('/service/analysis', wrap(req => svc.serviceAnalysis(req.user)));
 api.get('/dashboard/service', wrap(req => { if (!canView('service_tickets', req.user.role)) throw new HttpError(403, 'No access to service'); return svc.serviceDashboard(); }));
 api.post('/service/import/amc', need('amc_contracts'), express.raw({ type: () => true, limit: '20mb' }), wrap(req => svc.importAmc(req.body, req.user)));
 

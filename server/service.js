@@ -4,6 +4,8 @@ import ExcelJS from 'exceljs';
 import { db, tx, audit, getSettings } from './db.js';
 import { getRow, insertRow, updateRow, listRows, HttpError } from './crud.js';
 import { canWrite, canView } from '../public/js/schema.js';
+import { partOf, problemsOf, peopleReader } from '../public/js/servicestats.js';
+import { siteKey } from './clientimport.js';
 import { submitMR } from './storeflow.js';
 import { stockEntry } from './stock.js';
 import { placeDetail } from './deptstore.js';
@@ -126,13 +128,30 @@ export function costingPI(id, user) {
 }
 
 // ---------------------------------------------------------------- service dashboard
+// Every complaint in short, with its site, part, problems and engineers: public/js/servicestats.js makes the figures.
+export function serviceAnalysis(user) {
+  if (!canView('service_tickets', user.role)) throw new HttpError(403, 'No access to service');
+  const who = peopleReader(db.prepare('SELECT name FROM employees').all().map(e => e.name)), names = new Map();
+  const list = db.prepare(`SELECT t.id, t.ticket_no no, t.date, t.hospital, t.city, t.equipment, t.complaint, t.assigned_to, t.status, t.closed_date, t.customer_id, c.name client, c.place FROM service_tickets t
+    LEFT JOIN customers c ON c.id = t.customer_id WHERE COALESCE(t.date, '') <> '' ORDER BY t.date, t.id`).all();
+  // one name per site: the customer, else the spelling written most often
+  for (const t of list) {
+    t.key = t.client ? `c${t.customer_id}` : siteKey(t.hospital, t.city);
+    const n = t.client ? (t.place && !t.client.toLowerCase().includes(t.place.toLowerCase()) ? `${t.client}, ${t.place}` : t.client).trim() : [t.hospital, t.city].filter(Boolean).join(', ').trim() || 'Not written';
+    const m = names.get(t.key) || names.set(t.key, new Map()).get(t.key);
+    m.set(n, (m.get(n) || 0) + 1);
+  }
+  const best = new Map([...names].map(([k, m]) => [k, [...m].sort((a, b) => b[1] - a[1])[0][0]]));
+  return { today: today(), rows: list.map(t => {
+    const open = !['Closed', 'Resolved'].includes(t.status);
+    return { id: t.id, no: t.no, date: t.date, site: best.get(t.key), equipment: t.equipment, part: partOf(t.equipment, t.complaint), problems: problemsOf(t.complaint), who: who(t.assigned_to),
+      text: String(t.complaint || '').replace(/\s+/g, ' ').slice(0, 160), status: t.status, open, closed: open ? null : t.closed_date || null };
+  }) };
+}
 export function serviceDashboard() {
   const t = today(), monthEnd = (() => { const d = new Date(t + 'T00:00:00'); d.setMonth(d.getMonth() + 1, 0); return d.toLocaleString('sv-SE').slice(0, 10); })(), in60 = addDays(t, 60);
   const tickets = listRows('service_tickets', { limit: 20000 });
   const open = tickets.filter(x => !['Closed', 'Resolved'].includes(x.status));
-  const closed = tickets.filter(x => ['Closed', 'Resolved'].includes(x.status) && x.closed_date);
-  const since30 = addDays(t, -30);
-  const group = (rows, key) => Object.entries(rows.reduce((m, r) => { const k = r[key] || '—'; m[k] = (m[k] || 0) + 1; return m; }, {})).map(([k, n]) => ({ key: k, n })).sort((a, b) => b.n - a.n);
   const amc = listRows('amc_contracts', { limit: 20000 });
   const visits = [];
   // Visits of a current cover only (old periods in the register are history), in the AMC period.
@@ -142,11 +161,7 @@ export function serviceDashboard() {
   return {
     today: t,
     complaints: {
-      open: open.length, waiting_parts: open.filter(x => x.status === 'Waiting for Parts').length, over7: open.filter(x => x.days_open > 7).length,
-      new30: tickets.filter(x => x.date >= since30).length, closed30: closed.filter(x => x.closed_date >= since30).length,
-      avg_days: closed.length ? r2(closed.reduce((s, x) => s + (x.days_open || 0), 0) / closed.length) : 0,
-      by_person: group(open, 'assigned_to'), by_instrument: group(tickets.filter(x => x.date >= fy0), 'equipment').slice(0, 10),
-      oldest: open.sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(0, 15).map(x => ({ id: x.id, no: x.ticket_no, date: x.date, hospital: x.hospital, equipment: x.equipment, complaint: x.complaint, assigned_to: x.assigned_to, status: x.status, days: x.days_open })),
+      open: open.length, waiting_parts: open.filter(x => x.status === 'Waiting for Parts').length,
     },
     amc: {
       active: amc.filter(a => ['AMC Active', 'Renewal Due'].includes(a.cover_status)).length, warranty: amc.filter(a => a.cover_status === 'In Warranty').length,

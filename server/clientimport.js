@@ -70,6 +70,9 @@ export function clientMatcher(customers = db.prepare('SELECT id, name, place, co
   };
 }
 
+// The same site for complaints without a customer: "Apulki Hospital, Pune" = "Apulaki Hospital, Baner".
+export const siteKey = (hospital, place) => { const c = core(without(hospital, place)); return `${sound(c).length >= 3 ? sound(c) : c}|${region(place) || city(place)}`; };
+
 // The row with the most of the wanted headings, as { heading key: column }.
 function columns(ws, want, need) {
   for (let r = 1; r <= Math.min(12, ws.rowCount); r++) {
