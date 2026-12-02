@@ -18,6 +18,7 @@ export async function businessView(root, fyArg) {
 
   const head = h('div.page-head', h('h1', '💹 Business results (MD)'),
     h('div.actions',
+      h('a.btn.primary', { href: '#/business/weekly' }, '🗓️ Weekly summary'),
       h('a.btn', { href: `#/business/${o.fy - 1}` }, '‹ FY ' + `${o.fy - 1}-${String(o.fy).slice(2)}`),
       h('strong', { style: { padding: '0 8px' } }, `FY ${o.fy_label}`),
       h('a.btn', { href: `#/business/${o.fy + 1}` }, `FY ${o.fy + 1}-${String(o.fy + 2).slice(2)} ›`)));

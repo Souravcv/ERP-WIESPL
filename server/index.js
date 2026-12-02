@@ -62,6 +62,7 @@ import * as pofollow from './pofollow.js';
 import * as news from './news.js';
 import * as loginlog from './loginlog.js';
 import * as business from './business.js';
+import * as mdweekly from './mdweekly.js';
 const { draftRow } = sf;
 import { exportEntity, importEnquiries } from './excel.js';
 import { ENTITIES, canWrite, canView, canDelete, hasFunction, STOCK_SQL, WORKER_ROLES, MOVE_TYPES, isStockValueField, isStoreStockField, COST_ENTITIES, isCostKey } from '../public/js/schema.js';
@@ -1006,6 +1007,12 @@ const needBusiness = req => { if (!hasFunction(req.user.role, 'see_business')) t
 api.get('/business/overview', wrap(req => { needBusiness(req); return business.overview({ fy: req.query.fy }); }));
 api.get('/business/projects', wrap(req => { needBusiness(req); return business.projects({ all: req.query.all === '1' }); }));
 api.get('/business/unlinked', wrap(req => { needBusiness(req); return business.unlinked(); }));
+// the MD's weekly summary; who it is emailed to is for the MD and admin only
+const needWeeklyMail = req => { needBusiness(req); if (!mdweekly.mayMail(req.user)) throw new HttpError(403, 'Only the MD or an admin sets the weekly email'); };
+api.get('/business/weekly', wrap(req => { needBusiness(req); return mdweekly.view(String(req.query.week || ''), req.user); }));
+api.post('/business/weekly/refresh', wrap(req => { needBusiness(req); return mdweekly.refresh(req.user); }));
+api.put('/business/weekly/mail', wrap(req => { needWeeklyMail(req); return mdweekly.setMail(req.body, req.user); }));
+api.post('/business/weekly/send', wrap(req => { needWeeklyMail(req); return mdweekly.sendNow(req.body, req.user); }));
 api.post('/business/link', wrap(req => { needBusiness(req); if (!canWrite('stock_moves', req.user.role) && !canWrite('projects', req.user.role)) throw new HttpError(403, 'You cannot change store issues or projects'); return business.link(req.body, req.user); }));
 api.get('/dashboard/accounts', wrap(req => { if (!canView('invoices', req.user.role) && !hasFunction(req.user.role, 'po_commercial')) throw new HttpError(403, 'No access to accounts'); return stock.accountsDashboard(); }));
 api.post('/products/import-boq', need('products'), express.raw({ type: () => true, limit: '30mb' }), wrap(req => importer.importProductBoq(req.body, req.query.set, req.user)));
@@ -1513,6 +1520,11 @@ setInterval(() => {
   try { if (new Date().getHours() >= 9) svc.dailyService(); } catch (e) { console.error('service reminders', e.message); }
   try { if (new Date().getHours() >= 10) news.dailyNews(); } catch (e) { console.error('news pop-up', e.message); }
 }, 60 * 60 * 1000);
+
+// The MD's weekly summary: every Monday after 9, or at the first check after that.
+const weekly = () => { if (new Date().getHours() >= 9) mdweekly.weeklyTick().catch(e => console.error('weekly summary', e.message)); };
+setTimeout(weekly, 2 * 60 * 1000);
+setInterval(weekly, 60 * 60 * 1000);
 
 news.migrateNews();
 wf.migratePoSteps();

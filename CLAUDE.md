@@ -81,6 +81,8 @@ memory do not move between computers).
   a project on every stock-entry line; Project Store per project `server/projectstore.js` · `views/projectstore.js` (#/project-store/<id>);
   production entries with several finished goods (`fg_lines`, item no. + project each); PO approval Purchase → Commercial → GM, the GM may add one
   "Extra approval" (named person + remarks, `EXTRA_STAGE`). Menus: Sales and Projects apart; Delivery Challans in Store; Dispatch Plans in Purchase.
+- MD view (Dec 2026): Business results `server/business.js` · `views/business.js` (#/business). Weekly summary `server/mdweekly.js` · `views/mdweekly.js` (#/business/weekly):
+  made on Mondays after 9 for the week before, kept in table `md_weekly`, pop-up to `see_business`, email to setting `web_md_weekly_to` when the mail server is set.
 - Roles: heads (md, chief_engineer, finance_head, design_head, qc_head, project_head, sales_head, marketing) in `public/js/schema.js`.
 
 ## Working rules

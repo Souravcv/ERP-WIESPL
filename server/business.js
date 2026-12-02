@@ -15,9 +15,9 @@ import { stockSummary } from './stock.js';
 const r0 = n => Math.round(Number(n) || 0);
 const today = () => new Date().toLocaleString('sv-SE').slice(0, 10);
 const MONTHS = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
-const LIVE_TAX = "type = 'Tax Invoice' AND status NOT IN ('Draft', 'Cancelled')";
-const CN_OK = "status = 'Approved'";
-const MOVE_COST = "CASE WHEN m.type IN ('OUTWARD', 'TRANSFER') THEN 1 WHEN m.type = 'RETURN' THEN -1 ELSE 0 END * m.qty * COALESCE(m.rate, i.rate, 0)";
+export const LIVE_TAX = "type = 'Tax Invoice' AND status NOT IN ('Draft', 'Cancelled')";
+export const CN_OK = "status = 'Approved'";
+export const MOVE_COST = "CASE WHEN m.type IN ('OUTWARD', 'TRANSFER') THEN 1 WHEN m.type = 'RETURN' THEN -1 ELSE 0 END * m.qty * COALESCE(m.rate, i.rate, 0)";
 
 // The financial year starting in April of `start` (2026 → Apr 2026 – Mar 2027).
 export function fyRange(start) {

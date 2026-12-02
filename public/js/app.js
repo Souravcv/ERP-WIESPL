@@ -214,7 +214,7 @@ async function route() {
       case 'store-check': await storeCheckView(view); break;
       case 'tasks': await tasksView(view); refreshPending(); break;
       case 'project-analysis': await projectAnalysisView(view, a); break;
-      case 'business': { const { businessView } = await import('./views/business.js'); await businessView(view, a); break; }
+      case 'business': { if (a === 'weekly') { const m = await import('./views/mdweekly.js'); await m.weeklyView(view, b); break; } const { businessView } = await import('./views/business.js'); await businessView(view, a); break; }
       case 'materials': { const { materialsView } = await import('./views/materials.js'); await materialsView(view, a); break; }
       case 'project-store': { const { projectStoreView } = await import('./views/projectstore.js'); await projectStoreView(view, a); break; }
       case 'dept-stores': { const { deptStoresView } = await import('./views/deptstores.js'); await deptStoresView(view); break; }
