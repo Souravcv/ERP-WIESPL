@@ -2,6 +2,7 @@
 // money received against them with the TDS the customer deducted, advances on the order adjusted against its invoices,
 // retention held until its date, credit notes approved by the GM; ageing and the customer statement.
 import { db, tx, audit, getSettings } from './db.js';
+import { checkInvoice } from './accountsgate.js';
 import { getRow, listRows, insertRow, updateRow, HttpError } from './crud.js';
 import { hasFunction, canWrite } from '../public/js/schema.js';
 import { invoiceMoney } from './hooks.js';
@@ -71,7 +72,7 @@ export function invoiceFromSalesOrder(soId, body = {}, user) {
 }
 
 // ---------------------------------------------------------------- invoice actions
-export function issueInvoice(id, user) {
+export function issueInvoice(id, user, body = {}) {
   if (!canWrite('invoices', user.role)) throw new HttpError(403, 'No permission to issue invoices');
   const inv = getRow('invoices', id);
   if (inv.status !== 'Draft') throw new HttpError(400, `This invoice is already ${inv.status}`);
@@ -88,7 +89,8 @@ export function issueInvoice(id, user) {
       if (dup) throw new HttpError(409, `Milestone “${inv.milestone}” is already invoiced in ${dup.invoice_no}`);
     }
   }
-  const patch = { status: 'Issued', issued_by: `${user.name} (${stamp()})` };
+  const exception = checkInvoice(id, body, user); // everything the invoice depends on is done, or the GM's reason
+  const patch = { status: 'Issued', issued_by: `${user.name} (${stamp()})`, ...(exception ? { issue_exception: exception } : {}) };
   if (!inv.due_date) {
     const m = so && inv.milestone_no ? (so.milestones || [])[inv.milestone_no - 1] : null;
     const days = m && m.days !== '' && m.days != null ? Number(m.days) : (cust.credit_days ?? 30);
@@ -100,6 +102,7 @@ export function issueInvoice(id, user) {
   } else patch.retention_amount = null;
   return tx(() => {
     const out = updateRow('invoices', id, patch, user, { system: true });
+    if (exception) audit(user.name, 'invoices', inv.id, 'issued before everything was done', exception);
     audit(user.name, 'invoices', inv.id, 'issued', `${out.invoice_no} ${rs(out.total)}`);
     return out;
   });

@@ -1,5 +1,5 @@
 // Project budget & profit (one project) and the site expense form (phone). Server: server/projectcost.js
-import { h, api, toast, busy, modal, confirmBox, fmtDate, today, state } from '../ui.js';
+import { h, api, toast, busy, modal, confirmBox, fmtDate, today, state, download } from '../ui.js';
 import { inr } from '../calc.js';
 
 const rs = v => (v == null ? '—' : `${v < 0 ? '−' : ''}₹ ${inr(Math.abs(v), 0)}`);
@@ -9,7 +9,7 @@ const tone = v => (v < 0 ? { color: 'var(--bad)', fontWeight: 600 } : v > 0 ? { 
 export async function projectCostView(root, id) {
   const reload = () => projectCostView(root, id);
   const c = await api(`/project-cost/${id}`);
-  const rev = c.revenue;
+  const rev = c.revenue, bs = c.budget_state;
   const mark = c.complete ? '' : ' ⚠';
   const kpi = (label, value, sub, style) => h('div.kpi', h('div.label', label), h('div.value', { style: style || {} }, value), sub ? h('div.sub', sub) : null);
 
@@ -23,57 +23,82 @@ export async function projectCostView(root, id) {
     h('summary', { style: { fontWeight: 600, minHeight: '32px', cursor: 'pointer' } }, `⚠ Data incomplete: ${c.missing.length} missing`), h('p.muted', 'Cost and profit are only right when these are done.'),
     h('ul', { style: { paddingLeft: '20px' } }, c.missing.map(m => h('li', m.text, m.href ? [' ', h('a', { href: m.href }, 'Open ›')] : null))));
 
+  const g = c.gst, due = rev.invoiced_incl - rev.received;
   const kpis = h('div.kpis.tight',
-    kpi(`Profit so far${mark}`, c.profit == null ? 'No invoice yet' : rs(c.profit), 'before staff salary and office costs', c.profit == null ? { fontSize: '16px' } : tone(c.profit)),
-    kpi(`Margin${mark}`, c.margin_pct == null ? '—' : `${c.margin_pct}%`, 'of net sales'),
-    kpi('Budget', c.has_budget ? rs(c.budget) : 'Not entered', c.planned_profit != null ? `planned profit ${rs(c.planned_profit)}` : null),
-    kpi('Actual cost', rs(c.actual), 'without claimable GST'),
-    kpi(c.saving < 0 && c.has_budget ? 'Over budget' : 'Left in budget', c.has_budget ? rs(Math.abs(c.saving)) : '—', null, c.has_budget ? tone(c.saving) : null),
-    kpi('Order value', c.order_value ? rs(c.order_value) : 'Not entered', 'without GST'),
-    kpi('Sales billed', rs(rev.basic), 'tax invoices, without GST'),
-    kpi('Credit notes', rs(rev.credit_notes)),
-    kpi('Net sales', rs(rev.net), 'billed − credit notes'),
-    kpi('Ordered on POs', rs(c.committed), 'not in the cost'),
-    kpi('Received', rs(rev.received), 'incl. GST and TDS'),
-    kpi('Still to receive', rs(rev.invoiced_incl - rev.received), 'on issued invoices'),
-    kpi('GST claimable', rs(c.gst.itc), c.gst.blocked ? `not claimable ${rs(c.gst.blocked)}, in the cost` : 'on bills and expenses entered'),
-    kpi('GST to pay', rs(c.gst.net), 'indicative, not the return'));
+    kpi('Order amount', c.order_value ? rs(c.order_value) : 'Not entered', 'without GST'),
+    kpi('Estimated cost', c.has_budget ? rs(c.budget) : 'Not entered', bs ? (bs.status === 'Approved' ? `Rev ${bs.rev}, approved by ${bs.approved_by}` : `Rev ${bs.rev}, not approved`) : null),
+    kpi(`Actual cost${mark}`, rs(c.actual), `ordered on POs ${rs(c.committed)}`),
+    kpi('Estimated profit', rs(c.planned_profit)),
+    kpi(`Actual profit${mark}`, c.profit == null ? 'No invoice yet' : rs(c.profit), 'before staff salary and office costs', c.profit == null ? { fontSize: '16px' } : tone(c.profit)),
+    kpi('Estimated margin', c.planned_margin == null ? '—' : `${c.planned_margin}%`),
+    kpi(`Actual margin${mark}`, c.margin_pct == null ? '—' : `${c.margin_pct}%`, 'of net sales', c.margin_pct == null ? null : tone(c.margin_pct)),
+    kpi(c.has_budget && c.saving < 0 ? 'Budget excess' : 'Budget saving', c.has_budget ? rs(Math.abs(c.saving)) : '—', null, c.has_budget ? tone(c.saving) : null),
+    kpi('Total sales', rs(rev.net), rev.credit_notes ? `after credit notes ${rs(rev.credit_notes)}` : 'without GST'),
+    kpi('Total purchase', rs(c.purchase_total), 'bills entered, without GST'),
+    kpi('Site expenses', rs(c.expense_total), 'vouchers, without GST'),
+    kpi('Output GST', rs(g.output)),
+    kpi('Eligible ITC', rs(g.itc), g.blocked ? `ineligible ${rs(g.blocked)}` : null),
+    kpi(due < 0 ? 'Advance with us' : 'Outstanding receivable', rs(Math.abs(due)), `received ${rs(rev.received)}`));
 
-  const docs = list => (list.length ? h('div.table-wrap', h('table.data', { style: { fontSize: '13px' } }, h('tbody', list.map(d => h('tr',
-    h('td', h('a', { href: d.href }, `${d.kind} ${d.no || ''}`), h('div.muted', { style: { fontSize: '12px' } }, [fmtDate(d.date), d.what].filter(Boolean).join(' · '))),
-    h('td.num', rs(d.amount))))))) : h('p.muted', 'Nothing entered.'));
-  const open = new Set();
-  const body = h('tbody');
-  const draw = () => body.replaceChildren(...c.heads.flatMap(x => [
-    h('tr.clickable', { tabindex: 0, 'aria-expanded': String(open.has(x.head)), onclick: () => { open.has(x.head) ? open.delete(x.head) : open.add(x.head); draw(); }, onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); } },
-      h('td', `${open.has(x.head) ? '▾' : '▸'} ${x.head}`), h('td.num', c.has_budget ? inr(x.budget, 0) : '—'), h('td.num', inr(x.actual, 0)),
-      h('td.num', { style: c.has_budget ? tone(x.saving) : {} }, !c.has_budget ? '—' : signed(x.saving))),
-    open.has(x.head) ? h('tr', h('td', { colSpan: 4 }, docs(x.sources))) : null].filter(Boolean)));
+  const docs = list => (list.length ? h('div.table-wrap', h('table.data', { style: { fontSize: '13px' } }, h('tbody', list.map(x => h('tr',
+    h('td', h('a', { href: x.href }, `${x.kind} ${x.no || ''}`), h('div.muted', { style: { fontSize: '12px' } }, [fmtDate(x.date), x.what].filter(Boolean).join(' · '))),
+    h('td.num', rs(x.amount))))))) : h('p.muted', 'Nothing entered.'));
+  // estimated and actual: the groups; a group opens to its lines, a line to its documents
+  const open = new Set(), body = h('tbody');
+  const flip = k => () => { if (open.has(k)) open.delete(k); else open.add(k); draw(); };
+  const cellsOf = x => [h('td.num', c.has_budget ? inr(x.budget, 0) : '—'), h('td.num', inr(x.actual, 0)), h('td.num', { style: c.has_budget ? tone(x.saving) : {} }, !c.has_budget ? '—' : signed(x.saving))];
+  const line = (key, label, x, pad) => h('tr.clickable', { tabindex: 0, 'aria-expanded': String(open.has(key)), onclick: flip(key), onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); } },
+    h('td', { style: { paddingLeft: pad ? '18px' : null } }, `${open.has(key) ? '▾' : '▸'} ${label}`), cellsOf(x));
+  const headOf = k => c.heads.find(x => x.head === k);
+  const draw = () => body.replaceChildren(...c.groups.flatMap(gr => [line(gr.label, gr.label, gr),
+    ...(!open.has(gr.label) ? [] : gr.heads.length === 1 ? [h('tr', h('td', { colSpan: 4 }, docs(headOf(gr.heads[0]).sources)))]
+      : gr.heads.flatMap(k => [line(`${gr.label}/${k}`, k, headOf(k), true), open.has(`${gr.label}/${k}`) ? h('tr', h('td', { colSpan: 4 }, docs(headOf(k).sources))) : null]))].filter(Boolean)));
   draw();
-  const table = h('div.card', h('h2', 'Budget and actual cost (₹, without GST)'), h('p.muted', 'Tap a line to see its documents. Red = over budget.'),
-    h('div.table-wrap', h('table.data.budget-table', h('thead', h('tr', h('th', ''), h('th.num', 'Budget'), h('th.num', 'Actual'), h('th.num', 'Saving'))), body,
-      h('tfoot', h('tr', { style: { fontWeight: 600 } }, h('td', 'Total'), h('td.num', c.has_budget ? inr(c.budget, 0) : '—'), h('td.num', inr(c.actual, 0)),
-        h('td.num', { style: c.has_budget ? tone(c.saving) : {} }, !c.has_budget ? '—' : signed(c.saving)))))));
+  const bold = { style: { fontWeight: 600 } };
+  const table = h('div.card', h('h2', 'Estimated and actual (₹, without GST)'), h('p.muted', 'Tap a line to see its documents. Red = more than estimated.'),
+    h('div.table-wrap', h('table.data.budget-table', h('thead', h('tr', h('th', ''), h('th.num', 'Estimated'), h('th.num', 'Actual'), h('th.num', 'Saving'))), body,
+      h('tfoot', h('tr', bold, h('td', 'Total cost'), cellsOf(c)),
+        h('tr', h('td', 'Profit'), h('td.num', c.planned_profit == null ? '—' : signed(c.planned_profit)), h('td.num', c.profit == null ? '—' : signed(c.profit)), h('td.num', c.profit == null || c.planned_profit == null ? '—' : signed(c.profit - c.planned_profit))),
+        h('tr', h('td', 'Margin'), h('td.num', c.planned_margin == null ? '—' : `${c.planned_margin}%`), h('td.num', c.margin_pct == null ? '—' : `${c.margin_pct}%`), h('td.num', ''))))));
+
+  const row2 = (label, v, o = {}) => h('tr', o.bold ? bold : {}, h('td', label), h('td.num', { style: o.tone ? tone(v) : {} }, v == null ? '—' : signed(v)));
+  const pl = h('div.card', h('h2', `Profit & loss${mark}`), h('div.table-wrap', h('table.data', h('tbody', row2('Total basic sales', rev.basic), row2('(−) Credit notes', rev.credit_notes), row2('Net sales', rev.net, { bold: true }),
+    c.groups.map(x => row2(`(−) ${x.label}`, x.actual)), row2(c.profit != null && c.profit < 0 ? 'NET PROJECT LOSS' : 'NET PROJECT PROFIT', c.profit, { bold: true, tone: true }),
+    h('tr', h('td', 'Margin = net profit ÷ net sales'), h('td.num', c.margin_pct == null ? '—' : `${c.margin_pct}%`))))), c.profit == null ? h('p.muted', 'Profit shows after the first tax invoice is issued.') : null);
+  const gstCard = h('div.card', h('h2', 'GST and ITC'), h('div.table-wrap', h('table.data.budget-table', h('thead', h('tr', ['', 'IGST', 'CGST', 'SGST', 'Total'].map((x, i) => h(i ? 'th.num' : 'th', x)))),
+    h('tbody', h('tr', h('td', 'Output GST'), [g.igst, g.cgst, g.sgst, g.output].map(x => h('td.num', inr(x, 0)))), h('tr', h('td', 'Input GST'), [g.in_igst, g.in_cgst, g.in_sgst, g.input].map(x => h('td.num', inr(x, 0)))),
+      [['Eligible ITC', g.itc], ['Ineligible ITC (in the cost)', g.blocked], [g.credit ? 'GST credit balance' : 'Net GST payable', g.credit || g.payable]].map(([l, x], i) => h('tr', i === 2 ? bold : {}, h('td', { colSpan: 4 }, l), h('td.num', inr(x, 0))))))),
+    h('p.muted', 'Only to follow the project; not the GST return.'));
+  const list = (title, heads, rows, empty) => h('details.card.cost-print', h('summary', { style: { fontWeight: 600, cursor: 'pointer', minHeight: '32px' } }, `${title} (${rows.length})`),
+    rows.length ? h('div.table-wrap', h('table.data', { style: { fontSize: '13px' } }, h('thead', h('tr', heads.map((x, i) => h(i > 1 ? 'th.num' : 'th', x)))), h('tbody', rows))) : h('p.muted', empty));
+  const n = x => h('td.num', inr(x, 0));
+  const sales = list('Sales invoices', ['Invoice', 'Client', 'Basic', 'CGST', 'SGST', 'IGST', 'Total', 'Credit', 'Net'], rev.rows.map(x => h('tr', h('td', h('a', { href: x.href }, x.no), h('div.muted', fmtDate(x.date))), h('td', x.customer), n(x.basic), n(x.cgst), n(x.sgst), n(x.igst), n(x.total), n(x.credit), n(x.net))), 'No tax invoice issued.');
+  const buys = list('Purchase bills', ['Bill', 'Supplier, material', 'Basic', 'CGST', 'SGST', 'IGST', 'ITC', 'Ineligible', 'Return', 'Net'], c.purchases.map(x => h('tr', h('td', h('a', { href: x.href }, x.no), h('div.muted', fmtDate(x.date))), h('td', x.vendor, h('div.muted', { style: { fontSize: '12px' } }, `${x.what} · ${x.how}`)), n(x.basic), n(x.cgst), n(x.sgst), n(x.igst), n(x.itc), n(x.blocked), n(x.returned), n(x.net))), 'No vendor bill entered for this project.');
+  const exps = list('Site expenses', ['Voucher', 'For, paid to', 'Basic', 'GST', 'Total'], c.expenses.map(x => h('tr', h('td', h('a', { href: x.href }, x.no), h('div.muted', fmtDate(x.date))), h('td', `${x.type} – ${x.vendor}`, h('div.muted', { style: { fontSize: '12px' } }, `by ${x.by}${x.approved ? `, approved ${x.approved}` : ''}${x.bill ? '' : ' · no bill photo'}`)), n(x.basic), n(x.gst), n(x.total))), 'No approved expense.');
 
   root.replaceChildren(...[
     h('div.page-head', h('h1', `💹 ${c.project.name}`), h('div.actions', h('button.btn.primary', { onclick: () => budgetDialog(c, reload) }, c.has_budget ? '✏️ Change budget' : '➕ Enter budget'),
-      h('a.btn', { href: `#/project-analysis/${id}` }, '📈 Purchases'), h('a.btn', { href: `#/view/projects/${id}` }, 'Project'))),
-    h('p.muted', [c.project.no, c.project.customer, c.project.stage].filter(Boolean).join(' · ')),
-    banner, missing, kpis, table, h('div.card', h('h2', 'Sales documents'), docs(rev.sources)),
+      bs && bs.status !== 'Approved' && c.may_approve ? h('button.btn.good', { onclick: busy(async () => { if (!(await confirmBox(`Approve the budget of ${rs(c.budget)}? After this it changes only with a reason.`, 'Approve'))) return; await api(`/project-cost/${id}/approve`, { method: 'POST' }); toast('Budget approved'); reload(); }) }, '✔ Approve budget') : null,
+      h('button.btn', { onclick: () => download(`/api/project-cost/${id}/excel`) }, '⬇ Excel'), h('button.btn', { onclick: () => { root.querySelectorAll('details').forEach(x => { x.open = true; }); window.print(); } }, '🖨 PDF'),
+      h('a.btn', { href: '#/project-cost' }, 'All projects'), h('a.btn', { href: `#/view/projects/${id}` }, 'Project'))),
+    h('p.muted', [c.project.no, c.project.customer, c.project.site, c.project.progress, c.project.start && `started ${fmtDate(c.project.start)}`, c.project.completed ? `completed ${fmtDate(c.project.completed)}` : c.project.target && `due ${fmtDate(c.project.target)}`].filter(Boolean).join(' · ')),
+    banner, c.alerts?.length ? h('div.card', { style: { borderLeft: '4px solid var(--bad)' } }, c.alerts.map(x => h('p', { style: { color: 'var(--bad)', fontWeight: 600, margin: '4px 0' } }, `⚠ ${x}`))) : null,
+    missing, kpis, table, pl, gstCard, sales, buys, exps,
   ].filter(Boolean));
 }
 
 async function budgetDialog(c, reload) {
   const start = c.has_budget ? Object.fromEntries(c.heads.map(x => [x.head, x.budget])) : c.from_order || {};
-  const total = h('strong');
-  const inputs = c.heads.map(x => [x.head, h('input', { type: 'number', min: 0, step: '1', inputmode: 'numeric', value: start[x.head] || '', oninput: () => sum() })]);
-  const sum = () => { const t = inputs.reduce((s, [, i]) => s + (Number(i.value) || 0), 0); total.textContent = `Total ${rs(t)}${c.order_value ? ` · planned profit ${rs(c.order_value - t)}` : ''}`; };
+  const total = h('strong'), approved = c.budget_state?.status === 'Approved', why = h('input', { placeholder: 'e.g. steel price went up' });
+  const field = v => h('input', { type: 'number', min: 0, step: '1', inputmode: 'numeric', value: v || '', oninput: () => sum() });
+  const sales = field(c.est_sales), inputs = c.heads.filter(x => x.head !== 'GST not claimable').map(x => [x.head, field(start[x.head])]);
+  const sum = () => { const t = inputs.reduce((s, [, i]) => s + (Number(i.value) || 0), 0), s = Number(sales.value) || 0; total.textContent = `Total cost ${rs(t)}${s ? ` · profit ${rs(s - t)} · margin ${(Math.round((s - t) / s * 1e4) / 100)}%` : ''}`; };
   sum();
-  const ok = await modal('Budget (₹, without GST)', h('div.grid', !c.has_budget && c.from_order ? h('p.muted', 'Filled from the order acceptance. Change what is different.') : null,
-    ...inputs.map(([k, i]) => h('label', k, i)), total), [{ label: 'Cancel', value: false }, { label: 'Save budget', cls: 'primary', value: true }]);
+  const ok = await modal('Budget (₹, without GST)', h('div.grid', !c.has_budget && c.from_order ? h('p.muted', 'Filled from the order acceptance. Change what is different.') : h('p.muted', 'Fill what applies; leave the rest empty.'),
+    approved ? h('label', 'Reason for changing the approved budget *', why) : null, h('label', 'Sales value', sales), h('div.form-grid', inputs.map(([k, i]) => h('label', k, i))), total), [{ label: 'Cancel', value: false }, { label: 'Save budget', cls: 'primary', value: true }]);
   if (!ok) return;
   try {
-    await api(`/project-cost/${c.project.id}/budget`, { method: 'PUT', body: { heads: Object.fromEntries(inputs.map(([k, i]) => [k, Number(i.value) || 0])) } });
+    await api(`/project-cost/${c.project.id}/budget`, { method: 'PUT', body: { reason: why.value, heads: { Sales: Number(sales.value) || 0, ...Object.fromEntries(inputs.map(([k, i]) => [k, Number(i.value) || 0])) } } });
     toast('Budget saved'); reload();
   } catch (e) { toast(e.message, true); }
 }
@@ -98,8 +123,8 @@ export async function siteExpenseView(root) {
   const amount = h('input', { type: 'number', min: 1, step: '0.01', inputmode: 'decimal', required: true, style: { fontSize: '22px' } });
   const payee = h('input', { required: true, maxLength: 120, placeholder: 'shop, driver, labour name' });
   const what = h('input', { maxLength: 500, placeholder: 'optional' });
-  const date = h('input', { type: 'date', value: today(), max: today() });
-  const dateBox = h('details', h('summary', 'Paid today. Another day?'), date);
+  const date = h('input', { type: 'date', value: today(), max: today() }), gst = h('input', { type: 'number', min: 0, step: '0.01', inputmode: 'decimal', placeholder: 'if it is on the bill' });
+  const dateBox = h('details', h('summary', { style: { minHeight: '36px' } }, 'Another day, or GST on the bill?'), h('label', 'Paid on', date), h('label', 'GST in the amount (₹)', gst));
   const shot = h('img', { alt: 'Bill photo', style: { display: 'none', maxWidth: '100%', maxHeight: '220px', borderRadius: '8px' } });
   const cam = h('input', { type: 'file', accept: 'image/*', capture: 'environment', style: { display: 'none' }, onchange: async () => {
     const f = cam.files[0]; cam.value = '';
@@ -110,7 +135,7 @@ export async function siteExpenseView(root) {
   const form = h('form.card', { style: { maxWidth: '520px', display: 'grid', gap: '12px' }, onsubmit: busy(async e => {
     e.preventDefault();
     if (!photo && !(await confirmBox('Send without a bill photo? Accounts will see that it is missing.', 'Send without photo'))) return;
-    const x = await api('/site-expenses', { method: 'POST', body: { project_id: Number(project.value), category: category.value, amount: Number(amount.value), payee: payee.value, description: what.value, date: date.value, photo } });
+    const x = await api('/site-expenses', { method: 'POST', body: { project_id: Number(project.value), category: category.value, amount: Number(amount.value), payee: payee.value, description: what.value, date: date.value, gst_amount: gst.value, photo } });
     last(project.value); toast(`${x.voucher_no} sent to Accounts`); await siteExpenseView(root);
   }) },
   h('label', 'Project', project), h('label', 'Amount paid (₹)', amount), h('label', 'For', category), h('label', 'Paid to', payee), h('label', 'Note', what),

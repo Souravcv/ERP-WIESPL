@@ -1025,7 +1025,7 @@ function actionsFor(entity, row, reload, ctx = {}) {
         } catch (e) {
           if (!/Not enough stock|More than the work order/.test(e.message) || !hasFunction(state.user.role, 'allow_negative')) throw e;
           if (!(await modal('Please check', h('pre', { style: { whiteSpace: 'pre-wrap' } }, e.message), [{ label: 'Cancel', value: false }, { label: 'Dispatch anyway', cls: 'danger solid', value: true }]))) return;
-          await post(`/challans/${id}/dispatch`, { allowNegative: true, force: true, allowReserved: true });
+          if ((await reservedRetry(b => post(`/challans/${id}/dispatch`, { allowNegative: true, force: true, allowReserved: true, ...b }))) === null) return;
         }
         toast('Dispatched');
         reload();
@@ -1204,6 +1204,15 @@ function actionsFor(entity, row, reload, ctx = {}) {
         // Credit limit: a warning only, the invoice can still be issued.
         const cr = tax && r.customer_id ? await api(`/receivables/credit/${r.customer_id}`).catch(() => null) : null;
         const after = cr ? cr.outstanding + (Number(r.total) || 0) : 0;
+        let reason = null;
+        const ready = tax ? await api(`/invoices/${id}/ready`) : { ok: true };
+        if (!ready.ok) {
+          const boss = hasFunction(role, 'pay_final'), why = h('textarea', { rows: 2 });
+          reason = await modal('Not ready to issue', h('div.grid', h('ul', { style: { listStyle: 'none', padding: 0 } }, ready.checks.map(c => h('li', { style: { padding: '4px 0', color: c.ok ? '' : 'var(--bad)' } }, `${c.ok ? '✅' : '❌'} ${c.text} `, c.href ? h('a', { href: c.href, target: '_blank' }, 'Open ›') : null))),
+            boss ? h('label', 'Issue it anyway: the reason (kept on the invoice)', why) : h('p.muted', 'Finish these first. The GM can allow it with a reason.')),
+          boss ? [{ label: 'Close', value: null }, { label: 'Allow with this reason', cls: 'danger', action: () => { if (!why.value.trim()) throw new Error('Write the reason'); return why.value.trim(); } }] : [{ label: 'OK', value: null }]);
+          if (!reason) return;
+        }
         const ok = await modal(`Issue this ${tax ? 'tax invoice' : 'proforma'}?`, h('div.grid',
           h('p', `₹ ${inr(r.total)} to ${r.customer_id_label || ''}, dated ${fmtDate(r.date)}.`),
           cr?.credit_limit && after >= cr.credit_limit * 0.8 ? h('p', { style: { color: after > cr.credit_limit ? 'var(--bad)' : 'var(--warn)', fontWeight: 600 } },
@@ -1211,7 +1220,7 @@ function actionsFor(entity, row, reload, ctx = {}) {
           tax ? h('p.muted', `It gets the next invoice number and is locked: after this it is corrected only by a credit note.${Number(r.retention_pct) > 0 ? ` Retention ${r.retention_pct}% (₹ ${inr(r.total * r.retention_pct / 100)}) is held until the retention date.` : ''}`) : h('p.muted', 'Money received against it is recorded as an advance on the sales order.')),
           [{ label: 'Cancel', value: false }, { label: '✔ Issue', cls: 'primary', value: true }]);
         if (!ok) return;
-        const out = await post(`/invoices/${id}/issue`); toast(`Issued ${out.invoice_no}`); reload();
+        const out = await post(`/invoices/${id}/issue`, { reason }); toast(`Issued ${out.invoice_no}`); reload();
       }) }, '✔ Issue invoice'));
       if (can('payments') && !['Draft', 'Cancelled', 'Paid'].includes(st) && row.balance > 0.5) {
         A.push(h('button.btn.good', { onclick: () => newRecord('payments', tax ? { kind: 'Against invoice', invoice_id: id, customer_id: row.customer_id, amount: round2(row.due_now > 0.5 ? row.due_now : row.balance) }

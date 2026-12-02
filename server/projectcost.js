@@ -9,7 +9,7 @@
 // Money is added in whole paise; each document line is rounded to a paisa once.
 import { db, audit, getSettings, setSettings, tx } from './db.js';
 import { HttpError, getRow, insertRow, updateRow } from './crud.js';
-import { hasFunction, canView, COST_HEADS, EXPENSE_HEAD, SITE_EXPENSE_CATEGORIES } from '../public/js/schema.js';
+import { hasFunction, canView, COST_HEADS, COST_GROUPS, BLOCKED_HEAD, EXPENSE_HEAD, SITE_EXPENSE_CATEGORIES } from '../public/js/schema.js';
 import { LIVE_TAX, unlinked } from './business.js';
 import { saveAttachment } from './roles.js';
 import * as pay from './payments.js';
@@ -25,7 +25,11 @@ export function migrateProjectCost() {
   db.exec(`CREATE TABLE IF NOT EXISTS project_budgets (
     id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id), head TEXT NOT NULL,
     amount_paise INTEGER NOT NULL CHECK (amount_paise >= 0), entered_by TEXT NOT NULL,
-    updated_at TEXT DEFAULT (datetime('now','localtime')), UNIQUE (project_id, head))`);
+    updated_at TEXT DEFAULT (datetime('now','localtime')), UNIQUE (project_id, head));
+    CREATE TABLE IF NOT EXISTS project_budget_state (project_id INTEGER PRIMARY KEY REFERENCES projects(id), rev INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Draft', changed_by TEXT, approved_by TEXT, approved_at TEXT, reason TEXT);
+    CREATE TABLE IF NOT EXISTS project_alerts (project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, kind TEXT NOT NULL, step INTEGER NOT NULL,
+      at TEXT DEFAULT (datetime('now','localtime')), PRIMARY KEY (project_id, kind, step))`);
 }
 
 // ---------------------------------------------------------------- switch and rights
@@ -84,7 +88,7 @@ const inStore = poId => !!db.prepare("SELECT 1 FROM stock_moves WHERE po_id = ? 
 
 export function projectCost(id, { guesses = null } = {}) {
   const pid = Number(id);
-  const pr = db.prepare(`SELECT p.id, p.code, p.project_no, p.name, p.status, p.stage, p.customer_id, p.sales_order_id, p.contract_value, c.name customer,
+  const pr = db.prepare(`SELECT p.id, p.code, p.project_no, p.name, p.status, p.stage, p.site, p.site_address, p.start_date, p.target_date, p.completion_date, p.customer_id, p.sales_order_id, p.contract_value, c.name customer,
     s.order_value so_value, s.est_material, s.est_labour, s.est_travel, s.est_transport, s.est_other, s.hidden_costs
     FROM projects p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN sales_orders s ON s.id = p.sales_order_id AND s.status <> 'Cancelled' WHERE p.id = ?`).get(pid);
   if (!pr) throw new HttpError(404, 'Project not found');
@@ -93,27 +97,33 @@ export function projectCost(id, { guesses = null } = {}) {
   const state = getSettings().state || 'Maharashtra';
 
   // ---- sales: issued tax invoices less approved credit notes, without GST
+  const started = !!db.prepare('SELECT 1 FROM stock_moves WHERE project_id = ? LIMIT 1').get(pid);
   const IV = '(iv.project_id = ? OR (iv.sales_order_id = ? AND ? > 0))';
-  const invoices = db.prepare(`SELECT iv.id, iv.invoice_no, iv.date, iv.subtotal, iv.tax, iv.place_of_supply FROM invoices iv WHERE ${IV} AND ${LIVE_TAX} ORDER BY iv.date, iv.id`).all(pid, so, so);
-  const credits = db.prepare(`SELECT cn.id, cn.cn_no, cn.date, cn.taxable, cn.tax, iv.place_of_supply FROM credit_notes cn JOIN invoices iv ON iv.id = cn.invoice_id WHERE cn.status = 'Approved' AND ${IV} ORDER BY cn.date, cn.id`).all(pid, so, so);
+  const invoices = db.prepare(`SELECT iv.id, iv.invoice_no, iv.date, iv.subtotal, iv.tax, iv.place_of_supply, (SELECT name FROM customers c WHERE c.id = iv.customer_id) customer FROM invoices iv WHERE ${IV} AND ${LIVE_TAX} ORDER BY iv.date, iv.id`).all(pid, so, so);
+  const credits = db.prepare(`SELECT cn.id, cn.invoice_id, cn.cn_no, cn.date, cn.taxable, cn.tax, iv.place_of_supply FROM credit_notes cn JOIN invoices iv ON iv.id = cn.invoice_id WHERE cn.status = 'Approved' AND ${IV} ORDER BY cn.date, cn.id`).all(pid, so, so);
   const basic = invoices.reduce((s, x) => s + p(x.subtotal), 0), cnote = credits.reduce((s, x) => s + p(x.taxable), 0), net = basic - cnote;
-  const gst = { igst: 0, cgst: 0, sgst: 0, itc: 0, blocked: 0 };
+  const gst = { igst: 0, cgst: 0, sgst: 0, itc: 0, blocked: 0, in_igst: 0, in_cgst: 0, in_sgst: 0 };
   for (const [x, sign] of [...invoices.map(x => [x, 1]), ...credits.map(x => [x, -1])]) {
     const t = p(x.tax) * sign;
     if ((x.place_of_supply || state) === state) { const half = Math.round(t / 2); gst.cgst += half; gst.sgst += t - half; } else gst.igst += t;
   }
 
   // ---- costs, each line with the document it comes from
-  const heads = new Map(COST_HEADS.map(k => [k, []]));
+  const heads = new Map([...COST_HEADS, BLOCKED_HEAD].map(k => [k, []]));
   const cost = (head, d) => (heads.get(head) || heads.get('Other')).push(d);
-  // GST of a bill: claimable is kept apart, the rest is part of the cost
-  const tax = (paise, claimable) => { if (claimable) gst.itc += paise; else gst.blocked += paise; return claimable ? 0 : paise; };
+  // GST of a bill: claimable is kept apart, the rest is a cost line of its own
+  const tax = (paise, claimable, igst, doc) => {
+    if (igst) gst.in_igst += paise; else { const half = Math.round(paise / 2); gst.in_cgst += half; gst.in_sgst += paise - half; }
+    if (claimable) gst.itc += paise; else { gst.blocked += paise; if (paise) cost(BLOCKED_HEAD, { ...doc, paise }); }
+  };
+  const ourCode = String(getSettings().gstin || '').slice(0, 2);
+  const purchases = [], expenses = [];
 
   const mat = materialLines(pid);
   for (const d of mat.docs) cost('Material', d);
   if (mat.noRate) miss(`${mat.noRate} store line(s) have no rate, so they count as ₹ 0`, '#/list/items');
 
-  const bills = db.prepare(`SELECT b.id, b.bill_no, b.bill_date, b.amount, b.taxable, b.itc, b.cost_head, b.po_id, v.name vendor,
+  const bills = db.prepare(`SELECT b.id, b.bill_no, b.bill_date, b.amount, b.taxable, b.itc, b.cost_head, b.po_id, v.name vendor, v.gstin vgst, v.state vstate, (SELECT po.lines FROM purchase_orders po WHERE po.id = b.po_id) po_lines,
       (SELECT COALESCE(SUM(d.amount), 0) FROM debit_notes d WHERE d.bill_id = b.id) debit
     FROM vendor_bills b LEFT JOIN vendors v ON v.id = b.vendor_id WHERE b.project_id = ? ORDER BY b.bill_date, b.id`).all(pid);
   for (const b of bills) {
@@ -122,21 +132,30 @@ export function projectCost(id, { guesses = null } = {}) {
     if (b.taxable == null) continue;
     const amount = p(b.amount), base = p(b.taxable), dr = amount ? p(b.debit) : 0, drBase = dr ? Math.round(dr * base / amount) : 0;
     const claim = b.itc !== 'Not claimable';
-    const blocked = tax(amount - base - (dr - drBase), claim);
-    const direct = !!b.cost_head, stored = direct && inStore(b.po_id);
+    const igst = ourCode && /^\d\d/.test(b.vgst || '') ? b.vgst.slice(0, 2) !== ourCode : !!b.vstate && b.vstate !== state;
+    const billGst = amount - base - (dr - drBase);
+    tax(billGst, claim, igst, { kind: 'Vendor bill', ...doc });
+    const half = igst ? 0 : Math.round(billGst / 2);
+    purchases.push({ no: b.bill_no, date: b.bill_date, vendor: b.vendor || '', what: arr(b.po_lines).map(l => l.description).filter(Boolean).slice(0, 3).join(', '), basic: r(base), igst: igst ? r(billGst) : 0, cgst: r(half), sgst: igst ? 0 : r(billGst - half),
+      gst: r(billGst), itc: claim ? r(billGst) : 0, blocked: claim ? 0 : r(billGst), returned: r(drBase), net: r(base - drBase), how: b.cost_head || 'Through the store', href });
+    const direct = !!b.cost_head, came = inStore(b.po_id), stored = direct && came;
+    if (!direct && !came) miss(`Vendor bill ${b.bill_no}: nothing of its PO came into the store and it has no "Count in project as", so it is not in the cost`, href);
     if (stored) miss(`Vendor bill ${b.bill_no} is marked "${b.cost_head}", but its material came through the store and is counted when issued: the bill is left out`, href);
     if (direct && !stored) {
-      cost(b.cost_head, { kind: 'Vendor bill', ...doc, paise: base + blocked });
+      cost(b.cost_head, { kind: 'Vendor bill', ...doc, paise: base });
       if (dr) cost(b.cost_head, { kind: 'Debit note', ...doc, paise: -drBase });
-    } else if (blocked) cost('Material', { kind: 'GST not claimable', ...doc, paise: blocked }); // the store rate is without GST
+    }
   }
 
-  const exps = db.prepare(`SELECT x.id, x.voucher_no, x.date, x.category, x.payee, x.amount, x.gst_amount, x.itc, x.status,
+  const exps = db.prepare(`SELECT x.id, x.voucher_no, x.date, x.category, x.payee, x.amount, x.gst_amount, x.itc, x.status, x.requested_by, x.approved_by,
     (SELECT COUNT(*) FROM attachments a WHERE a.entity = 'expenses' AND a.record_id = x.id) files FROM expenses x WHERE x.project_id = ? AND x.status IN ('Approved', 'Paid', 'Pending Approval') ORDER BY x.date, x.id`).all(pid);
   const live = exps.filter(x => x.status !== 'Pending Approval'), waiting = exps.filter(x => x.status === 'Pending Approval');
   for (const x of live) {
-    const g = p(x.gst_amount), blocked = g ? tax(g, x.itc === 'Claimable') : 0;
-    cost(EXPENSE_HEAD[x.category] || 'Other', { kind: 'Expense', no: x.voucher_no, date: x.date, what: `${x.category} – ${x.payee || ''}`, href: `#/view/expenses/${x.id}`, paise: p(x.amount) - g + blocked });
+    const g = p(x.gst_amount), href = `#/view/expenses/${x.id}`, doc = { kind: 'Expense', no: x.voucher_no, date: x.date, what: `${x.category} – ${x.payee || ''}`, href };
+    if (g) tax(g, x.itc === 'Claimable', false, doc); // bills at site carry CGST + SGST
+    if (g && !x.itc) miss(`Expense ${x.voucher_no}: Accounts has not said if its GST can be claimed`, href);
+    cost(EXPENSE_HEAD[x.category] || 'Other', { ...doc, paise: p(x.amount) - g });
+    expenses.push({ no: x.voucher_no, date: x.date, type: x.category, vendor: x.payee || '', basic: r(p(x.amount) - g), gst: r(g), itc: x.itc === 'Claimable' ? r(g) : 0, total: r(p(x.amount)), status: x.status, by: x.requested_by || '', approved: x.approved_by || '', bill: x.files > 0, href });
   }
   if (waiting.length) miss(`${waiting.length} expense(s) of ${rs(r(waiting.reduce((s, x) => s + p(x.amount), 0)))} waiting for approval, not in the cost`.replace(/^1 expense\(s\)/, '1 expense'), '#/list/approvals');
   const noBill = live.filter(x => !x.files).length;
@@ -152,11 +171,18 @@ export function projectCost(id, { guesses = null } = {}) {
     return { head, budget: r(b), actual: r(actual), saving: r(b - actual), sources: list.map(({ paise, n, ...d }) => ({ ...d, amount: r(paise) })), a: actual, b };
   });
   const actual = rows.reduce((s, x) => s + x.a, 0), planned = rows.reduce((s, x) => s + x.b, 0);
+  const groups = COST_GROUPS.map(([label, list]) => { const g = rows.filter(x => list.includes(x.head)), a = g.reduce((t, x) => t + x.a, 0), b = g.reduce((t, x) => t + x.b, 0); return { label, budget: r(b), actual: r(a), saving: r(b - a), heads: list }; });
   const order = p(pr.so_value) || p(pr.contract_value);
+  const hasBudget = rows.some(x => x.b > 0), state_ = db.prepare('SELECT rev, status, changed_by, approved_by, approved_at, reason FROM project_budget_state WHERE project_id = ?').get(pid) || null;
+  const estSales = budget.get('Sales') || order; // the estimate of the sales value, else the order
+  // where the project ends if the heads already over budget stay there and the others use their whole budget
+  const forecast = rows.reduce((t, x) => t + Math.max(x.a, x.b), 0);
+  const pct = (v, of) => (of > 0 ? Math.round(v / of * 1e4) / 100 : null);
   const profit = invoices.length ? net - actual : null; // before the first invoice "profit" would only be a false loss
   if (!pr.customer_id) miss('The project has no client', `#/edit/projects/${pid}`);
   if (!order) miss('The order value is not entered', `#/edit/projects/${pid}`);
-  if (!budget.size) miss('The budget is not entered', null);
+  if (!hasBudget) miss('The budget is not entered', null);
+  else if (state_?.status !== 'Approved') miss('The budget is not approved yet', null);
   if (!invoices.length) miss('No tax invoice is issued in the CRM for this project', '#/list/invoices');
   if (!ordered(pid)) miss('No purchase order is linked to this project, so "Ordered" is empty', '#/list/purchase_orders');
   const names = (guesses || unlinked().names).filter(x => x.suggest?.id === pid);
@@ -165,15 +191,21 @@ export function projectCost(id, { guesses = null } = {}) {
   const received = p(db.prepare("SELECT SUM(amount + COALESCE(tds_amount, 0)) v FROM payments WHERE status = 'Received' AND (project_id = ? OR (sales_order_id = ? AND ? > 0))").get(pid, so, so).v);
 
   return {
-    project: { id: pid, no: pr.project_no || pr.code, name: pr.name, customer: pr.customer, status: pr.status, stage: pr.stage },
-    order_value: r(order), planned_profit: order && budget.size ? r(order - planned) : null,
+    project: { id: pid, no: pr.project_no || pr.code, name: pr.name, customer: pr.customer, status: pr.status, stage: pr.stage, site: pr.site_address || pr.site, start: pr.start_date, target: pr.target_date, completed: pr.completion_date,
+      progress: pr.status === 'Completed' ? 'Completed' : pr.status === 'Active' ? (started || invoices.length || live.length ? 'In progress' : 'Pending') : pr.status },
+    order_value: r(order), est_sales: r(estSales), planned_profit: estSales && hasBudget ? r(estSales - planned) : null, planned_margin: estSales && hasBudget ? pct(estSales - planned, estSales) : null,
+    forecast: estSales && hasBudget ? { cost: r(forecast), profit: r(estSales - forecast), margin: pct(estSales - forecast, estSales) } : null,
+    budget_state: hasBudget ? state_ || { rev: 0, status: 'Draft' } : null, groups, purchases, expenses,
+    purchase_total: r(Math.round(purchases.reduce((t, x) => t + x.net * 100, 0))), expense_total: r(Math.round(expenses.reduce((t, x) => t + x.basic * 100, 0))),
     revenue: { basic: r(basic), credit_notes: r(cnote), net: r(net), received: r(received), invoiced_incl: r(invoices.reduce((s, x) => s + p(x.subtotal) + p(x.tax), 0) - credits.reduce((s, x) => s + p(x.taxable) + p(x.tax), 0)),
+      rows: invoices.map(x => { const t = p(x.tax), intra = (x.place_of_supply || state) === state, h = intra ? Math.round(t / 2) : 0, cr = credits.filter(c => c.invoice_id === x.id).reduce((q, c) => q + p(c.taxable), 0);
+        return { no: x.invoice_no, date: x.date, customer: x.customer || pr.customer || '', basic: r(p(x.subtotal)), cgst: r(h), sgst: intra ? r(t - h) : 0, igst: intra ? 0 : r(t), gst: r(t), total: r(p(x.subtotal) + t), credit: r(cr), net: r(p(x.subtotal) - cr), href: `#/view/invoices/${x.id}` }; }),
       sources: [...invoices.map(x => ({ kind: 'Invoice', no: x.invoice_no, date: x.date, amount: r(p(x.subtotal)), href: `#/view/invoices/${x.id}` })),
         ...credits.map(x => ({ kind: 'Credit note', no: x.cn_no, date: x.date, amount: -r(p(x.taxable)), href: `#/view/credit_notes/${x.id}` }))] },
-    heads: rows.map(({ a, b, ...x }) => x), has_budget: budget.size > 0, budget: r(planned), actual: r(actual), saving: r(planned - actual),
+    heads: rows.map(({ a, b, ...x }) => x), has_budget: hasBudget, budget: r(planned), actual: r(actual), saving: r(planned - actual),
     profit: profit == null ? null : r(profit), margin_pct: profit == null || net <= 0 ? null : Math.round(profit / net * 1e4) / 100,
     committed: r(ordered(pid)),
-    gst: { igst: r(gst.igst), cgst: r(gst.cgst), sgst: r(gst.sgst), output: r(out), itc: r(gst.itc), blocked: r(gst.blocked), net: r(out - gst.itc) },
+    gst: { igst: r(gst.igst), cgst: r(gst.cgst), sgst: r(gst.sgst), output: r(out), in_igst: r(gst.in_igst), in_cgst: r(gst.in_cgst), in_sgst: r(gst.in_sgst), input: r(gst.itc + gst.blocked), itc: r(gst.itc), blocked: r(gst.blocked), net: r(out - gst.itc), payable: r(Math.max(0, out - gst.itc)), credit: r(Math.max(0, gst.itc - out)) },
     missing, complete: !missing.length,
     from_order: pr.so_value != null ? orderEstimate(pr) : null,
   };
@@ -182,23 +214,28 @@ export function projectCost(id, { guesses = null } = {}) {
 // The estimate of the order acceptance, as a first budget
 function orderEstimate(s) {
   const hidden = arr(s.hidden_costs).reduce((t, x) => t + (Number(x.amount) || 0), 0);
-  const e = { Material: s.est_material, 'Labour / installation': s.est_labour, 'Travel & stay': s.est_travel, Transport: s.est_transport, Other: (Number(s.est_other) || 0) + hidden };
+  const e = { Material: s.est_material, Installation: s.est_labour, 'Travel & fuel': s.est_travel, Transport: s.est_transport, Other: (Number(s.est_other) || 0) + hidden };
   return Object.values(e).some(v => Number(v) > 0) ? Object.fromEntries(Object.entries(e).map(([k, v]) => [k, Number(v) || 0])) : null;
 }
 
-export function view(id, user) { need(user); return { ...projectCost(id), on: isOn(), admin: user.role === 'admin' }; }
+export function view(id, user) { need(user); return { ...projectCost(id), on: isOn(), admin: user.role === 'admin', may_approve: hasFunction(user.role, 'pay_final') }; }
 
 export function saveBudget(id, body, user) {
   need(user);
   const pid = Number(id), heads = body?.heads || {};
   if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(pid)) throw new HttpError(404, 'Project not found');
   const rows = Object.entries(heads).map(([head, v]) => {
-    if (!COST_HEADS.includes(head)) throw new HttpError(400, `Unknown budget head: ${head}`);
+    if (head !== 'Sales' && !COST_HEADS.includes(head)) throw new HttpError(400, `Unknown budget head: ${head}`);
     const n = Number(v || 0);
     if (!Number.isFinite(n) || n < 0 || n > 1e11) throw new HttpError(400, `The budget for ${head} must be 0 or more`);
     return [head, p(n)];
   });
+  const st = db.prepare('SELECT * FROM project_budget_state WHERE project_id = ?').get(pid), why = String(body?.reason || '').trim();
+  if (st?.status === 'Approved' && !why) throw new HttpError(400, 'This budget is approved. Write the reason for changing it; it then needs approval again');
   tx(() => {
+    db.prepare(`INSERT INTO project_budget_state (project_id, rev, status, changed_by, reason) VALUES (?, 0, 'Draft', ?, ?)
+      ON CONFLICT(project_id) DO UPDATE SET rev = rev + (status = 'Approved'), status = 'Draft', changed_by = excluded.changed_by, reason = excluded.reason, approved_by = NULL, approved_at = NULL`).run(pid, user.name, why || null);
+    if (why) audit(user.name, 'projects', pid, 'budget revised', why);
     for (const [head, paise] of rows) {
       const old = db.prepare('SELECT amount_paise v FROM project_budgets WHERE project_id = ? AND head = ?').get(pid, head)?.v;
       if (old === paise) continue;
@@ -207,6 +244,17 @@ export function saveBudget(id, body, user) {
       audit(user.name, 'projects', pid, 'budget', `${head}: ${old == null ? 'not set' : rs(r(old))} → ${rs(r(paise))}`);
     }
   });
+  return { ok: true };
+}
+
+export function approveBudget(id, user) {
+  need(user);
+  if (!hasFunction(user.role, 'pay_final')) throw new HttpError(403, 'The budget is approved by the GM, the MD or the Finance Head');
+  const pid = Number(id), st = db.prepare('SELECT * FROM project_budget_state WHERE project_id = ?').get(pid);
+  if (!st) throw new HttpError(400, 'Enter the budget first');
+  if (st.status === 'Approved') throw new HttpError(409, `Already approved by ${st.approved_by}`);
+  db.prepare("UPDATE project_budget_state SET status = 'Approved', approved_by = ?, approved_at = datetime('now','localtime') WHERE project_id = ?").run(user.name, pid);
+  audit(user.name, 'projects', pid, 'budget approved', `Rev ${st.rev}`);
   return { ok: true };
 }
 
@@ -253,6 +301,8 @@ export function addSiteExpense(b, user) {
   if (!(amount > 0) || amount > 1e7) throw new HttpError(400, 'Enter the amount paid');
   if (!String(b.payee || '').trim()) throw new HttpError(400, 'Who was paid?');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today()) throw new HttpError(400, 'The date cannot be in the future');
+  const gst = b.gst_amount === '' || b.gst_amount == null ? null : Number(b.gst_amount);
+  if (gst != null && (!Number.isFinite(gst) || gst < 0 || gst >= amount)) throw new HttpError(400, 'The GST must be less than the amount paid');
   const img = String(b.photo || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
   if (b.photo && !img) throw new HttpError(400, 'The bill photo is not a picture');
   // a second tap on Send, or the same bill again
@@ -260,7 +310,7 @@ export function addSiteExpense(b, user) {
     .get(user.name, pid, date, b.category, amount, String(b.payee).trim());
   if (same && !b.again) throw new HttpError(409, `You already sent this expense (${same.voucher_no})`);
   return tx(() => {
-    const x = insertRow('expenses', { date, project_id: pid, category: b.category, payee: String(b.payee).trim().slice(0, 120), amount: r(p(amount)), description: String(b.description || '').trim().slice(0, 500) || b.category, mode: 'Cash', requested_by: user.name }, user, { system: true });
+    const x = insertRow('expenses', { date, project_id: pid, category: b.category, payee: String(b.payee).trim().slice(0, 120), amount: r(p(amount)), gst_amount: gst ? r(p(gst)) : null, description: String(b.description || '').trim().slice(0, 500) || b.category, mode: 'Cash', requested_by: user.name }, user, { system: true });
     if (img) saveAttachment('expenses', x.id, { filename: `bill-${x.id}.${img[1].split('/')[1].replace('jpeg', 'jpg')}`, mime: img[1], note: 'Bill photo' }, Buffer.from(img[2], 'base64'), user);
     pay.prepareSubmit('expenses', x.id, user);
     wf.submitForApproval('Expense', x.id, user);

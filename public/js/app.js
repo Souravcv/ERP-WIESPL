@@ -27,8 +27,9 @@ if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWor
 const EXTRA_LINKS = {
   CRM: [['#/panels', '🖥️', 'Control Panels & OR App', 'enquiries'], ['#/design-desk', '📐', 'Design Desk (client drawings → design → quotation)', 'fn:design_desk']],
   Purchase: [['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock'], ['#/materials', '📦', 'Material Tracker (needed by / promised)', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO Tracker', 'purchase_orders'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/vendor-performance', '🏅', 'Vendor Performance & Approved List', 'vendors'], ['#/project-analysis', '📈', 'Project Analysis', 'projects'],
-    ['#/payables', '💼', 'Payables & Vendor Ledger', 'vendor_payments'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'vendor_payments']],
-  Sales: [['#/receivables', '📒', 'Receivables & Customer Statement', 'invoices'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'payments']],
+  ],
+  Accounts: [['#/accounts', '🧮', 'Accounts Desk (dispatch, invoices, bills to finish)', 'invoices'], ['#/project-cost', '💹', 'Project Budget & Profit (all projects)', 'cost'], ['#/receivables', '📒', 'Receivables & Customer Statement', 'invoices'],
+    ['#/payables', '💼', 'Payables & Vendor Ledger', 'vendor_payments'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'payments'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'vendor_payments'], ['#/po-links', '🔗', 'Link POs to Projects', 'fn:po_commercial']],
   Projects: [['#/meetings', '🗣️', 'Project Meetings (recorded minutes → tasks)', 'projects'], ['#/journey', '🧭', 'Order Journey (enquiry → handover)', 'fn:screen_journey'], ['#/planner', '📅', 'Project Planner (Gantt)', 'schedule_activities'], ['#/site-material', '🧾', 'Site Material (sent · used · returned · lost)', 'projects'], ['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock']],
   Service: [['#/service', '📊', 'Service Dashboard', 'service_tickets']],
   HR: [['#/hr', '👥', 'HR & Attendance Dashboard', 'attendance']],
@@ -66,7 +67,7 @@ const DAILY = {
     ['#/design-desk', '📐', 'Design desk', 'fn:design_desk'], ['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
   sales: [['#/list/enquiries', '📥', 'Enquiries', 'enquiries'], ['#/list/quotations', '📄', 'Quotations', 'quotations'], ['#/list/customers', '🏥', 'Customers', 'customers'],
     ['#/list/sales_orders', '🤝', 'Sales orders', 'sales_orders'], ['#/list/followups', '📞', 'Follow-ups', 'followups'], ['#/journey', '🧭', 'Order journey', 'fn:screen_journey']],
-  accounts: [['#/list/invoices', '🧾', 'Invoices', 'invoices'], ['#/list/payments', '💰', 'Payments received', 'payments'], ['#/receivables', '📒', 'Receivables', 'invoices'],
+  accounts: [['#/accounts', '🧮', 'Accounts desk', 'invoices'], ['#/list/invoices', '🧾', 'Invoices', 'invoices'], ['#/list/payments', '💰', 'Payments received', 'payments'], ['#/receivables', '📒', 'Receivables', 'invoices'],
     ['#/payables', '💼', 'Payables', 'vendor_payments'], ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/list/sales_orders', '🤝', 'Sales orders', 'sales_orders']],
   production: [['#/production/orders', '🏭', 'Production dashboard', 'production_orders'], ['#/production/daily', '📅', 'Finished goods output', 'production_entries'],
     ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'], ['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
@@ -86,7 +87,7 @@ function buildNav(pending = 0) {
   // each screen once (the first place that has it), with its short name; the explanation in brackets shows on hover
   const seen = new Set();
   const once = href => !seen.has(href) && seen.add(href);
-  const may = who => (who.startsWith('set:') ? String(state.settings?.[who.slice(4)] || '') === '1' : who.startsWith('fn:') ? hasFunction(role, who.slice(3)) : canView(who, role));
+  const may = who => (who === 'cost' ? hasFunction(role, 'see_business') && (role === 'admin' || String(state.settings?.project_cost_on || '') === '1') : who.startsWith('set:') ? String(state.settings?.[who.slice(4)] || '') === '1' : who.startsWith('fn:') ? hasFunction(role, who.slice(3)) : canView(who, role));
   const personal = [h('a.nav-ai', { href: '#/ai' }, '🤖 WIESPL AI'), WORKER_ROLES.includes(role) ? null : h('a', { href: '#/drafts' }, '📝 My drafts'), h('a', { href: '#/policies' }, '📜 Company Policies'),
     h('a', { href: '#/performance' }, '📈 Performance'), hasFunction(role, 'screen_taskboard') ? h('a', { href: '#/taskboard' }, '🗂️ Task board') : null, hasFunction(role, 'screen_news') ? h('a', { href: '#/news' }, '📰 News') : null].filter(Boolean);
   if (family) {
@@ -104,7 +105,7 @@ function buildNav(pending = 0) {
   const short = label => { const m = String(label).match(/^(.*?)\s*\((.+)\)\s*$/); return m ? m[1] : label; };
   for (const g of GROUPS) {
     const links = [
-      ...(EXTRA_LINKS[g] || []).filter(l => (l[3].startsWith('fn:') ? hasFunction(role, l[3].slice(3)) : canView(l[3], role)) && !WORKER_ROLES.includes(role) && once(l[0]))
+      ...(EXTRA_LINKS[g] || []).filter(l => may(l[3]) && !WORKER_ROLES.includes(role) && once(l[0]))
         .map(([href, icon, label]) => h('a', { href, title: label }, `${icon} ${short(label)}`)),
       ...Object.entries(ENTITIES).filter(([k, e]) => e.group === g && e.nav !== false && canView(k, role) && !(k === 'items' && WORKER_ROLES.includes(role)) && once(`#/list/${k}`))
         .map(([key, e]) => h('a', { href: `#/list/${key}`, title: e.label }, `${e.icon} ${short(e.label)}`, key === 'approvals' && pending ? h('span.count', pending) : null)),
@@ -214,7 +215,9 @@ async function route() {
       case 'store-check': await storeCheckView(view); break;
       case 'tasks': await tasksView(view); refreshPending(); break;
       case 'project-analysis': await projectAnalysisView(view, a); break;
-      case 'project-cost': { const { projectCostView } = await import('./views/projectcost.js'); await projectCostView(view, a); break; }
+      case 'project-cost': { if (a) { const { projectCostView } = await import('./views/projectcost.js'); await projectCostView(view, a); } else { const { costReportsView } = await import('./views/costreports.js'); await costReportsView(view); } break; }
+      case 'po-links': { const { poLinksView } = await import('./views/costreports.js'); await poLinksView(view); break; }
+      case 'accounts': { const { accountsDeskView } = await import('./views/accountsdesk.js'); await accountsDeskView(view, a); break; }
       case 'site-expense': { const { siteExpenseView } = await import('./views/projectcost.js'); await siteExpenseView(view); break; }
       case 'business': { if (a === 'weekly') { const m = await import('./views/mdweekly.js'); await m.weeklyView(view, b); break; } const { businessView } = await import('./views/business.js'); await businessView(view, a); break; }
       case 'materials': { const { materialsView } = await import('./views/materials.js'); await materialsView(view, a); break; }

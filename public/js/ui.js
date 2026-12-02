@@ -127,8 +127,19 @@ export async function overBoqReason(e) {
   may ? [{ label: 'Cancel', value: null }, { label: 'Approve and send', cls: 'danger solid', action: () => { if (!why.value.trim()) throw new Error('Write the reason'); return why.value.trim(); } }] : [{ label: 'OK', value: null }]);
   return r || null;
 }
+// Material bought for another site: undefined = another error, null = cancelled, else the reason
+export async function siteReason(e) {
+  if (!/^Material bought for another site/.test(e.message)) return undefined;
+  const why = h('textarea', { rows: 2, placeholder: 'e.g. urgent at this site; the other site gets new material on 10 Dec' });
+  const r = await modal('Bought for another site', h('div.grid', h('pre', { style: { whiteSpace: 'pre-wrap' } }, e.message), h('label', 'Reason *', why)),
+    [{ label: 'Cancel', value: null }, { label: 'Use it and tell them', cls: 'danger solid', action: () => { if (!why.value.trim()) throw new Error('Write the reason'); return why.value.trim(); } }]);
+  return r || null;
+}
 export async function reservedRetry(call, body = {}) {
   try { return await call(body); } catch (e) {
+    const site = await siteReason(e);
+    if (site === null) return null;
+    if (site) return reservedRetry(call, { ...body, site_reason: site });
     const why = await overBoqReason(e);
     if (why === null) return null;
     if (why) return reservedRetry(call, { ...body, force: true, overrun_reason: why });

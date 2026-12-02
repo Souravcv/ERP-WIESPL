@@ -3,7 +3,7 @@
 // limit or outside the terms); paid with a UTR / cheque no; locked after, only reversible by the GM with a reason.
 import { db, getSettings, audit, tx } from './db.js';
 import { getRow, updateRow, HttpError } from './crud.js';
-import { hasFunction, EXPENSE_NO_PO } from '../public/js/schema.js';
+import { hasFunction, EXPENSE_NO_PO, SITE_WORK } from '../public/js/schema.js';
 import { refreshPoPayments } from './hooks.js';
 
 const today = () => new Date().toLocaleString('sv-SE').slice(0, 10);
@@ -101,7 +101,7 @@ export function prepareSubmit(entity, id, user) {
     updateRow(entity, id, { check_note: c.notes.join('\n'), off_terms: c.offTerms ? 'Yes' : 'No', requested_by: user.name }, user, { system: true });
   } else if (entity === 'expenses') {
     const lim = limits().expense;
-    if (!EXPENSE_NO_PO.includes(row.category) && Number(row.amount) > lim) throw new HttpError(409, `${row.category} above ${rs(lim)} needs a purchase order (Purchase → Purchase Orders), not an expense voucher.`);
+    if (!EXPENSE_NO_PO.includes(row.category) && !(row.project_id && SITE_WORK.includes(row.category)) && Number(row.amount) > lim) throw new HttpError(409, `${row.category} above ${rs(lim)} needs a purchase order (Purchase → Purchase Orders), not an expense voucher.`);
     updateRow(entity, id, { requested_by: user.name }, user, { system: true });
   }
 }

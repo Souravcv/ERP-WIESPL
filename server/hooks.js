@@ -1,6 +1,7 @@
 // Per-module business rules applied on every save: document numbering, totals, derived fields.
 import { taskSaved as journeyTaskSaved } from './journey.js';
 import { checkBillHead } from './projectcost.js';
+import { checkChallan } from './accountsgate.js';
 import { afterFollowup } from './pofollow.js';
 import { db, nextSeq, getSettings } from './db.js';
 import { quoteTotals, linesTotals, gstTotals, poTotals } from '../public/js/calc.js';
@@ -319,7 +320,7 @@ export function beforeSave(name, row, existing, user) {
       const poId = row.po_id ?? existing?.po_id;
       const po = poId && db.prepare('SELECT vendor_id, project_id, payment_schedule FROM purchase_orders WHERE id = ?').get(poId);
       // Vendor and project always follow the PO.
-      if (po) { row.vendor_id = po.vendor_id; if (name !== 'debit_notes') row.project_id = po.project_id || null; }
+      if (po) { row.vendor_id = po.vendor_id; if (name !== 'debit_notes') row.project_id = po.project_id || (name === 'vendor_bills' ? row.project_id ?? existing?.project_id : null) || null; }
       const billId = row.bill_id ?? existing?.bill_id;
       if (name !== 'vendor_bills' && billId) {
         const b = db.prepare('SELECT po_id FROM vendor_bills WHERE id = ?').get(billId);
@@ -404,6 +405,7 @@ export function beforeSave(name, row, existing, user) {
         if (wq?.project_id) row.project_id = wq.project_id;
       }
       if (mid && !(row.project_id ?? existing?.project_id)) row.project_id = db.prepare('SELECT project_id FROM boms WHERE id = ?').get(mid)?.project_id || null;
+      checkChallan(row, existing); // the advance of the project has come, or the GM released it
       if (mid && !(row.ship_to ?? existing?.ship_to) && !(row.project_id ?? existing?.project_id)) {
         const bm = db.prepare('SELECT b.client, c.name cname, c.address caddr FROM boms b LEFT JOIN customers c ON c.id = b.customer_id WHERE b.id = ?').get(mid);
         if (bm) row.ship_to = [bm.cname || bm.client, bm.caddr].filter(Boolean).join('\n');
@@ -755,10 +757,14 @@ export function beforeSave(name, row, existing, user) {
         Object.assign(row, { sales_order_id: inv.sales_order_id || null, customer_id: inv.customer_id, project_id: inv.project_id || null });
       } else {
         const so = row.sales_order_id && db.prepare('SELECT id, customer_id, status FROM sales_orders WHERE id = ?').get(Number(row.sales_order_id));
-        if (!so) throw err('Choose the sales order the advance is for');
-        if (so.status === 'Cancelled') throw err('That sales order is cancelled');
-        row.customer_id = so.customer_id;
-        row.project_id = db.prepare('SELECT id FROM projects WHERE sales_order_id = ? ORDER BY id LIMIT 1').get(so.id)?.id || null;
+        const pr = !so && row.project_id && db.prepare('SELECT id, customer_id, sales_order_id FROM projects WHERE id = ?').get(Number(row.project_id));
+        if (!so && !pr) throw err('Choose the sales order, or the project, the advance is for');
+        if (pr?.sales_order_id) throw err('This project has a sales order: choose the sales order');
+        if (pr && !(row.customer_id || pr.customer_id)) throw err('Choose the customer (the project has no client yet)');
+        if (so?.status === 'Cancelled') throw err('That sales order is cancelled');
+        row.customer_id = so ? so.customer_id : pr.customer_id || row.customer_id;
+        if (pr) row.sales_order_id = null;
+        row.project_id = so ? db.prepare('SELECT id FROM projects WHERE sales_order_id = ? ORDER BY id LIMIT 1').get(so.id)?.id || null : pr.id;
         if (!inv) row.invoice_id = null;
       }
       if (!row.customer_id) throw err('Choose the customer');
@@ -812,9 +818,11 @@ export function refreshInvoiceStatus(invoiceId) {
 }
 
 // Advances on a sales order move between its invoices, so a change refreshes every invoice of the order.
-export function refreshReceivables({ invoiceId, soId } = {}) {
+export function refreshReceivables({ invoiceId, soId, projectId } = {}) {
   const so = soId || (invoiceId && db.prepare('SELECT sales_order_id FROM invoices WHERE id = ?').get(Number(invoiceId))?.sales_order_id);
-  const ids = so ? db.prepare('SELECT id FROM invoices WHERE sales_order_id = ?').all(Number(so)).map(r => r.id) : [];
+  const pid = !so && (projectId || (invoiceId && db.prepare('SELECT project_id FROM invoices WHERE id = ?').get(Number(invoiceId))?.project_id));
+  const ids = so ? db.prepare('SELECT id FROM invoices WHERE sales_order_id = ?').all(Number(so)).map(r => r.id)
+    : pid ? db.prepare('SELECT id FROM invoices WHERE sales_order_id IS NULL AND project_id = ?').all(Number(pid)).map(r => r.id) : [];
   if (invoiceId && !ids.includes(Number(invoiceId))) ids.push(Number(invoiceId));
   for (const id of ids) refreshInvoiceStatus(id);
 }
@@ -900,12 +908,12 @@ export function afterSave(name, id, user, deleted) {
     }
   }
   if (name === 'payments') {
-    const r = deleted || db.prepare('SELECT invoice_id, sales_order_id FROM payments WHERE id = ?').get(id);
-    if (r) refreshReceivables({ invoiceId: r.invoice_id, soId: r.sales_order_id });
+    const r = deleted || db.prepare('SELECT invoice_id, sales_order_id, project_id FROM payments WHERE id = ?').get(id);
+    if (r) refreshReceivables({ invoiceId: r.invoice_id, soId: r.sales_order_id, projectId: r.project_id });
   }
   if (name === 'invoices') {
     const r = deleted || db.prepare('SELECT sales_order_id FROM invoices WHERE id = ?').get(id);
-    refreshReceivables({ invoiceId: deleted ? null : id, soId: r?.sales_order_id });
+    refreshReceivables({ invoiceId: deleted ? null : id, soId: r?.sales_order_id, projectId: r?.project_id });
   }
   if (name === 'service_reports' && !deleted) {
     const r = db.prepare('SELECT report_no, date, end_date, status, call_type, ticket_id, amc_id, work_done FROM service_reports WHERE id = ?').get(id);

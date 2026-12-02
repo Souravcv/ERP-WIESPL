@@ -375,11 +375,18 @@ const BILL_ADJ = `MAX(0, MIN(${BILL_OWN}, (SELECT COALESCE(SUM(p.amount),0) FROM
      FROM vendor_bills b2 WHERE b2.po_id = {t}.po_id AND (b2.bill_date < {t}.bill_date OR (b2.bill_date = {t}.bill_date AND b2.id < {t}.id)))))`;
 export const TDS_SECTIONS = { '': 0, '194C – Contractor / job work': 2, '194C – Contractor (individual / HUF)': 1, '194J – Professional / technical': 10, '194I – Rent': 10, '194H – Commission': 5, '194Q – Purchase of goods': 0.1 };
 export const EXPENSE_NO_PO = ['Salary / Wages', 'Rent', 'Electricity / Utilities', 'Statutory / Govt fees', 'Travel / Conveyance', 'Food / Lodging'];
-export const EXPENSE_CATEGORIES = [...EXPENSE_NO_PO, 'Site expenses (petty)', 'Local labour', 'Transport', 'Courier / Postage', 'Repairs (small)', 'Other'];
+export const EXPENSE_CATEGORIES = [...EXPENSE_NO_PO, 'Site expenses (petty)', 'Local labour', 'Transport', 'Loading / unloading', 'Installation', 'Crane / machinery', 'Electrical work', 'Civil work', 'Commission', 'Warranty / service', 'Courier / Postage', 'Repairs (small)', 'Other'];
 // Project costing: the heads of a project's budget (the same as the order acceptance) and where each expense goes
-export const COST_HEADS = ['Material', 'Labour / installation', 'Travel & stay', 'Transport', 'Other'];
-export const EXPENSE_HEAD = { 'Salary / Wages': 'Labour / installation', 'Local labour': 'Labour / installation', 'Travel / Conveyance': 'Travel & stay', 'Food / Lodging': 'Travel & stay', Transport: 'Transport', 'Courier / Postage': 'Transport' };
-export const SITE_EXPENSE_CATEGORIES = ['Site expenses (petty)', 'Local labour', 'Transport', 'Travel / Conveyance', 'Food / Lodging', 'Repairs (small)', 'Other'];
+export const COST_HEADS = ['Material', 'Transport', 'Installation', 'Labour', 'Loading / unloading', 'Hotel & food', 'Travel & fuel', 'Crane / machinery', 'Electrical / civil work', 'Packing / courier', 'Commission', 'Warranty / service', 'Other'];
+export const BLOCKED_HEAD = 'GST not claimable'; // a line of the profit & loss; it has no budget of its own
+export const COST_GROUPS = [['Material purchase', ['Material']], ['Transportation', ['Transport']], ['Installation', ['Installation']], ['Labour', ['Labour']],
+  ['Site expenses', ['Loading / unloading', 'Hotel & food', 'Travel & fuel', 'Crane / machinery', 'Electrical / civil work', 'Packing / courier']],
+  ['Other expenses', ['Commission', 'Warranty / service', 'Other']], ['GST not claimable', [BLOCKED_HEAD]]];
+export const EXPENSE_HEAD = { 'Salary / Wages': 'Labour', 'Local labour': 'Labour', Installation: 'Installation', 'Travel / Conveyance': 'Travel & fuel', 'Food / Lodging': 'Hotel & food', Transport: 'Transport', 'Loading / unloading': 'Loading / unloading',
+  'Crane / machinery': 'Crane / machinery', 'Electrical work': 'Electrical / civil work', 'Civil work': 'Electrical / civil work', 'Courier / Postage': 'Packing / courier', Commission: 'Commission', 'Warranty / service': 'Warranty / service' };
+// work bought at site: for a project it needs no PO however large (the approval limits still apply)
+export const SITE_WORK = ['Local labour', 'Transport', 'Loading / unloading', 'Installation', 'Crane / machinery', 'Electrical work', 'Civil work', 'Commission', 'Warranty / service'];
+export const SITE_EXPENSE_CATEGORIES = ['Site expenses (petty)', 'Transport', 'Loading / unloading', 'Local labour', 'Installation', 'Food / Lodging', 'Travel / Conveyance', 'Crane / machinery', 'Electrical work', 'Civil work', 'Courier / Postage', 'Commission', 'Warranty / service', 'Repairs (small)', 'Other'];
 // TDS the customer deducts when paying us (we claim it against Form 26AS / the Form 16A they send).
 export const CUSTOMER_TDS = ['', '194C – Contract work', '194J – Professional / technical', '194Q – Purchase of goods', 'GST TDS (Govt, sec 51)', 'Other'];
 export const MILESTONE_TRIGGERS = ['With PO / advance', 'Before dispatch', 'On delivery', 'On installation', 'On commissioning / handover', 'Running bill', 'Other'];
@@ -392,11 +399,12 @@ const INV_RCV = "(SELECT COALESCE(SUM(p.amount + COALESCE(p.tds_amount, 0)), 0) 
 const INV_TDS = "(SELECT COALESCE(SUM(p.tds_amount), 0) FROM payments p WHERE p.invoice_id = {t}.id AND p.status = 'Received')";
 const INV_CN = "(SELECT COALESCE(SUM(c.total), 0) FROM credit_notes c WHERE c.invoice_id = {t}.id AND c.status = 'Approved')";
 const INV_OWN = `(COALESCE({t}.total, 0) - ${INV_CN} - ${INV_RCV})`;
-const INV_ADJ = `(CASE WHEN ${INV_LIVE} AND {t}.sales_order_id IS NOT NULL THEN MAX(0, MIN(${INV_OWN},
-  (SELECT COALESCE(SUM(p.amount + COALESCE(p.tds_amount, 0)), 0) FROM payments p WHERE p.sales_order_id = {t}.sales_order_id AND p.kind = 'Advance (against sales order)' AND p.status = 'Received')
+const SAME_ORDER = x => `(CASE WHEN {t}.sales_order_id IS NOT NULL THEN ${x}.sales_order_id = {t}.sales_order_id ELSE ${x}.sales_order_id IS NULL AND ${x}.project_id = {t}.project_id END)`; // no sales order: the project
+const INV_ADJ = `(CASE WHEN ${INV_LIVE} AND ({t}.sales_order_id IS NOT NULL OR {t}.project_id IS NOT NULL) THEN MAX(0, MIN(${INV_OWN},
+  (SELECT COALESCE(SUM(p.amount + COALESCE(p.tds_amount, 0)), 0) FROM payments p WHERE ${SAME_ORDER('p')} AND p.kind = 'Advance (against sales order)' AND p.status = 'Received')
   - (SELECT COALESCE(SUM(MAX(0, i2.total - (SELECT COALESCE(SUM(c.total), 0) FROM credit_notes c WHERE c.invoice_id = i2.id AND c.status = 'Approved')
       - (SELECT COALESCE(SUM(p.amount + COALESCE(p.tds_amount, 0)), 0) FROM payments p WHERE p.invoice_id = i2.id AND p.status = 'Received'))), 0)
-     FROM invoices i2 WHERE i2.sales_order_id = {t}.sales_order_id AND i2.type = 'Tax Invoice' AND i2.status NOT IN ('Draft', 'Cancelled')
+     FROM invoices i2 WHERE ${SAME_ORDER('i2')} AND i2.type = 'Tax Invoice' AND i2.status NOT IN ('Draft', 'Cancelled')
        AND (i2.date < {t}.date OR (i2.date = {t}.date AND i2.id < {t}.id))))) ELSE 0 END)`;
 const INV_BAL = `(CASE WHEN {t}.type = 'Proforma Invoice' AND {t}.status <> 'Cancelled' THEN COALESCE({t}.total, 0) - ${INV_RCV} WHEN ${INV_LIVE} THEN ${INV_OWN} - ${INV_ADJ} ELSE 0 END)`;
 const INV_RET = `(CASE WHEN ${INV_LIVE} THEN MIN(MAX(${INV_BAL}, 0), COALESCE({t}.retention_amount, 0)) ELSE 0 END)`;
@@ -743,6 +751,8 @@ export const ENTITIES = {
       { key: 'sales_order_id', label: 'Sales Order', type: 'ref', ref: 'sales_orders' },
       { key: 'quotation_id', label: 'BOQ / Quotation', type: 'ref', ref: 'quotations' },
       { key: 'contract_value', label: 'Order Value (basic ₹)', type: 'money', hint: 'Value of the order without GST. Used for the profit when the project has no sales order' },
+      { key: 'advance_due', label: 'Advance before Dispatch (₹ incl. GST)', type: 'money', readonly: true, hint: 'Set by Accounts in the Accounts Desk; material goes to the site only after it has come' },
+      { key: 'dispatch_release', label: 'Dispatch Released without Advance', type: 'text', readonly: true },
       { key: 'porter_cost', label: 'Porter Charges (₹)', type: 'money', computed: "(SELECT COALESCE(SUM(c.porter_amount),0) FROM challans c WHERE c.project_id = {t}.id AND c.status IN ('Dispatched','Delivered'))" },
       { key: 'material_cost', label: 'Material Issued (₹)', type: 'money', computed: "(SELECT COALESCE(SUM(CASE WHEN m.type IN ('OUTWARD','OUT','TRANSFER') THEN m.qty * COALESCE(m.rate,0) WHEN m.type = 'RETURN' THEN -m.qty * COALESCE(m.rate,0) ELSE 0 END),0) FROM stock_moves m WHERE m.project_id = {t}.id)" },
       { key: 'po_value', label: 'PO Value (₹)', type: 'money', computed: "(SELECT COALESCE(SUM(p.total),0) FROM purchase_orders p WHERE p.project_id = {t}.id AND p.status NOT IN ('Cancelled','Rejected','Draft','Archived (old)'))" },
@@ -1118,7 +1128,7 @@ export const ENTITIES = {
   // Tax invoice: Draft (no number) → Issue (number in date order, locked) → receipts / credit notes. Corrections only by
   // credit note; cancellation (GM) only while nothing is received or credited. Proforma invoices ask for advances.
   invoices: {
-    label: 'Invoices', singular: 'Invoice', group: 'Sales', icon: '💳', write: ACC,
+    label: 'Invoices', singular: 'Invoice', group: 'Accounts', icon: '💳', write: ACC,
     display: "COALESCE({t}.invoice_no, 'Draft invoice #' || {t}.id)",
     search: ['invoice_no', 'notes', 'place_of_supply', 'milestone'],
     list: ['invoice_no', 'type', 'bill_kind', 'date', 'customer_id', 'project_id', 'milestone', 'total', 'received', 'credited', 'balance', 'due_now', 'due_date', 'status'],
@@ -1161,13 +1171,14 @@ export const ENTITIES = {
       { key: 'due_now', label: 'Due Now', type: 'money', computed: `ROUND(CASE WHEN ${INV_LIVE} THEN MAX(0, ${INV_BAL} - (CASE WHEN {t}.retention_due IS NOT NULL AND {t}.retention_due <= date('now', 'localtime') THEN 0 ELSE ${INV_RET} END)) ELSE 0 END, 2)` },
       { key: 'issued_by', label: 'Issued By', type: 'text', readonly: true },
       { key: 'cancel_reason', label: 'Cancellation Reason', type: 'text', readonly: true },
+      { key: 'issue_exception', label: 'Issued early (GM\'s reason)', type: 'text', readonly: true },
       { key: 'notes', label: 'Notes / Bank Details', type: 'textarea', span: 2 },
     ],
   },
   // Money received from a customer: against a tax invoice, or an advance on a sales order (adjusted against its invoices
   // later). Saved = locked; only the GM can reverse it, with a reason.
   payments: {
-    label: 'Customer Receipts', singular: 'Receipt', group: 'Sales', icon: '💰', write: ACC,
+    label: 'Customer Receipts', singular: 'Receipt', group: 'Accounts', icon: '💰', write: ACC,
     display: "COALESCE({t}.receipt_no, '') || ' ₹' || {t}.amount",
     search: ['receipt_no', 'reference', 'remarks', 'mode'],
     list: ['date', 'receipt_no', 'customer_id', 'kind', 'invoice_id', 'sales_order_id', 'amount', 'tds_amount', 'mode', 'reference', 'status', 'bank_date', 'form16a'],
@@ -1177,9 +1188,9 @@ export const ENTITIES = {
       { key: 'date', label: 'Date Received', type: 'date', default: 'today', required: true },
       { key: 'kind', label: 'Received For', type: 'select', options: RECEIPT_KINDS, default: 'Against invoice' },
       { key: 'invoice_id', label: 'Against Invoice', type: 'ref', ref: 'invoices', hint: 'A proforma invoice makes it an advance on its sales order' },
-      { key: 'sales_order_id', label: 'Sales Order', type: 'ref', ref: 'sales_orders', hint: 'Needed for an advance; taken from the invoice otherwise' },
-      { key: 'customer_id', label: 'Customer', type: 'ref', ref: 'customers', hint: 'Taken from the invoice / sales order' },
-      { key: 'project_id', label: 'Project', type: 'ref', ref: 'projects', readonly: true },
+      { key: 'sales_order_id', label: 'Sales Order', type: 'ref', ref: 'sales_orders', hint: 'For an advance: the sales order, or the project when it has none' },
+      { key: 'customer_id', label: 'Customer', type: 'ref', ref: 'customers', hint: 'Taken from the invoice / sales order / project' },
+      { key: 'project_id', label: 'Project', type: 'ref', ref: 'projects', hint: 'Only for an advance without a sales order' },
       { key: 'amount', label: 'Amount Received in Bank (₹)', type: 'money', required: true },
       { key: 'tds_section', label: 'TDS Deducted By Customer – Section', type: 'select', options: CUSTOMER_TDS },
       { key: 'tds_amount', label: 'TDS Deducted (₹)', type: 'money', hint: 'As per the customer\'s payment advice; settles the invoice together with the amount' },
@@ -1197,7 +1208,7 @@ export const ENTITIES = {
   // Reduces what a customer owes on one invoice (rate difference, return, short supply…). The invoice itself is never
   // edited. Approved by the GM; the number is given on approval.
   credit_notes: {
-    label: 'Credit Notes', singular: 'Credit Note', group: 'Sales', icon: '↩️', write: ACC,
+    label: 'Credit Notes', singular: 'Credit Note', group: 'Accounts', icon: '↩️', write: ACC,
     display: "COALESCE({t}.cn_no, 'Draft credit note #' || {t}.id)",
     search: ['cn_no', 'reason', 'description'],
     list: ['date', 'cn_no', 'customer_id', 'invoice_id', 'reason', 'taxable', 'tax', 'total', 'status'],
@@ -2212,7 +2223,7 @@ export const ENTITIES = {
   // Vendor's tax invoice against a PO. Payment against it is blocked when the PO's bills exceed the value received
   // (GRN) by more than the tolerance, unless the GM overrides with a reason (3-way match: PO – GRN – bill).
   vendor_bills: {
-    label: 'Vendor Bills', singular: 'Vendor Bill', group: 'Purchase', icon: '🧾', write: ['admin', 'manager', 'accounts', 'purchase', 'purchase_head'],
+    label: 'Vendor Bills', singular: 'Vendor Bill', group: 'Accounts', icon: '🧾', write: ['admin', 'manager', 'accounts', 'purchase', 'purchase_head'],
     display: "{t}.bill_no",
     search: ['bill_no', 'remarks', 'match_note'],
     list: ['bill_date', 'bill_no', 'vendor_id', 'po_id', 'amount', 'debited', 'paid', 'balance', 'due_date', 'status', 'match_note'],
@@ -2223,7 +2234,7 @@ export const ENTITIES = {
       { key: 'bill_date', label: 'Invoice Date', type: 'date', required: true, default: 'today' },
       { key: 'po_id', label: 'Against PO', type: 'ref', ref: 'purchase_orders', required: true },
       { key: 'vendor_id', label: 'Vendor', type: 'ref', ref: 'vendors', hint: 'Taken from the PO' },
-      { key: 'project_id', label: 'Project', type: 'ref', ref: 'projects', readonly: true },
+      { key: 'project_id', label: 'Project', type: 'ref', ref: 'projects', hint: 'From the PO when it has one' },
       { key: 'amount', label: 'Invoice Amount incl. GST (₹)', type: 'money', required: true },
       { key: 'taxable', label: 'Value without GST (₹)', type: 'money', hint: 'Blank = worked out from the GST of the PO' },
       { key: 'itc', label: 'GST Credit', type: 'select', options: ['', 'Claimable', 'Not claimable'], hint: 'Blank = claimable. Not claimable: the GST becomes part of the project cost' },
@@ -2243,7 +2254,7 @@ export const ENTITIES = {
   },
   // Return, short supply, rate difference: reduces what is payable on the bill / PO (the bill itself is never edited).
   debit_notes: {
-    label: 'Debit Notes', singular: 'Debit Note', group: 'Purchase', icon: '↩️', write: ['admin', 'manager', 'accounts', 'purchase_head'],
+    label: 'Debit Notes', singular: 'Debit Note', group: 'Accounts', icon: '↩️', write: ['admin', 'manager', 'accounts', 'purchase_head'],
     display: "{t}.dn_no",
     search: ['dn_no', 'reason', 'remarks'],
     list: ['date', 'dn_no', 'vendor_id', 'po_id', 'bill_id', 'reason', 'amount'],
@@ -2262,7 +2273,7 @@ export const ENTITIES = {
   // Draft → Pending Approval (Accounts; GM above the limit or outside the terms) → Approved → Paid (UTR) — locked;
   // only the GM can reverse it, with a reason.
   vendor_payments: {
-    label: 'Vendor Payments', singular: 'Vendor Payment', group: 'Purchase', icon: '💸', write: ['admin', 'manager', 'accounts', 'purchase', 'purchase_head'],
+    label: 'Vendor Payments', singular: 'Vendor Payment', group: 'Accounts', icon: '💸', write: ['admin', 'manager', 'accounts', 'purchase', 'purchase_head'],
     display: "COALESCE({t}.payment_no, '') || ' ₹' || {t}.amount",
     search: ['payment_no', 'reference', 'remarks', 'mode', 'reason'],
     list: ['date', 'payment_no', 'vendor_id', 'po_id', 'project_id', 'kind', 'amount', 'tds_amount', 'net_amount', 'mode', 'reference', 'status', 'bank_date'],
@@ -2297,7 +2308,7 @@ export const ENTITIES = {
   },
   // Payments without a PO: salary, rent, utilities, fees (any amount) and small site expenses (up to the limit).
   expenses: {
-    label: 'Expense Vouchers', singular: 'Expense Voucher', group: 'Purchase', icon: '🧾', write: ALL,
+    label: 'Expense Vouchers', singular: 'Expense Voucher', group: 'Accounts', icon: '🧾', write: ALL,
     display: "{t}.voucher_no",
     search: ['voucher_no', 'payee', 'description', 'reference'],
     list: ['date', 'voucher_no', 'category', 'project_id', 'payee', 'amount', 'mode', 'reference', 'status', 'bank_date'],
@@ -2874,7 +2885,7 @@ export const ENTITIES = {
   },
 };
 
-export const GROUPS = ['Tasks', 'CRM', 'Approvals', 'Sales', 'Projects', 'Service', 'Purchase', 'Store', 'Production', 'HR'];
+export const GROUPS = ['Tasks', 'CRM', 'Approvals', 'Accounts', 'Projects', 'Service', 'Purchase', 'Store', 'Production', 'HR'];
 
 export function fieldMap(entity) {
   return Object.fromEntries(ENTITIES[entity].fields.map(f => [f.key, f]));

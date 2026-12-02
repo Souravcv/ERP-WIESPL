@@ -14,7 +14,7 @@ await import('../server/hooks.js');
 const crud = await import('../server/crud.js');
 const pc = await import('../server/projectcost.js');
 pc.migrateProjectCost();
-setSettings({ state: 'Maharashtra', project_cost_on: '1' });
+setSettings({ state: 'Maharashtra', gstin: '27AAAAA0000A1Z5', project_cost_on: '1' });
 
 let bad = 0;
 const eq = (name, got, want) => {
@@ -38,17 +38,17 @@ const drop = (t, id) => db.prepare(`DELETE FROM ${t} WHERE id = ?`).run(id);
 const cust = add('customers', { name: 'Golden Hospital' });
 const P = add('projects', { name: 'Golden OT', customer_id: cust.id, contract_value: 2000000, status: 'Active' }).id;
 const other = add('projects', { name: 'Other site', customer_id: cust.id, status: 'Active' }).id;
-const vendor = add('vendors', { name: 'Golden Vendor' }).id;
+const vendor = add('vendors', { name: 'Golden Vendor', gstin: '27BBBBB0000B1Z5' }).id, far = add('vendors', { name: 'Vendor in Karnataka', gstin: '29CCCCC0000C1Z5' }).id;
 const steel = add('items', { name: 'GI sheet', code: 'RM-G1', uom: 'Nos' }).id;
 const door = add('items', { name: 'Door made in-house', code: 'FG-G1', uom: 'Nos' }).id;
-const po = (rate, qty) => {
-  const r = add('purchase_orders', { vendor_id: vendor, project_id: P, date: '2026-12-01', lines: [{ description: 'Golden line', item_id: steel, qty, rate, gst: 18 }] });
+const po = (rate, qty, vendor_id = vendor) => {
+  const r = add('purchase_orders', { vendor_id, project_id: P, date: '2026-12-01', lines: [{ description: 'Golden line', item_id: steel, qty, rate, gst: 18 }] });
   status('purchase_orders', r.id, 'Approved');
   return r.id;
 };
 
 // ---- budget: 4,65,000
-pc.saveBudget(P, { heads: { Material: 240000, 'Labour / installation': 150000, 'Travel & stay': 20000, Transport: 15000, Other: 40000 } }, admin);
+pc.saveBudget(P, { heads: { Material: 240000, Installation: 140000, Labour: 10000, 'Hotel & food': 20000, Transport: 15000, Other: 40000 } }, admin);
 
 // ---- sales: one CGST + SGST invoice, one IGST invoice, a credit note on the first
 const inv = (pid, taxable, place) => {
@@ -62,10 +62,10 @@ const cn = add('credit_notes', { date: '2026-12-01', invoice_id: i1, reason: 'Ra
 status('credit_notes', cn.id, 'Approved');
 
 // ---- purchases: three vendor bills
-const po1 = po(3000, 100), po2 = po(150000, 1), po3 = po(40000, 1);
+const po1 = po(3000, 100), po2 = po(150000, 1, far), po3 = po(40000, 1);
 const move = r => Number(db.prepare(`INSERT INTO stock_moves (date, uom, ${Object.keys(r).join(', ')}) VALUES ('2026-12-01', 'Nos', ${Object.keys(r).map(() => '?').join(', ')})`).run(...Object.values(r)).lastInsertRowid);
 const bill = r => add('vendor_bills', { bill_date: '2026-12-01', ...r }).id;
-const b2 = bill({ bill_no: 'V/2', po_id: po2, amount: 177000, taxable: 150000, cost_head: 'Labour / installation' }); // direct to site, GST claimable
+const b2 = bill({ bill_no: 'V/2', po_id: po2, amount: 177000, taxable: 150000, cost_head: 'Installation' }); // direct to site, GST claimable
 bill({ bill_no: 'V/3', po_id: po3, amount: 47200, taxable: 40000, cost_head: 'Other', itc: 'Not claimable' }); // direct, GST not claimable: part of the cost
 move({ type: 'INWARD', item_id: steel, qty: 100, rate: 3000, po_id: po1, project_id: P });
 move({ type: 'OUTWARD', item_id: steel, qty: 80, rate: 3000, project_id: P, doc_no: 'IS-1' });
@@ -93,17 +93,24 @@ eq('basic sales', c.revenue.basic, 1200000);
 eq('credit notes', c.revenue.credit_notes, 50000);
 eq('net sales', c.revenue.net, 1150000);
 eq('Material [budget, actual, saving]', head('Material'), [240000, 225000, 15000]);
-eq('Labour / installation', head('Labour / installation'), [150000, 162000, -12000]);
-eq('Travel & stay', head('Travel & stay'), [20000, 8400, 11600]);
+eq('Installation', head('Installation'), [140000, 150000, -10000]);
+eq('Labour', head('Labour'), [10000, 12000, -2000]);
+eq('Hotel & food', head('Hotel & food'), [20000, 7500, 12500]);
 eq('Transport', head('Transport'), [15000, 12500, 2500]);
-eq('Other', head('Other'), [40000, 52700.42, -12700.42]);
+eq('Other', head('Other'), [40000, 45500.42, -5500.42]);
+eq('GST not claimable, a line of its own', head('GST not claimable'), [0, 8100, -8100]);
+eq('the groups of the comparison add up to the same total', [c.groups.length, Math.round(c.groups.reduce((s, g) => s + g.actual * 100, 0))], [7, 46060042]);
+eq('site expenses (group)', c.groups.find(g => g.label === 'Site expenses').actual, 7500);
 eq('total [budget, actual, saving]', [c.budget, c.actual, c.saving], [465000, 460600.42, 4399.58]);
 eq('profit', c.profit, 689399.58);
 eq('margin % of net sales', c.margin_pct, 59.95);
 eq('GST on sales [IGST, CGST, SGST, total]', [c.gst.igst, c.gst.cgst, c.gst.sgst, c.gst.output], [72000, 67500, 67500, 207000]);
 eq('GST claimable (ITC)', c.gst.itc, 83160.08);
 eq('GST not claimable (in the cost)', c.gst.blocked, 8100);
-eq('GST to pay, indicative', c.gst.net, 123839.92);
+eq('GST to pay, indicative [payable, credit balance]', [c.gst.payable, c.gst.credit], [123839.92, 0]);
+eq('GST on purchases [IGST, CGST, SGST, total]', [c.gst.in_igst, c.gst.in_cgst, c.gst.in_sgst, c.gst.input], [27000, 32130.04, 32130.04, 91260.08]);
+eq('estimated profit and margin (order − budget)', [c.planned_profit, c.planned_margin], [1535000, 76.75]);
+eq('purchases and site expenses without GST', [c.purchase_total, c.expense_total], [490000, 35000.42]);
 eq('ordered on POs without GST, not in the cost', c.committed, 490000);
 eq('every head adds up to its documents', c.heads.every(x => Math.round(x.sources.reduce((s, d) => s + d.amount, 0) * 100) === Math.round(x.actual * 100)), true);
 eq('every document can be opened', c.heads.every(x => x.sources.every(s => /^#\//.test(s.href))), true);
@@ -140,6 +147,11 @@ eq('cost but no invoice: no false loss', [pc.projectCost(other).actual, pc.proje
 inv(other, 20000, 'Maharashtra');
 eq('a real loss is negative [profit, margin]', [pc.projectCost(other).profit, pc.projectCost(other).margin_pct], [-10000, -50]);
 refused('a project with a budget cannot be deleted from under it', () => drop('projects', P), /FOREIGN KEY/);
+pc.approveBudget(P, admin);
+eq('budget approved', now().budget_state.status, 'Approved');
+refused('an approved budget changes only with a reason', () => pc.saveBudget(P, { heads: { Material: 250000 } }, admin), /reason/);
+pc.saveBudget(P, { heads: { Material: 250000 }, reason: 'Steel price' }, admin);
+eq('… then it is Rev 1 and waits for approval again', [now().budget_state.rev, now().budget_state.status, now().budget], [1, 'Draft', 475000]);
 refused('a minus budget', () => pc.saveBudget(P, { heads: { Material: -5 } }, admin), /budget/i);
 refused('the budget is for the named roles only', () => pc.saveBudget(P, { heads: { Material: 5 } }, { name: 'Site', role: 'engineer' }), /only/i);
 setSettings({ project_cost_on: '' });

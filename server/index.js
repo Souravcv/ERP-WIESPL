@@ -63,6 +63,8 @@ import * as news from './news.js';
 import * as loginlog from './loginlog.js';
 import * as business from './business.js';
 import * as pcost from './projectcost.js';
+import * as creports from './costreports.js';
+import * as gate from './accountsgate.js';
 import * as mdweekly from './mdweekly.js';
 const { draftRow } = sf;
 import { exportEntity, importEnquiries } from './excel.js';
@@ -76,6 +78,7 @@ const PORT = Number(process.env.PORT) || 3000;
 
 migrate();
 pcost.migrateProjectCost();
+gate.migrateAccountsGate();
 ai.migrateAi();
 ai.startEngine(); // the built-in AI engine (data/ai-engine), when it is there
 seed();
@@ -556,9 +559,15 @@ api.post('/boqs/:id/import', need('boqs'), express.raw({ type: () => true, limit
 }));
 // Issuing stock reserved for another project's Final BOQ needs a confirmation (allowReserved).
 function reservedCheck(body, lines, ctx) {
-  if (body?.allowReserved) return;
+  if (body?.allowReserved || body?.site_reason) return;
   const msg = flow.reservedConflicts(lines, ctx);
   if (msg) throw Object.assign(new HttpError(409, msg), { code: 'RESERVED' });
+}
+// Material bought for one site, about to be used for another (or for no site): refused without a reason; returns what to record.
+function siteCheck(body, lines, projectId) {
+  const list = gate.siteConflicts(lines, projectId);
+  if (list.length && !String(body?.site_reason || '').trim()) throw Object.assign(new HttpError(409, `Material bought for another site:\n${gate.conflictText(list)}\n\nGive the reason. The engineers of both sites, Purchase, Accounts and the GM are told.`), { code: 'SITE' });
+  return list;
 }
 const projectOf = (table, id) => (id ? db.prepare(`SELECT project_id FROM ${table} WHERE id = ?`).get(Number(id))?.project_id : null) || null;
 api.post('/boqs/:id/dispatch', need('challans'), wrap(req => {
@@ -582,9 +591,10 @@ api.post('/boms/:id/dispatch', need('challans'), wrap(req => {
   return dispatch.dispatchFromBom(req.params.id, req.body, req.user);
 }));
 api.post('/challans/:id/dispatch', need('challans'), wrap(req => {
-  const c = db.prepare('SELECT project_id, bom_id, lines FROM challans WHERE id = ?').get(Number(req.params.id));
-  if (c) { let lines = []; try { lines = JSON.parse(c.lines || '[]'); } catch { /* none */ } reservedCheck(req.body, lines, { projectId: c.project_id, bomId: c.bom_id }); }
-  return dispatch.dispatchChallan(req.params.id, req.body, req.user);
+  const c = db.prepare('SELECT project_id, bom_id, lines, challan_no, ship_to FROM challans WHERE id = ?').get(Number(req.params.id));
+  let moved = [];
+  if (c) { let lines = []; try { lines = JSON.parse(c.lines || '[]'); } catch { /* none */ } moved = siteCheck(req.body, lines, c.project_id); reservedCheck(req.body, lines, { projectId: c.project_id, bomId: c.bom_id }); }
+  return tx(() => { const r = dispatch.dispatchChallan(req.params.id, req.body, req.user); gate.recordDiversions(moved, { reason: String(req.body?.site_reason || '').trim(), toProject: c?.project_id, toText: String(c?.ship_to || '').split('\n')[0], doc: r.challan_no }, req.user); return r; });
 }));
 
 // ---------------------------------------------------------------- work order → BOQ → design review → Final → store check
@@ -613,7 +623,7 @@ const recoRight = req => { if (!hasFunction(req.user.role, 'pay_record')) throw 
 api.post('/bank-reco/preview', express.raw({ type: () => true, limit: '20mb' }), wrap(req => { recoRight(req); return bankreco.preview(req.body); }));
 api.post('/bank-reco/confirm', wrap(req => { recoRight(req); return bankreco.confirm(req.body, req.user); }));
 // ---------------------------------------------------------------- receivables: invoices, receipts, credit notes, reports
-api.post('/invoices/:id/issue', need('invoices'), wrap(req => recv.issueInvoice(req.params.id, req.user)));
+api.post('/invoices/:id/issue', need('invoices'), wrap(req => recv.issueInvoice(req.params.id, req.user, req.body)));
 api.post('/invoices/:id/cancel', wrap(req => recv.cancelInvoice(req.params.id, req.body, req.user)));
 api.post('/payments/:id/reverse', wrap(req => recv.reverseReceipt(req.params.id, req.body, req.user)));
 api.post('/payments/:id/form16a', wrap(req => recv.form16aReceived(req.params.id, req.user)));
@@ -763,6 +773,20 @@ api.post('/stock/entry', need('stock_moves'), wrap(req => {
   return postStockEntry(req.body, req.user);
 }));
 function postStockEntry(reqBody, user) {
+  const moved = [];
+  if (['OUTWARD', 'TRANSFER', 'SCRAP', 'JOB_OUT'].includes(reqBody?.type)) {
+    gate.checkSlip(reqBody, user);
+    const head = reqBody.project_id || projectOf('boms', reqBody.bom_id) || projectOf('boqs', reqBody.boq_id), by = new Map();
+    for (const l of reqBody.lines || []) { const k = (reqBody.bom_id || reqBody.boq_id ? null : l.project_id) || head || null; by.set(k, [...(by.get(k) || []), l]); }
+    for (const [projectId, ls] of by) moved.push([projectId, siteCheck(reqBody, ls, projectId)]);
+  }
+  return tx(() => {
+    const r = postStockEntryNow(reqBody, user);
+    for (const [toProject, list] of moved) gate.recordDiversions(list, { reason: String(reqBody.site_reason || '').trim(), toProject, toText: reqBody.issued_to || reqBody.to_location || '', doc: r.doc_no }, user);
+    return r;
+  });
+}
+function postStockEntryNow(reqBody, user) {
   const req = { body: reqBody, user };
   const body = { ...req.body, allowNegative: !!req.body?.allowNegative && hasFunction(req.user.role, 'allow_negative') };
   if (body.type === 'OUTWARD') stock.checkOutwardNo(body.doc_no); // another slip may have taken a typed number since the draft was saved
@@ -990,7 +1014,7 @@ api.post('/stock/drafts/:id/post', wrap(req => {
 }));
 function postDraftNow(d, opts, user) {
   const p = d.payload || {};
-  const r = postStockEntry({ ...p, date: opts?.date || p.date, allowNegative: !!opts?.allowNegative, allowReserved: !!opts?.allowReserved, force: !!opts?.force || p.force, overrun_reason: opts?.overrun_reason || p.overrun_reason }, user);
+  const r = postStockEntry({ ...p, date: opts?.date || p.date, allowNegative: !!opts?.allowNegative, allowReserved: !!opts?.allowReserved, site_reason: opts?.site_reason || null, force: !!opts?.force || p.force, overrun_reason: opts?.overrun_reason || p.overrun_reason }, user);
   updateRow('stock_drafts', d.id, { status: 'Posted', doc_no: r.doc_no, challan_id: r.challan?.id || null, posted_by: `${user.name} (${new Date().toLocaleString('sv-SE').slice(0, 16)})` }, user, { system: true });
   return { ...r, draft_id: d.id };
 }
@@ -1009,8 +1033,20 @@ const needBusiness = req => { if (!hasFunction(req.user.role, 'see_business')) t
 api.get('/business/overview', wrap(req => { needBusiness(req); return business.overview({ fy: req.query.fy }); }));
 api.get('/business/projects', wrap(req => { needBusiness(req); return business.projects({ all: req.query.all === '1' }); }));
 // Project costing: budget, actual cost and profit per project (rights and the on / off switch are checked in projectcost.js)
+api.get('/project-cost', wrap(req => creports.allProjects(req.query, req.user)));
+const sendXlsx = (res, x) => { res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(x.name)}`); res.end(Buffer.from(x.buffer)); };
+api.get('/project-cost/excel', wrap(async (req, res) => sendXlsx(res, await creports.workbook(null, req.query, req.user))));
+api.put('/project-cost/alerts', wrap(req => creports.saveAlertRules(req.body, req.user)));
+api.get('/project-cost/:id/excel', wrap(async (req, res) => sendXlsx(res, await creports.workbook(req.params.id, req.query, req.user))));
+api.post('/project-cost/:id/approve', wrap(req => pcost.approveBudget(req.params.id, req.user)));
+api.get('/po-links', wrap(req => creports.poNames(req.user)));
+api.post('/po-links', wrap(req => creports.linkPos(req.body, req.user)));
+api.get('/accounts-desk', wrap(req => gate.desk(req.user)));
+api.put('/accounts-desk/:id/advance', wrap(req => gate.setAdvance(req.params.id, req.body, req.user)));
+api.post('/accounts-desk/:id/release', wrap(req => gate.release(req.params.id, req.body, req.user)));
+api.get('/invoices/:id/ready', wrap(req => { if (!canView('invoices', req.user.role)) throw new HttpError(403, 'No access to invoices'); return gate.invoiceReady(req.params.id); }));
 api.put('/project-cost/switch', wrap(req => pcost.setSwitch(!!req.body?.on, req.user)));
-api.get('/project-cost/:id', wrap(req => pcost.view(req.params.id, req.user)));
+api.get('/project-cost/:id', wrap(req => { const c = pcost.view(req.params.id, req.user); return { ...c, alerts: creports.alertsOf(c).map(a => a.text) }; }));
 api.put('/project-cost/:id/budget', wrap(req => pcost.saveBudget(req.params.id, req.body, req.user)));
 api.put('/expenses/:id/gst', wrap(req => pcost.setExpenseGst(req.params.id, req.body, req.user)));
 api.get('/site-expenses', wrap(req => pcost.siteExpenses(req.user)));
@@ -1530,6 +1566,7 @@ setInterval(() => {
   try { if (new Date().getHours() >= 9) journey.dailyJourney(); } catch (e) { console.error('order journey reminders', e.message); }
   try { if (new Date().getHours() >= 9) pofollow.dailyPoFollowups(); } catch (e) { console.error('PO follow-up reminders', e.message); }
   try { if (new Date().getHours() >= 9) svc.dailyService(); } catch (e) { console.error('service reminders', e.message); }
+  try { creports.alertTick(); } catch (e) { console.error('project cost alerts', e.message); }
   try { if (new Date().getHours() >= 10) news.dailyNews(); } catch (e) { console.error('news pop-up', e.message); }
 }, 60 * 60 * 1000);
 

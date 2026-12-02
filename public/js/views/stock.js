@@ -1,5 +1,5 @@
 // Store screens: multi-line stock entry, stock summary, PO line tracker.
-import { h, api, state, toast, fail, modal, confirmBox, refOptions, clearRefCache, money, fmtDate, today, download, badge, busy, redirect, setHashQuery, overBoqReason, firstUseHint } from '../ui.js';
+import { h, api, state, toast, fail, modal, confirmBox, refOptions, clearRefCache, money, fmtDate, today, download, badge, busy, redirect, setHashQuery, overBoqReason, siteReason, firstUseHint } from '../ui.js';
 import { MOVE_TYPES, ITEM_CATEGORIES, canWrite, canView, hasFunction, COMPANY_DEPARTMENTS } from '../schema.js';
 import { inr, round2, fyOf } from '../calc.js';
 import { itemPicker, bomRows } from './form.js';
@@ -39,6 +39,9 @@ export async function withStockChecks(call, extra = {}) {
         may ? [{ label: 'Cancel', value: false }, { label: 'Post anyway', cls: 'danger solid', value: true }] : [{ label: 'OK', value: false }]);
       return ok ? withStockChecks(call, { ...extra, allowNegative: true }) : null;
     }
+    const site = await siteReason(e);
+    if (site === null) return null;
+    if (site) return withStockChecks(call, { ...extra, site_reason: site });
     const why = await overBoqReason(e);
     if (why === null) return null;
     if (why) return withStockChecks(call, { ...extra, force: true, overrun_reason: why });
@@ -394,7 +397,7 @@ export async function stockEntryView(root) {
     location.hash = `#/stock-entry?type=${tabOf()}&t=${Date.now()}`;
   }
 
-  async function save(allowNegative = false, allowReserved = false) {
+  async function save(allowNegative = false, allowReserved = false, site_reason = null) {
     if (type === 'RETURN' && !header.reason) throw new Error('Choose the reason for the return');
     // from a department / place: back to the store (a return) or on to another department / place, posted at once
     if (fromDept()) {
@@ -407,7 +410,7 @@ export async function stockEntryView(root) {
     }
     if (DRAFTED.includes(type)) return saveDraft();
     // Outward slips carry no price on screen; the item price is still stored for the consumption value in the stock summary.
-    const payload = { ...header, ...((boq || bom) ? ch : {}), type, lines: expandLines().filter(l => l.item_id && l.qty !== '' && Number(l.qty)).map(l => ({ ...l, rack: l.rack ?? itemById.get(l.item_id)?.location ?? null, rate: PRICED.includes(type) ? l.rate ?? null : itemById.get(l.item_id)?.rate ?? null, ...(perLine() && !splitOf(l) ? { project_id: lineProject(l) } : {}) })), allowNegative, allowReserved };
+    const payload = { ...header, ...((boq || bom) ? ch : {}), type, lines: expandLines().filter(l => l.item_id && l.qty !== '' && Number(l.qty)).map(l => ({ ...l, rack: l.rack ?? itemById.get(l.item_id)?.location ?? null, rate: PRICED.includes(type) ? l.rate ?? null : itemById.get(l.item_id)?.rate ?? null, ...(perLine() && !splitOf(l) ? { project_id: lineProject(l) } : {}) })), allowNegative, allowReserved, site_reason };
     if (makeChallan && !boq && !bom && ['OUTWARD', 'TRANSFER'].includes(type)) Object.assign(payload, { make_challan: true, challan: ch });
     if ((boq || bom) && lines.some(l => Number(l.qty) && !l[linkKey()])) throw new Error(`Pick the ${bom ? 'BOQ' : 'work order'} material on every line (type part of its name and choose it)`);
     if (type === 'JOB_OUT' && !header.vendor_id && !String(header.to_location || '').trim()) throw new Error('Choose the job work vendor (or type the name)');
@@ -440,13 +443,16 @@ export async function stockEntryView(root) {
         const ok = await modal('Not enough stock', h('div', h('pre', { style: { whiteSpace: 'pre-wrap' } }, e.message),
           h('p', may ? 'Save anyway? Stock will go negative for these items.' : 'Reduce the quantity, record the inward first, or ask someone allowed to issue more than the available stock.')),
           may ? [{ label: 'Cancel', value: false }, { label: 'Save anyway', cls: 'danger solid', value: true }] : [{ label: 'OK', value: false }]);
-        if (ok) return save(true, allowReserved);
+        if (ok) return save(true, allowReserved, site_reason);
         return;
       }
+      const site = await siteReason(e);
+      if (site === null) return;
+      if (site) return save(allowNegative, allowReserved, site);
       if (/^Reserved for other projects/.test(e.message) && !allowReserved) {
         const ok = await modal('Stock reserved for other projects', h('pre', { style: { whiteSpace: 'pre-wrap' } }, e.message),
           [{ label: 'Cancel', value: false }, { label: 'Issue anyway', cls: 'danger solid', value: true }]);
-        if (ok) return save(allowNegative, true);
+        if (ok) return save(allowNegative, true, site_reason);
         return;
       }
       throw e;

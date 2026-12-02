@@ -1118,3 +1118,4 @@ span.ai-chip { color: var(--text-2); }
 .mt-store summary { cursor: pointer; }
 /* budget and actual: four columns fit a phone */
 @media (max-width: 700px) { table.data.budget-table { font-size: 12.5px; min-width: 0; } table.data.budget-table th, table.data.budget-table td { padding: 10px 3px !important; } }
+@media print { .cost-print .table-wrap { overflow: visible; } .cost-print table.data { font-size: 8px !important; } .cost-print table.data th, .cost-print table.data td { padding: 2px !important; min-width: 0 !important; } }

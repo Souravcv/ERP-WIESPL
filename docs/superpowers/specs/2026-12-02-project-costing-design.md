@@ -1,5 +1,24 @@
 # Project costing, budget and profit: design (2 Dec 2026)
 
+## Update, same day: the owner's requirements document, all slices, and the accounts rules
+
+This replaces parts of C, F and G below.
+
+- Budget heads are the 13 of the document; the comparison groups them (Material, Transportation, Installation, Labour, Site expenses, Other) and opens to heads and documents.
+- GST not claimable is a line of its own in the profit & loss, not inside the head of its bill. Total cost and profit of the golden project are unchanged; the new expected figures per head are in `tools/test-project-cost.mjs`.
+- Input GST is split: IGST when the vendor's GSTIN is of another state, else CGST + SGST. Expenses count as CGST + SGST.
+- Budget: estimated sales value, revision, approval by the GM / MD / Finance Head; an approved budget changes only with a reason.
+- Built: all-projects report, Excel (P&L, budget vs actual, sales, purchase, expenses, GST, missing data), PDF by printing, alerts (cost over budget, margin falling, loss) with limits, linking POs by the site named on them.
+- Site work (labour, transport, crane …) for a project needs no PO however large; the approval limits stay.
+- Not built: GST report by month, staff salary per project, reverse charge, unbilled work.
+
+Accounts rules (`server/accountsgate.js`, test `tools/test-accounts-rules.mjs`):
+
+1. Dispatch is held until the advance has come. Due = what Accounts entered, else the sales order's "With PO / advance" + "Before dispatch" milestones with GST. Projects made before 3 Dec 2026 are held only once an advance is entered. Returnable challans, vendors and our own departments are free. The GM / Finance Head releases with a reason.
+2. Material received for one project (GRN with that project) used for another, or for none, needs a reason; both engineers, Purchase, Accounts and the GM are told; the cost goes to the project that used it.
+3. A tax invoice is issued when: client address and state, HSN on every line, project or order, order approved or order value and work order number on the project, within the order value, and the milestone reached (delivery, installation, handover) or material sent. The GM may allow it with a reason, kept on the invoice. AMC and complaint invoices need only the first two.
+4. An advance can be received against a project without a sales order; it is set off on that project's invoices.
+
 VERIFIED = seen in the code or in the live data (read-only) on 2 Dec 2026. ASSUMED = not checked, or not ours to decide.
 The requirements document itself was not in the request (only its 11 section names), so section B maps the sections, not its lines.
 
