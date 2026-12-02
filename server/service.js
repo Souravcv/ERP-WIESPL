@@ -1,6 +1,5 @@
-// Service: work orders to the store, AMC proforma invoices, the service dashboard and the import of the AMC / warranty
-// register (the complaint register: clientimport.js). Costing sheets: lines into a quotation (sales) or a proforma invoice (service).
-import ExcelJS from 'exceljs';
+// Service: work orders to the store, AMC proforma invoices, and the service dashboard (the Excel registers:
+// clientimport.js; the invoice of a complaint: servicebill.js). Costing sheets: lines into a quotation (sales) or a proforma invoice (service).
 import { db, tx, audit, getSettings } from './db.js';
 import { getRow, insertRow, updateRow, listRows, HttpError } from './crud.js';
 import { canWrite, canView } from '../public/js/schema.js';
@@ -38,13 +37,23 @@ export function swoToStore(id, user) {
 }
 
 // A customer for a hospital typed in a service register: the CRM customer of that name, else a new one.
-function customerFor(name, extra = {}, user) {
+export function customerFor(name, extra = {}, user) {
   const n = String(name || '').trim();
   if (!n) throw new HttpError(400, 'Enter the hospital / customer name');
   const hit = db.prepare('SELECT id FROM customers WHERE lower(trim(name)) = lower(?)').get(n);
   if (hit) return hit.id;
   return insertRow('customers', { name: n, category: 'Hospital', place: extra.city || null, state: extra.state || 'Maharashtra', contact_person: extra.contact || null, phone: extra.phone || null, email: extra.email || null, address: extra.address || null }, user, { system: true }).id;
 }
+
+// A proforma of the service department (a complaint, an AMC, a service costing): approved before it goes to the client.
+export const isServiceInvoice = inv => inv?.type === 'Proforma Invoice' && !!(inv.ticket_id || inv.amc_id || db.prepare("SELECT 1 FROM costing_sheets WHERE invoice_id = ? AND kind = 'Service'").get(inv.id));
+const maySend = (inv, user) => {
+  if (!canWrite('invoices', user.role) && !canWrite('costing_sheets', user.role) && !(isServiceInvoice(inv) && canWrite('service_tickets', user.role))) throw new HttpError(403, 'No permission');
+  if (inv.status === 'Cancelled') throw new HttpError(409, 'This invoice is cancelled');
+  if (isServiceInvoice(inv) && inv.service_approval !== 'Approved') throw new HttpError(409, `${inv.invoice_no} is not approved yet: it goes to the client after the approval`);
+};
+// The address it went to is kept on the client when none was there.
+const keepContact = (inv, key, v) => { if (inv.customer_id && v) db.prepare(`UPDATE customers SET ${key} = ? WHERE id = ? AND COALESCE(${key}, '') = ''`).run(String(v).slice(0, 120), inv.customer_id); };
 
 // Proforma invoice for the AMC (amount in the register is incl. GST; SAC 9954 as on the WIESPL PI).
 export function amcPI(id, user) {
@@ -132,7 +141,7 @@ export function costingPI(id, user) {
 export function serviceAnalysis(user) {
   if (!canView('service_tickets', user.role)) throw new HttpError(403, 'No access to service');
   const who = peopleReader(db.prepare('SELECT name FROM employees').all().map(e => e.name)), names = new Map();
-  const list = db.prepare(`SELECT t.id, t.ticket_no no, t.date, t.hospital, t.city, t.equipment, t.complaint, t.assigned_to, t.status, t.closed_date, t.customer_id, c.name client, c.place FROM service_tickets t
+  const list = db.prepare(`SELECT t.id, t.ticket_no no, t.date, t.hospital, t.city, t.equipment, t.complaint, t.assigned_to, t.resolution, t.status, t.closed_date, t.customer_id, c.name client, c.place FROM service_tickets t
     LEFT JOIN customers c ON c.id = t.customer_id WHERE COALESCE(t.date, '') <> '' ORDER BY t.date, t.id`).all();
   // one name per site: the customer, else the spelling written most often
   for (const t of list) {
@@ -145,7 +154,7 @@ export function serviceAnalysis(user) {
   return { today: today(), rows: list.map(t => {
     const open = !['Closed', 'Resolved'].includes(t.status);
     return { id: t.id, no: t.no, date: t.date, site: best.get(t.key), equipment: t.equipment, part: partOf(t.equipment, t.complaint), problems: problemsOf(t.complaint), who: who(t.assigned_to),
-      text: String(t.complaint || '').replace(/\s+/g, ' ').slice(0, 160), status: t.status, open, closed: open ? null : t.closed_date || null };
+      text: String(t.complaint || '').replace(/\s+/g, ' ').slice(0, 160), solution: String(t.resolution || '').replace(/\s+/g, ' ').slice(0, 160), status: t.status, open, closed: open ? null : t.closed_date || null };
   }) };
 }
 export function serviceDashboard() {
@@ -183,64 +192,6 @@ export function serviceDashboard() {
     rca_open: db.prepare("SELECT COUNT(*) n FROM rca_reports WHERE status <> 'Accepted by Client'").get().n,
     revenue_fy: r2(db.prepare("SELECT COALESCE(SUM(total), 0) v FROM invoices WHERE type = 'Proforma Invoice' AND status <> 'Cancelled' AND date >= ? AND (milestone = 'AMC' OR id IN (SELECT invoice_id FROM costing_sheets WHERE kind = 'Service'))").get(fy0).v),
   };
-}
-
-// ---------------------------------------------------------------- imports of the Excel registers
-const norm = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-const cellv = v => { if (v == null) return null; if (v instanceof Date) return v; if (typeof v === 'object') return v.result ?? v.text ?? (v.richText ? v.richText.map(x => x.text).join('') : null); return v; };
-const toDate = v => {
-  v = cellv(v);
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : new Date(v.getTime() + 12 * 3600e3).toISOString().slice(0, 10);
-  if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
-  const m = String(v ?? '').trim().match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
-  if (!m) return null;
-  const d = new Date(`${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}T00:00:00`);
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleString('sv-SE').slice(0, 10);
-};
-const text = v => { v = cellv(v); return v == null ? '' : String(v).replace(/\s+/g, ' ').trim(); };
-const money = v => { v = cellv(v); const n = Number(String(v ?? '').replace(/[,₹\s]/g, '')); return Number.isFinite(n) && n ? n : null; };
-
-// Header row with the most of the wanted columns, then each data row as { key: cell }.
-function sheetRows(ws, want) {
-  let best = null;
-  for (let r = 1; r <= Math.min(10, ws.rowCount); r++) {
-    const cols = {};
-    // Each column goes to the first wanted field it matches (so "Date of Complaint" is never also the problem).
-    ws.getRow(r).eachCell((c, i) => { const n = norm(cellv(c.value)); for (const [k, re] of Object.entries(want)) if (!cols[k] && re.test(n)) { cols[k] = i; break; } });
-    if (!best || Object.keys(cols).length > Object.keys(best.cols).length) best = { row: r, cols };
-  }
-  if (!best || Object.keys(best.cols).length < 4) return [];
-  const out = [];
-  for (let r = best.row + 1; r <= ws.rowCount; r++) {
-    const row = ws.getRow(r);
-    out.push(Object.fromEntries(Object.entries(best.cols).map(([k, i]) => [k, row.getCell(i).value])));
-  }
-  return out;
-}
-
-export async function importAmc(buffer, user) {
-  const wb = new ExcelJS.Workbook();
-  try { await wb.xlsx.load(buffer); } catch { throw new HttpError(400, 'Upload the AMC / warranty register as .xlsx'); }
-  const want = { client_id: /^clientid/, hospital: /^hospitalname/, customer: /^customername/, address: /^address/, city: /^city/, state: /^state/, contact: /contactperson/, mobile: /^mobile/, email: /^email/,
-    system: /systemdetails/, wmonths: /warrantyduration/, wstart: /warrantystart/, wend: /endofwarranty/, services: /servicescovered/, s1: /^s1$/, s2: /^s2$/, s3: /^s3$/, s4: /^s4$/,
-    astart: /startofamc/, aend: /endofamc/, agreed: /asperoriginal/, amount: /^amcamount$/, pc: /particlecountstart/, pcnext: /^nextparticle|^next/ };
-  let added = 0, updated = 0;
-  tx(() => {
-    for (const ws of wb.worksheets) for (const r of sheetRows(ws, want)) {
-      const hospital = text(r.hospital);
-      if (!hospital) continue;
-      const plan = ['s1', 's2', 's3', 's4'].map((k, i) => ({ visit: `S${i + 1}`, planned: toDate(r[k]) || '', done: '', report: '', remark: '' })).filter(p => p.planned);
-      const row = { client_id: text(r.client_id) || null, hospital, customer_name: text(r.customer) || null, address: text(r.address) || null, city: text(r.city) || null, state: text(r.state) || null,
-        contact_person: text(r.contact) || null, mobile: text(r.mobile) || null, email: text(r.email) || null, system_details: text(r.system) || null,
-        warranty_months: Number(text(r.wmonths)) || null, warranty_start: toDate(r.wstart), warranty_end: toDate(r.wend), services_covered: Number(text(r.services)) || null,
-        amc_start: toDate(r.astart), amc_end: toDate(r.aend), amc_amount_agreement: money(r.agreed), amc_amount: money(r.amount), particle_count_date: toDate(r.pc), particle_next: toDate(r.pcnext),
-        coverage: toDate(r.astart) ? 'AMC' : toDate(r.wstart) ? 'Warranty' : 'None', service_plan: plan };
-      const hit = db.prepare('SELECT id FROM amc_contracts WHERE lower(hospital) = lower(?) AND COALESCE(system_details, \'\') = ? AND COALESCE(client_id, \'\') = ?').get(hospital, row.system_details || '', row.client_id || '');
-      if (hit) { updateRow('amc_contracts', hit.id, row, user, { system: true }); updated++; } else { insertRow('amc_contracts', row, user, { system: true }); added++; }
-    }
-  });
-  audit(user.name, 'amc_contracts', null, 'import', `${added} added, ${updated} updated`);
-  return { added, updated };
 }
 
 // ================================================================ service team (owner, 25 Nov 2026)
@@ -333,9 +284,8 @@ export function completeReport(id, body, user) {
 const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const inr = n => (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export async function mailInvoice(id, body, user) {
-  if (!canWrite('invoices', user.role) && !canWrite('costing_sheets', user.role)) throw new HttpError(403, 'No permission');
   const inv = getRow('invoices', id);
-  if (inv.status === 'Cancelled') throw new HttpError(409, 'This invoice is cancelled');
+  maySend(inv, user);
   const s = getSettings();
   const kind = inv.type === 'Proforma Invoice' ? 'Proforma Invoice' : 'Tax Invoice';
   const lines = (inv.lines || []).filter(l => Number(l.qty) || l.description);
@@ -354,14 +304,16 @@ ${s.bank_details ? `<p><b>Bank details</b><br>${esc(s.bank_details).replace(/\n/
 <p>Regards,<br>${esc(user.name)}<br>${esc(s.company_name || 'WIESPL')}</p></div>`;
   const text = html.replace(/<br>/g, '\n').replace(/<\/(p|tr|h2)>/g, '\n').replace(/<[^>]+>/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n /g, '\n').trim();
   await sendDocument({ to: body?.to, cc: body?.cc, subject: `${kind} ${inv.invoice_no || ''} – ${s.company_short || 'WIESPL'}`, html, text });
+  keepContact(inv, 'email', String(body?.to || '').split(/[,;\s]+/)[0]);
   const note = `Email to ${body.to} by ${user.name} (${new Date().toLocaleString('sv-SE').slice(0, 16)})`;
   db.prepare('UPDATE invoices SET sent_to_client = ? WHERE id = ?').run(note, inv.id);
   audit(user.name, 'invoices', inv.id, 'emailed to client', body.to);
   return { ok: true, sent: note };
 }
 export function markInvoiceSent(id, body, user) {
-  if (!canWrite('invoices', user.role) && !canWrite('costing_sheets', user.role)) throw new HttpError(403, 'No permission');
   const inv = getRow('invoices', id);
+  maySend(inv, user);
+  keepContact(inv, /mail/i.test(body?.how || '') ? 'email' : 'phone', body?.to);
   const note = `${body?.how || 'WhatsApp'} to ${String(body?.to || '').slice(0, 60)} by ${user.name} (${new Date().toLocaleString('sv-SE').slice(0, 16)})`;
   db.prepare('UPDATE invoices SET sent_to_client = ? WHERE id = ?').run(note, inv.id);
   audit(user.name, 'invoices', inv.id, 'sent to client', note);
@@ -376,7 +328,9 @@ export function dailyService() {
   const to = team();
   if (!to.length) return 0;
   let n = 0;
-  const once = (key, msg) => { if (sent[key]) return; sent[key] = t; n += notify({ userNames: to, kind: 'service', ...msg }, null); };
+  // many of one kind at once (a register was just imported) come as one message
+  const many = {};
+  const once = (key, msg) => { if (sent[key]) return; sent[key] = t; (many[key.split(':')[0]] ||= []).push(msg); };
   const days = d => Math.round((Date.parse(d) - Date.parse(t)) / 864e5);
   for (const a of listRows('amc_contracts', { limit: 20000 })) {
     const live = ['AMC Active', 'Renewal Due', 'In Warranty'].includes(a.cover_status);
@@ -390,6 +344,11 @@ export function dailyService() {
     }
     if (a.particle_next && days(a.particle_next) <= 15) once(`particle:${a.id}:${a.particle_next}`, { title: `Particle count ${days(a.particle_next) < 0 ? 'overdue' : 'due'}: ${a.hospital}`, body: `Due ${a.particle_next.split('-').reverse().join('-')}. Do it on the next visit and mark it on the service report.`, link: `#/view/amc_contracts/${a.id}` });
     if (a.cover_status === 'AMC Active' && a.amc_invoice === 'Not raised' && a.amc_amount > 0) once(`amcinv:${a.id}:${a.amc_start || ''}`, { title: `AMC invoice not raised: ${a.hospital}`, body: 'Make the AMC proforma invoice from the AMC register.', link: `#/view/amc_contracts/${a.id}` });
+  }
+  const SUM = { renew: 'AMC renewals are near', visit: 'service visits are due this week', visitlate: 'service visits are overdue', particle: 'particle counts are due', amcinv: 'AMCs have no invoice yet' };
+  for (const [k, list] of Object.entries(many)) {
+    if (list.length <= 5) for (const msg of list) n += notify({ userNames: to, kind: 'service', ...msg }, null);
+    else n += notify({ userNames: to, kind: 'service', title: `${list.length} ${SUM[k]}`, body: 'They are listed on the Service dashboard, under AMC, warranty and service work.', link: '#/service' }, null);
   }
   for (const r of db.prepare("SELECT id, rca_no, hospital, action_by, due_date FROM rca_reports WHERE status = 'Draft' AND due_date IS NOT NULL AND due_date < ?").all(t))
     if (!sent[`rca:${r.id}`]) { sent[`rca:${r.id}`] = t; n += notify({ userNames: [...new Set([r.action_by, ...to].filter(Boolean))], kind: 'service', title: `RCA overdue: ${r.hospital || r.rca_no}`, body: `It was due ${r.due_date.split('-').reverse().join('-')}.`, link: `#/view/rca_reports/${r.id}` }, null); }

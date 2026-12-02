@@ -1,6 +1,6 @@
 // Service dashboard: the complaint analysis (serviceanalysis.js), open complaints, AMC / warranty (visits due, renewals, warranty ending,
 // particle count), work orders, reports and RCAs; imports of the Excel complaint and AMC registers.
-import { h, api, fmtDate, state, toast, fail, modal } from '../ui.js';
+import { h, api, fmtDate, state } from '../ui.js';
 import { canWrite } from '../schema.js';
 import { inr } from '../calc.js';
 import { newRecord } from './list.js';
@@ -8,17 +8,6 @@ import { serviceAnalysis } from './serviceanalysis.js';
 
 const kpi = (l, v, sub, href, c) => h(href ? 'a.kpi' : 'div.kpi', href ? { href } : {}, h('div.label', l), h('div.value', { style: c ? { color: c } : {} }, v), sub ? h('div.sub', sub) : null);
 const table = (cols, rows) => (rows.length ? h('table.data', h('thead', h('tr', cols.map(c => h('th', c)))), h('tbody', rows)) : h('p.muted', 'None'));
-
-async function importAmc() {
-  const file = h('input', { type: 'file', accept: '.xlsx' });
-  const ok = await modal('Import AMC / warranty register', h('div.grid',
-    h('p.muted', 'The WIESPL “AMC WARRANTY SERVICE REGISTER” workbook: one row per client system (Client ID, Hospital Name … S1–S4, Start / End of AMC, AMC Amount). Rows already in the CRM are updated.'), file),
-    [{ label: 'Cancel', value: false }, { label: '📥 Import', cls: 'primary', value: true }]);
-  if (!ok || !file.files[0]) return false;
-  const r = await api('/service/import/amc', { method: 'POST', raw: await file.files[0].arrayBuffer() });
-  toast(`${r.added} added, ${r.updated} updated`);
-  return true;
-}
 
 export async function serviceView(root, { embedded = false } = {}) {
   const role = state.user.role;
@@ -30,7 +19,7 @@ export async function serviceView(root, { embedded = false } = {}) {
     canWrite('service_work_orders', role) ? h('button.btn', { onclick: () => newRecord('service_work_orders', {}) }, '+ Work order (parts)') : null,
     canWrite('costing_sheets', role) ? h('button.btn', { onclick: () => newRecord('costing_sheets', { kind: 'Service' }) }, '🧮 Service costing') : null,
     canWrite('service_tickets', role) ? h('a.btn', { href: '#/import?kind=complaints' }, '📥 Complaint register') : null,
-    canWrite('amc_contracts', role) ? h('button.btn', { onclick: () => importAmc().then(x => x && serviceView(root, { embedded })).catch(fail) }, '📥 AMC register') : null));
+    canWrite('amc_contracts', role) ? h('a.btn', { href: '#/import?kind=amc' }, '📥 AMC register') : null));
   const late = s => ({ color: s ? 'var(--bad)' : '' });
   const analysis = h('div', h('div.muted', 'Loading…'));
   const card = (title, rows, body) => (rows.length ? h('div.card', h('h2', title), body()) : null);

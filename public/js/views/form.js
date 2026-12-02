@@ -1196,9 +1196,9 @@ function actionsFor(entity, row, reload, ctx = {}) {
       break;
     }
     case 'invoices': {
-      const st = row.status, tax = row.type === 'Tax Invoice', role = state.user.role;
+      const st = row.status, tax = row.type === 'Tax Invoice', role = state.user.role, svc = row.service_doc === 'Yes';
       A.push(h('a.btn', { href: `#/print/invoice/${id}`, target: '_blank' }, st === 'Draft' ? '🖨 Preview' : '🖨 Print Invoice'));
-      if (st === 'Draft' && can('invoices')) A.push(h('button.btn.primary', { onclick: busy(async () => {
+      if (st === 'Draft' && can('invoices') && !svc) A.push(h('button.btn.primary', { onclick: busy(async () => {
         if (ctx.save) await ctx.save({ quiet: true });
         const r = await api(`/invoices/${id}`);
         // Credit limit: a warning only, the invoice can still be issued.
@@ -1234,7 +1234,10 @@ function actionsFor(entity, row, reload, ctx = {}) {
         await post(`/invoices/${id}/cancel`, { reason: why.value }); toast('Invoice cancelled'); reload();
       }) }, '✖ Cancel (GM)'));
       if (row.customer_id) A.push(h('a.btn', { href: `#/receivables/statement/${row.customer_id}` }, '📒 Statement'));
-      if (st !== 'Cancelled') A.push(h('button.btn.good', { onclick: go(async () => { if (await sendInvoiceDialog(await api(`/invoices/${id}`))) reload(); }) }, '📤 Send to client'));
+      if (svc && st === 'Draft' && row.service_approval !== 'Pending Approval') A.push(h('button.btn.primary', { onclick: go(async () => { await post(`/invoices/${id}/service-submit`); toast('Sent for approval'); window.dispatchEvent(new Event('approvals-changed')); reload(); }) }, '📨 Send for approval'));
+      if (svc && row.service_approval) A.push(badge(row.service_approval));
+      if (row.ticket_id) A.push(h('a.btn', { href: `#/view/service_tickets/${row.ticket_id}` }, '🛠️ Complaint'));
+      if (st !== 'Cancelled' && (!svc || row.service_approval === 'Approved')) A.push(h('button.btn.good', { onclick: go(async () => { if (await sendInvoiceDialog(await api(`/invoices/${id}`))) reload(); }) }, '📤 Send to client'));
       if (row.sent_to_client) A.push(h('span.muted', { style: { fontSize: '12px' } }, `Sent: ${row.sent_to_client}`));
       break;
     }
@@ -1612,6 +1615,7 @@ export async function recordView(root, entity, id) {
     !isNew && entity === 'purchase_orders' ? approvalStrip('Purchase Order', r) : null,
     !isNew && entity === 'purchase_orders' && r.requisition_id ? requisitionCard(r.requisition_id) : null,
     !isNew && entity === 'purchase_orders' ? commercialPanel(r, () => recordView(root, entity, id)) : null,
+    !isNew && entity === 'service_tickets' ? (() => { const slot = h('div'); import('./serviceticket.js').then(m => slot.replaceWith(m.ticketPanel(r, () => recordView(root, entity, id)))).catch(fail); return slot; })() : null,
     !isNew && entity === 'items' ? itemSummary(r.id) : null,
     progress,
     sectioned ? grid : h('div.card', grid),
@@ -1638,7 +1642,7 @@ async function loginCreated({ username, password, role }) {
 }
 
 // ---------------------------------------------------------------- the document inside its approval request
-const APPROVAL_DOCS = { Quotation: 'quotations', 'Purchase Order': 'purchase_orders', Requisition: 'requisitions', 'Sales Order': 'sales_orders', Payment: 'vendor_payments',
+const APPROVAL_DOCS = { 'Service Invoice': 'invoices', Quotation: 'quotations', 'Purchase Order': 'purchase_orders', Requisition: 'requisitions', 'Sales Order': 'sales_orders', Payment: 'vendor_payments',
   TDS: 'tds_sheets', Expense: 'expenses', Leave: 'leave_requests', 'Schedule Baseline': 'schedule_baselines', 'Credit Note': 'credit_notes', Confirmation: 'probation_reviews', 'Production Plan': 'production_plans' };
 const shown = (f, v, row) => {
   if (v == null || v === '' || (Array.isArray(v) && !v.length)) return null;
@@ -1679,6 +1683,7 @@ function approvalDoc(ap, reload) {
       if (doc.requisition_id) extra.push(requisitionCard(doc.requisition_id));
       extra.push(commercialPanel(doc, reload));
     }
+    if (entity === 'invoices' && doc.ticket_id) { const slot = h('div'); extra.push(slot); import('./serviceticket.js').then(m => slot.replaceWith(m.billApproval(doc.id, doc.ticket_id))); }
     box.after(...extra.filter(Boolean), attachments(entity, doc.id, false));
   }).catch(e => box.replaceChildren(h('p', ap.title || ''), h('p.muted', `(The ${ap.doc_type} itself is not open to your role: ${e.message})`)));
   return box;
@@ -1908,7 +1913,8 @@ export async function completeServiceDialog(r) {
   } }], { wide: true });
 }
 // A proforma / tax invoice to the client: email from the CRM, or WhatsApp with the summary.
-async function sendInvoiceDialog(inv) {
+export async function sendInvoiceDialog(inv) {
+  const noMail = !state.settings?.mail_ready, noBank = !String(state.settings?.bank_details || '').trim();
   const c = inv.customer_id ? await api(`/customers/${inv.customer_id}`).catch(() => null) : null;
   const kind = inv.type === 'Proforma Invoice' ? 'Proforma Invoice' : 'Tax Invoice';
   const to = h('input', { value: c?.email || '', placeholder: 'client@hospital.com' });
@@ -1921,13 +1927,21 @@ async function sendInvoiceDialog(inv) {
   const msg = h('textarea', { rows: 8 }); msg.value = summary;
   const status = h('div.muted');
   return modal(`📤 Send ${kind} ${inv.invoice_no || ''}`, h('div.grid',
+    noBank ? h('p', { style: { color: 'var(--warn)' } }, '⚠ The company bank details are not in Settings, so the invoice does not show where to pay.') : null,
+    noMail ? h('p.muted', 'The CRM has no mail server yet, so the message opens in your own mail program. Save the PDF first and attach it there. The same for WhatsApp.') : h('p.muted', 'WhatsApp opens with the message; attach the PDF there.'),
     h('p', `₹ ${inr(inv.total)} to ${inv.customer_id_label || ''}. ${inv.status === 'Draft' ? 'Still a Draft: issue it first if the client needs the final number.' : ''}`),
     h('label', 'Message', msg),
     h('div', { style: { display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '8px' } }, h('label', 'Email to', to), h('label', 'Cc', cc)),
     h('div.toolbar', h('button.btn.primary', { type: 'button', onclick: busy(async () => {
+      if (noMail) { // no mail server in the CRM: the message opens in the mail program of this computer or phone
+        if (!/@/.test(to.value)) throw new Error('Enter the client\'s email address');
+        location.href = `mailto:${encodeURIComponent(to.value.trim())}?${cc.value.trim() ? `cc=${encodeURIComponent(cc.value.trim())}&` : ''}subject=${encodeURIComponent(`${kind} ${inv.invoice_no || ''} – ${state.settings?.company_short || 'WIESPL'}`)}&body=${encodeURIComponent(msg.value)}`;
+        const r = await api(`/invoices/${inv.id}/sent`, { method: 'POST', body: { how: 'Email', to: to.value.trim() } });
+        status.textContent = '✔ ' + r.sent; return;
+      }
       const r = await api(`/invoices/${inv.id}/send-mail`, { method: 'POST', body: { to: to.value, cc: cc.value, message: msg.value.split(/\n\nTotal incl/)[0] } });
       status.textContent = '✔ ' + r.sent; toast('Email sent');
-    }) }, '✉️ Send email')),
+    }) }, noMail ? '✉️ Open in my mail program' : '✉️ Send email')),
     h('label', 'WhatsApp to', phone),
     h('div.toolbar', h('button.btn.good', { type: 'button', onclick: busy(async () => {
       if (!String(phone.value).replace(/\D/g, '')) throw new Error('Enter the mobile number');

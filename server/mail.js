@@ -73,8 +73,9 @@ export const documentMailReady = (s = getSettings()) => !!s.web_mail_host && EMA
 export async function sendDocument({ to, cc, subject, html, text, hiddenCopy = true }) {
   const s = getSettings();
   const list = String(to || '').split(/[,;\s]+/).filter(Boolean);
-  if (!list.length || list.some(x => !EMAIL.test(x))) throw new Error('Enter the client\'s email address');
-  if (!documentMailReady(s)) throw new Error('The CRM has no mail server yet (Settings → Company & Quotation Settings → client website email). Use WhatsApp, or set the mail server up first.');
+  const stop = m => Object.assign(new Error(m), { status: 409 });
+  if (!list.length || list.some(x => !EMAIL.test(x))) throw stop('Enter the client\'s email address');
+  if (!documentMailReady(s)) throw stop('The CRM has no mail server yet (Settings → Company & Quotation Settings → client website email). Use WhatsApp, or set the mail server up first.');
   const port = Number(s.web_mail_port) || 587;
   const mailer = nodemailer.createTransport({ host: s.web_mail_host, port, secure: port === 465, connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 60000,
     ...(s.web_mail_user ? { auth: { user: s.web_mail_user, pass: s.web_mail_pass || '' } } : {}) });

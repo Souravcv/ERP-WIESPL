@@ -12,6 +12,7 @@ import { prepEmployee, prepOnboarding, afterOnboarding, prepReview, afterReview,
 import { beforeSaveTask, afterSaveTask } from './worktasks.js';
 import { applyBaseline } from './schedule.js';
 import { afterDispatchPlan, challanToPlan } from './planning.js';
+import { coverOn } from './clientimport.js';
 import { vendorCode, weighted, bandOf, afterEvaluation } from './vendors.js';
 import { prepOrder, prepPlan, prepReport, beforeReport, afterReport } from './production.js';
 import { prepInspection, prepNcr } from './quality.js';
@@ -632,6 +633,8 @@ export function beforeSave(name, row, existing, user) {
         const c = db.prepare('SELECT name, place FROM customers WHERE id = ?').get(Number(cid));
         if (c) { row.hospital = c.name; if (!(row.city ?? existing?.city)) row.city = c.place || null; }
       }
+      // a new complaint: the AMC or warranty that covers this customer on that day, when there is just one
+      if (!existing && !row.amc_id && cid) row.amc_id = coverOn(cid, row.date) || null;
       const amc = row.amc_id ?? existing?.amc_id;
       if (amc && !(row.hospital ?? existing?.hospital)) row.hospital = db.prepare('SELECT hospital FROM amc_contracts WHERE id = ?').get(Number(amc))?.hospital || null;
       if ((row.status === 'Resolved' || row.status === 'Closed') && !(row.closed_date ?? existing?.closed_date)) row.closed_date = today();

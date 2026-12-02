@@ -6,7 +6,7 @@ export const recordHref = (entity, id) => (ENTITIES[entity].editor === 'quotatio
   : ENTITIES[entity].editor === 'bom' ? `#/bom/${id}` : `#/view/${entity}/${id}`);
 
 // Lists with an Excel import (opens Import with the right kind chosen).
-const IMPORTABLE = { customers: 'customers', service_tickets: 'complaints', vendors: 'vendors', items: 'items', projects: 'projects', purchase_orders: 'purchase_orders', requisitions: 'requisitions', stock_moves: 'items', enquiries: 'enquiries' };
+const IMPORTABLE = { customers: 'customers', service_tickets: 'complaints', amc_contracts: 'amc', vendors: 'vendors', items: 'items', projects: 'projects', purchase_orders: 'purchase_orders', requisitions: 'requisitions', stock_moves: 'items', enquiries: 'enquiries' };
 
 const NUMERIC = ['money', 'number'];
 
@@ -61,7 +61,7 @@ export function table(entity, rows, { columns, pageSize = 50, totals = true, sel
         detail ? h('td.expander', h('button.icon-btn', { type: 'button', 'aria-expanded': String(open), title: open ? 'Hide the details' : 'Show the details',
           onclick: e => { e.stopPropagation(); if (open) opened.delete(r.id); else opened.add(r.id); render(); } }, open ? '▾' : '▸')) : null,
         selected ? h('td', tick(selected.has(r.id), on => (on ? selected.add(r.id) : selected.delete(r.id)))) : null,
-        cols.map(c => { const v = display(c, r); return h('td' + (NUMERIC.includes(c.type) ? '.num' : c.type === 'textarea' ? '.clip' : /_no$/.test(c.key) ? '.nowrap' : '') + (v === '' || v == null ? '.blank' : ''), { 'data-label': c.label }, v); }));
+        cols.map(c => { const v = display(c, r); return h('td' + (NUMERIC.includes(c.type) ? '.num' : c.type === 'textarea' ? (entity === 'service_tickets' ? '.say' : '.clip') : /_no$/.test(c.key) ? '.nowrap' : '') + (v === '' || v == null ? '.blank' : ''), { 'data-label': c.label }, v); }));
       if (!detail || !open) return [tr];
       const facts = detail.filter(f => filled(r[f.key]));
       return [tr, h('tr.detail-row', h('td', { colspan: span }, facts.length

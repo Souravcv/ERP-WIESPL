@@ -104,6 +104,9 @@ table.data tbody tr:hover { background: var(--surface-2); }
 table.data tr.clickable { cursor: pointer; }
 table.data td.num, table.data th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.data td.clip { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.data td.say { min-width: 190px; max-width: 300px; white-space: normal; }
+.svc-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; padding: 8px 0; border-bottom: 1px solid var(--border); } .svc-line label { font-size: 12px; } .svc-line input { max-width: 100%; }
+.svc-bill { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin-bottom: 12px; } .svc-step { color: var(--muted); } .svc-step.on { color: var(--good); }
 @media (max-width: 600px) { table.data.minlv td, table.data.minlv th { padding: 7px 5px; } table.data.minlv .btn.small { padding: 4px 7px; } }
 table.data tfoot td { font-weight: 700; background: var(--surface-2); }
 .pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px; color: var(--text-2); }
@@ -165,7 +168,7 @@ table.data tfoot td { font-weight: 700; background: var(--surface-2); }
 .modal-back { position: fixed; inset: 0; background: rgba(10,20,40,.45); display: grid; place-items: center; z-index: 40; padding: 16px; }
 .modal { background: var(--surface); border-radius: 10px; padding: 20px; width: min(640px, 100%); max-height: 90vh; overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
 .modal.wide { width: min(1100px, 100%); }
-.modal .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.modal .foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .ref-input input.invalid, input.invalid { border-color: var(--bad); background: #fff5f5; }
 .bell { position: relative; font-size: 18px; }
 .bell .count { position: absolute; top: -4px; right: -6px; background: var(--bad); color: #fff; border-radius: 9px; font-size: 10px; padding: 1px 5px; line-height: 14px; }

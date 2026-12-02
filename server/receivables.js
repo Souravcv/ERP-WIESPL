@@ -2,6 +2,7 @@
 // money received against them with the TDS the customer deducted, advances on the order adjusted against its invoices,
 // retention held until its date, credit notes approved by the GM; ageing and the customer statement.
 import { db, tx, audit, getSettings } from './db.js';
+import { isServiceInvoice } from './service.js';
 import { checkInvoice } from './accountsgate.js';
 import { getRow, listRows, insertRow, updateRow, HttpError } from './crud.js';
 import { hasFunction, canWrite } from '../public/js/schema.js';
@@ -78,6 +79,7 @@ export function issueInvoice(id, user, body = {}) {
   if (inv.status !== 'Draft') throw new HttpError(400, `This invoice is already ${inv.status}`);
   if (!(inv.lines || []).some(l => Number(l.qty) > 0 && Number(l.rate) > 0) || !(inv.total > 0)) throw new HttpError(400, 'Add at least one line with a quantity and rate');
   if (inv.date > today()) throw new HttpError(400, 'An invoice cannot be issued with a future date');
+  if (isServiceInvoice(inv)) throw new HttpError(409, 'A service proforma is issued when it is approved: use "Send for approval"');
   const cust = getRow('customers', inv.customer_id);
   const so = inv.sales_order_id ? getRow('sales_orders', inv.sales_order_id) : null;
   if (inv.type === 'Tax Invoice') {

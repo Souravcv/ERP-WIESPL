@@ -295,6 +295,11 @@ export function seedRoles() {
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('prices_v1', ?)").run(JSON.stringify('1'));
   }
+  // Service invoices (once, 2 Dec 2026, owner): approved before they go to the client, by the GM, the MD or Finance.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'service_invoice_ok_v1'").get()) {
+    for (const r of db.prepare("SELECT name, perms FROM roles WHERE name IN ('manager', 'md', 'finance_head')").all()) { const p = parse(r.perms); db.prepare('UPDATE roles SET perms = ? WHERE name = ?').run(JSON.stringify({ ...p, functions: [...new Set([...(p.functions || []), 'service_invoice_ok'])] }), r.name); }
+    db.prepare("INSERT INTO settings (key, value) VALUES ('service_invoice_ok_v1', '\"1\"')").run();
+  }
   // Leave HOD step + overtime (once, 1 Dec 2026, owner): leave waiting under the old single step is now the HR step;
   // department heads get "approve the leave of my department"; all Production gets overtime after 18:00.
   if (!db.prepare("SELECT 1 FROM settings WHERE key = 'leave_hod_ot_v1'").get()) {

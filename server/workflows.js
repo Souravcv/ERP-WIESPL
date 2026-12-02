@@ -149,6 +149,8 @@ function askExtra(ap, extra, comments, user) {
   updateRow('purchase_orders', ap.doc_id, { [step.field]: `${user.name} (${stamp()})`, approval_stage: EXTRA_STAGE, extra_approval: `Asked ${name} by ${user.name}: ${remarks}` }, user, { system: true });
 }
 
+// Documents decided by their own module (server/servicebill.js): DECIDE[doc type](approval, decision, comments, user).
+export const DECIDE = {};
 export function decide(approvalId, decision, comments, user, extra = null) {
   if (!['Approved', 'Rejected'].includes(decision)) throw new HttpError(400, 'Decision must be Approved or Rejected');
   const ap = getRow('approvals', approvalId);
@@ -167,6 +169,7 @@ export function decide(approvalId, decision, comments, user, extra = null) {
   return tx(() => {
     updateRow('approvals', approvalId, { status: decision, decided_by: user.name, decided_at: stamp(), comments: comments || ap.comments }, user, { system: true });
     if (ap.doc_type === JOURNEY_DOC) { journeyDecided(ap, decision, comments, user); return getRow('approvals', approvalId); }
+    if (DECIDE[ap.doc_type]) { DECIDE[ap.doc_type](ap, decision, comments, user); notifyDecision({ ...ap, comments }, decision, true, user); return getRow('approvals', approvalId); }
     if (!d) return getRow('approvals', approvalId);
     const flow = APPROVAL_FLOWS[ap.doc_type];
     const isExtra = ap.stage === EXTRA_STAGE;

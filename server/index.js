@@ -25,6 +25,8 @@ import * as sig from './signatures.js';
 import { tx } from './db.js';
 import { nextItemCode } from './hooks.js';
 import * as wf from './workflows.js';
+import * as bill from './servicebill.js';
+import { documentMailReady } from './mail.js';
 import * as flow from './boqflow.js';
 import { myTasks } from './tasks.js';
 import * as pay from './payments.js';
@@ -79,6 +81,7 @@ const PORT = Number(process.env.PORT) || 3000;
 migrate();
 pcost.migrateProjectCost();
 gate.migrateAccountsGate();
+bill.migrateServiceBills();
 ai.migrateAi();
 ai.startEngine(); // the built-in AI engine (data/ai-engine), when it is there
 seed();
@@ -151,6 +154,7 @@ const pickable = (entity, role) => canView(entity, role) || Object.entries(ENTIT
 // client web form are for the Settings page (the admin); the bond text is printed from the employee.
 const settingsFor = role => {
   const { web_mail_pass, ...all } = getSettings(); // the mail password goes in and never comes back out
+  all.mail_ready = documentMailReady(); // can the CRM send documents by email itself
   if (role === 'admin') return { ...all, web_mail_pass_set: !!web_mail_pass };
   const out = Object.fromEntries(Object.entries(all).filter(([k]) => !/^(hr_|web_)|^(payment_approval_limit|expense_po_limit|bill_tolerance_pct|overdue_interest_pct|sales_margin_pct|service_margin_pct)$/.test(k)));
   if (canView('employees', role)) out.hr_bond_template = all.hr_bond_template;
@@ -973,9 +977,12 @@ api.post('/invoices/:id/sent', wrap(req => svc.markInvoiceSent(req.params.id, re
 api.post('/costing_sheets/:id/to-quotation', wrap(req => svc.costingToQuotation(req.params.id, req.body?.quotation_id, req.user)));
 api.post('/costing_sheets/:id/proforma', wrap(req => svc.costingPI(req.params.id, req.user)));
 api.get('/costing_sheets/:id/selling', wrap(req => { if (!canView('costing_sheets', req.user.role)) throw new HttpError(403, 'No access'); return svc.sellingLines(getRow('costing_sheets', req.params.id)); }));
+api.get('/service/price/:id', wrap(req => bill.itemPrice(req.params.id, req.user)));
+api.get('/service_tickets/:id/bills', wrap(req => bill.ticketBills(req.params.id, req.user)));
+api.post('/service_tickets/:id/bill', wrap(req => bill.saveBill(req.params.id, req.body, req.user)));
+api.post('/invoices/:id/service-submit', wrap(req => bill.submitBill(req.params.id, req.user)));
 api.get('/service/analysis', wrap(req => svc.serviceAnalysis(req.user)));
 api.get('/dashboard/service', wrap(req => { if (!canView('service_tickets', req.user.role)) throw new HttpError(403, 'No access to service'); return svc.serviceDashboard(); }));
-api.post('/service/import/amc', need('amc_contracts'), express.raw({ type: () => true, limit: '20mb' }), wrap(req => svc.importAmc(req.body, req.user)));
 
 // ---------------------------------------------------------------- draft issue slips / dispatch challans / transfers
 const storeView = req => { if (!canView('stock_moves', req.user.role)) throw new HttpError(403, 'No access to stock movements'); };
@@ -1150,7 +1157,7 @@ api.get('/import/template/:kind', wrap(async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="WIESPL-import-${req.params.kind}.xlsx"`);
   res.end(Buffer.from(buf));
 }));
-const IMPORT_RIGHTS = { customers: 'customers', complaints: 'service_tickets', items: 'items', opening: 'stock_moves', stock: 'stock_moves', vendors: 'vendors', projects: 'projects', purchase_orders: 'purchase_orders', requisitions: 'requisitions' };
+const IMPORT_RIGHTS = { customers: 'customers', complaints: 'service_tickets', amc: 'amc_contracts', items: 'items', opening: 'stock_moves', stock: 'stock_moves', vendors: 'vendors', projects: 'projects', purchase_orders: 'purchase_orders', requisitions: 'requisitions' };
 api.post('/import/preview/:kind', express.raw({ type: () => true, limit: '60mb' }), wrap(async req => {
   const ent = IMPORT_RIGHTS[req.params.kind];
   if (!ent) throw new HttpError(404, 'Unknown import type');
@@ -1467,6 +1474,7 @@ api.put('/:entity/:id', wrap(req => {
   const { entity, id } = req.params;
   entityOr404(entity);
   if (!canWrite(entity, req.user.role)) throw new HttpError(403, 'You do not have permission to edit this');
+  if (entity === 'invoices') bill.guardInvoice(id);
   if (entity === 'work_tasks') {
     const cur = getRow('work_tasks', id);
     wt.guardUpdate(cur, req.body, req.user);
@@ -1529,6 +1537,7 @@ api.delete('/:entity/:id', wrap(req => {
   if (entity === 'projects' && db.prepare('SELECT 1 FROM project_budgets WHERE project_id = ?').get(row.id)) throw new HttpError(409, 'This project has a budget: set its status to Cancelled instead of deleting it');
   if (entity === 'payments') throw new HttpError(409, 'A receipt cannot be deleted; the GM can reverse it with a reason (e.g. cheque bounced)');
   if (entity === 'invoices' && row.status !== 'Draft') throw new HttpError(409, `An issued invoice cannot be deleted${hasFunction(req.user.role, 'pay_final') ? '; cancel it (with a reason) or make a credit note' : '; the GM can cancel it, or make a credit note'}`);
+  if (entity === 'invoices') bill.guardInvoice(id, true);
   if (entity === 'credit_notes' && !['Draft', 'Rejected'].includes(row.status)) throw new HttpError(409, `A ${row.status.toLowerCase()} credit note cannot be deleted`);
   if (entity === 'vendor_bills' && db.prepare("SELECT 1 FROM vendor_payments WHERE bill_id = ? AND status <> 'Draft'").get(row.id)) throw new HttpError(409, 'Payments are recorded against this bill; it cannot be deleted (record a debit note instead)');
   if (entity === 'boms' && flow.isLocked(row)) throw new HttpError(409, `${row.bom_no} is Final; Reopen it before deleting`);
@@ -1538,6 +1547,7 @@ api.delete('/:entity/:id', wrap(req => {
   }
   tx(() => {
     for (const s of emptySlips) deleteRow('stock_drafts', s.id, req.user);
+    if (entity === 'invoices') bill.invoiceDeleted(id);
     deleteRow(entity, id, req.user);
     if (entity === 'challans') dispatch.closeChallanGap(row, req.user); // later challans take the number down one
   });

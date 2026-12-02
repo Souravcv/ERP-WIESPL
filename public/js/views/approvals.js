@@ -19,12 +19,13 @@ const GROUPS = [
   ['Schedule Baseline', '📅', ['Schedule Baseline']],
   ['Production Plan', '🏭', ['Production Plan']],
   ['Credit Note', '↩️', ['Credit Note']],
+  ['Service Invoice', '🛠️', ['Service Invoice']],
   ['Confirmation', '🤝', ['Confirmation']],
 ];
 const groupOf = t => GROUPS.find(g => g[2].includes(t))?.[0] || t || 'Other';
 const iconOf = g => GROUPS.find(x => x[0] === g)?.[1] || '📄';
 const DOC_ENTITY = { Quotation: 'quotations', 'Purchase Order': 'purchase_orders', Requisition: 'requisitions', 'Sales Order': 'sales_orders', Payment: 'vendor_payments',
-  TDS: 'tds_sheets', Expense: 'expenses', Leave: 'leave_requests', 'Schedule Baseline': 'schedule_baselines', 'Credit Note': 'credit_notes', Confirmation: 'probation_reviews', 'Production Plan': 'production_plans' };
+  TDS: 'tds_sheets', Expense: 'expenses', Leave: 'leave_requests', 'Schedule Baseline': 'schedule_baselines', 'Credit Note': 'credit_notes', 'Service Invoice': 'invoices', Confirmation: 'probation_reviews', 'Production Plan': 'production_plans' };
 const VIEWS = [['mine', '🙋 Waiting for me'], ['pending', '⏳ All pending'], ['decided', '✔ Decided']];
 
 const daysSince = s => { const d = new Date(String(s || '').replace(' ', 'T')); return isNaN(d) ? null : Math.max(0, Math.floor((Date.now() - d) / 864e5)); };

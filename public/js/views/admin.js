@@ -285,6 +285,7 @@ const IMPORT_KINDS = [
   ['vendors', 'Vendors', 'Template, or your “Purchase Address with GST Details” sheet (name, address, email and GSTIN in one cell are split automatically; state comes from the GSTIN).'],
   ['customers', 'Customers / client list', 'Template, or the “WIESPL CLIENT LIST” workbook (Hospital Name, Dr. Name, City, State, System Detail, Qty, Status). The same hospital written twice becomes one customer; a name used in several cities gets its city.'],
   ['complaints', 'Complaint register', 'Template, or the “Complaint Register” workbook with all its year sheets. Import the client list first, so each complaint is linked to its customer. You can import a newer copy later: only what is new or closed since is taken.'],
+  ['amc', 'AMC / warranty register', 'Template, or the “AMC WARRANTY SERVICE REGISTER” workbook (Client ID, Hospital Name … S1 to S4, Start / End of AMC, AMC Amount). Import the client list first, so each AMC is linked to its customer. A newer copy updates the dates and amounts.'],
   ['purchase_orders', 'Past purchase orders', 'Template (one row per line), or a PO saved in the WIESPL PO format (e.g. “008 Venti-Tron … .xlsx”).'],
   ['requisitions', 'Material requisitions', 'Template, one row per material line.'],
   ['projects', 'Projects / work orders', 'Project / work order no, name, client, site, work order date.'],
@@ -319,7 +320,7 @@ export async function importView(root) {
       return;
     }
     const p = await api(`/import/preview/${kindSel.value}`, { method: 'POST', raw });
-    const people = ['customers', 'complaints'].includes(kindSel.value), q = p.complaints;
+    const people = ['customers', 'complaints', 'amc'].includes(kindSel.value), q = p.complaints, am = p.amc;
     const mode = h('select', { style: { width: 'auto' } }, h('option', { value: 'skip' }, 'Skip them (keep what is in the CRM)'), h('option', { value: 'update' }, 'Update the CRM records from the file'), people ? null : h('option', { value: 'add' }, 'Add them anyway as new records'));
     if (people) mode.value = 'update';
     const oldOpen = q?.notClosedOld ? h('select', { style: { width: 'auto' } }, h('option', { value: 'close' }, 'Close them, with the remark “Not marked closed in the old register”'), h('option', { value: 'open' }, 'Keep them open')) : null;
@@ -372,6 +373,7 @@ export async function importView(root) {
       q ? h('div', h('p', `${q.linked} complaint(s) are linked to their customer. ${q.notClosed} of this year ${q.notClosed === 1 ? 'is' : 'are'} not closed and will be open in the CRM.`),
         oldOpen ? h('label', { style: { margin: '8px 0' } }, `${q.notClosedOld} complaint(s) of earlier years were never marked closed. What should happen to them?`, oldOpen) : null,
         fold(`${q.unlinked.length} hospital(s) are not in the customer list (or not clear which one): their complaints are saved with the name only`, q.unlinked)) : null,
+      am ? h('div', h('p', `${am.active} AMC(s) are running today, ₹ ${Math.round(am.value).toLocaleString('en-IN')} a year. ${am.linked} of ${c.total} are linked to their customer.`), fold(`${am.unlinked.length} are not in the customer list (or not clear which one)`, am.unlinked)) : null,
       fold(`${p.notes?.length} correction(s) made while reading: please check`, p.notes),
       people ? null : dupNote,
       h('div.toolbar', h('b', 'Rows:'), filter),
@@ -395,7 +397,7 @@ export async function importView(root) {
                 ck.list.length ? h('table.data', { style: { maxWidth: '760px' } }, h('thead', h('tr', h('th', 'Code'), h('th', 'Item'), h('th.num', 'CRM'), h('th.num', 'Workbook'))),
                   h('tbody', ck.list.map(d => h('tr', h('td', d.code), h('td', d.name), h('td.num', d.crm), h('td.num', d.sheet))))) : null) : null,
               r.failed?.length ? h('ul', r.failed.map(x => h('li', x))) : null,
-              people ? h('a.btn.primary', { href: kindSel.value === 'customers' ? '#/list/customers' : '#/list/service_tickets' }, kindSel.value === 'customers' ? 'Open Customers' : 'Open Complaint Register') : h('div.toolbar', h('a.btn', { href: '#/stock-summary' }, 'Stock Summary'), h('a.btn', { href: '#/list/items' }, 'Items'), h('a.btn', { href: '#/list/vendors' }, 'Vendors'), h('a.btn', { href: '#/list/purchase_orders' }, 'Purchase Orders'))));
+              people ? [r.covered ? h('p', `${r.covered} complaint(s) are now linked to the AMC that covered them.`) : null, h('a.btn.primary', { href: `#/list/${{ customers: 'customers', complaints: 'service_tickets', amc: 'amc_contracts' }[kindSel.value]}` }, { customers: 'Open Customers', complaints: 'Open Complaint Register', amc: 'Open AMC Register' }[kindSel.value])] : h('div.toolbar', h('a.btn', { href: '#/stock-summary' }, 'Stock Summary'), h('a.btn', { href: '#/list/items' }, 'Items'), h('a.btn', { href: '#/list/vendors' }, 'Vendors'), h('a.btn', { href: '#/list/purchase_orders' }, 'Purchase Orders'))));
           } catch (err) { e.target.disabled = false; fail(err); }
         } }, `Import ${c.total - c.error} rows`),
         h('button.btn', { onclick: () => out.replaceChildren() }, 'Cancel'))));

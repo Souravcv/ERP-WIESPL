@@ -1,4 +1,4 @@
-// Excel import of the WIESPL client list and the complaint register (owner, 2 Dec 2026). Both run through the preview and
+// Excel import of the WIESPL client list, the complaint register and the AMC / warranty register (owner, 2 Dec 2026). Both run through the preview and
 // commit of importer.js: this file reads the sheets into operations and saves one operation.
 import { db } from './db.js';
 import { insertRow, updateRow } from './crud.js';
@@ -33,7 +33,7 @@ function like(a, b) {
 const GENERIC = /\b(hospitals?|eye|dr|multi|super|speciality|specialty|multispeciality|superspeciality|centre|center|pvt|ltd|and|the|clinic|netralaya?|nursing|home|rese?a?search|reasearch|institute|medical|college|nab)\b/g;
 // "H.V. Desai Eye Hospital" → "hvdesai"
 const core = s => { const t = String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' '); return norm(t.replace(GENERIC, ' ')) || norm(t); };
-const CITY = { banglore: 'bengaluru', benglore: 'bengaluru', bangalore: 'bengaluru', manglore: 'mangalore', lukhnow: 'lucknow', newjalpaiguri: 'jalpaiguri' };
+const CITY = { banglore: 'bengaluru', benglore: 'bengaluru', bangalore: 'bengaluru', manglore: 'mangalore', lukhnow: 'lucknow', newjalpaiguri: 'jalpaiguri', sevagram: 'wardha' };
 const REGION = { pune: 'hadapsar swargate nigdi aundh baner chinchwad narayangaon alephata kharadi wakad shikrapur talegaon pimpri kothrud koregaonpark', mumbai: 'chembur thane dombivali vasai nalasopara sanpada mahim kalamboli panvel navimumbai' };
 const city = s => { const n = norm(s); return CITY[n] || n; };
 const sameCity = (a, b) => { a = city(a); b = city(b); return !!a && !!b && (a === b || like(a, b) >= 0.7); };
@@ -59,7 +59,13 @@ export function clientMatcher(customers = db.prepare('SELECT id, name, place, co
     const who = [c => c.base === full, c => like(whole, c.core) >= 0.85, c => sameName(k, c.core) || (c.short.length >= 4 && sameName(k, c.short)), c => soundsLike(k, c.core), c => doctor && c.person.includes(k)];
     let hit = null;
     if (norm(place)) {
-      for (const w of where) for (const n of who) { if (hit) break; const r = all.filter(c => w(c) && n(c)); if (r.length) hit = r.sort((a, b) => like(b.base, full) - like(a.base, full))[0]; }
+      const word = s => (String(s || '').toLowerCase().match(/[a-z]+/) || [''])[0], first = word(hospital);
+      for (const w of where) {
+        // by the doctor only when that doctor has one hospital there
+        for (const [i, n] of who.entries()) { if (hit) break; const r = all.filter(c => w(c) && n(c)); if (r.length && (i < who.length - 1 || r.length === 1)) hit = r.sort((a, b) => like(b.base, full) - like(a.base, full))[0]; }
+        // "Chaitanya Steam Cell Centre" = "Chaitanya Lab": the same long first word, only one such client in the city
+        if (!hit && first.length >= 7) { const r = all.filter(c => w(c) && word(c.name) === first); if (r.length === 1) hit = r[0]; }
+      }
     } else {
       // no city written: perhaps it is in the name ("H V Desai Solapur"), else the only client of that name
       const r = all.filter(c => sameName(k, c.core)), named = r.filter(c => city(c.place).length > 3 && full.includes(city(c.place)));
@@ -89,6 +95,7 @@ const CLIENT = { name: /^(hospital|customer|client)name$|^hospital$/, person: /^
   gstin: /^gst/, system: /^systemdetail/, qty: /^systemqty/, status: /^systemstatus/, notes: /^notes?$|^remarks?$/ };
 export const CLIENT_STATUS = ['AMC', 'CAMC', 'Warranty', 'Paid', 'Prospective', 'In process', 'NA'];
 const STATE_OF = { hyderabad: 'Telangana', secunderabad: 'Telangana', karimnagar: 'Telangana', hubali: 'Karnataka', hubli: 'Karnataka', bagalkot: 'Karnataka', jodhpur: 'Rajasthan', jodhapur: 'Rajasthan', barshi: 'Maharashtra', jalna: 'Maharashtra' };
+const stateOf = (was, place) => STATE_OF[norm(place)] || STATES.find(s => norm(s) === norm(was)) || (was && STATES.map(s => [s, like(norm(s), norm(was))]).filter(x => x[1] >= 0.8).sort((a, b) => b[1] - a[1])[0]?.[0]) || (was ? 'Other' : null);
 export const isClientList = wb => wb.worksheets.some(ws => columns(ws, CLIENT, ['name', 'place', 'state']));
 
 export function parseClients(wb, plan, addOp) {
@@ -102,7 +109,7 @@ export function parseClients(wb, plan, addOp) {
       const g = k => (hd.cols[k] ? ws.getRow(r).getCell(hd.cols[k]).value : null), name = text(g('name'));
       if (!name || /^total/i.test(name) || /^example hospital$/i.test(name)) continue;
       const place = text(g('place')), was = text(g('state'));
-      const state = STATE_OF[norm(place)] || STATES.find(s => norm(s) === norm(was)) || (was && STATES.map(s => [s, like(norm(s), norm(was))]).filter(x => x[1] >= 0.8).sort((a, b) => b[1] - a[1])[0]?.[0]) || (was ? 'Other' : null);
+      const state = stateOf(was, place);
       if (was && state !== was) note(plan, ws.name, r, `${name}, ${place}: state "${was}" → ${state}`);
       const st = norm(text(g('status'))), status = CLIENT_STATUS.find(s => norm(s) === st) || null, system = text(g('system')), qty = Number(text(g('qty'))) || null;
       const row = { n: r, sheet: ws.name, name, place, state, status, qty, systems: system || qty ? `${system || 'System'}${qty ? ` × ${qty}` : ''}${status && status !== 'NA' ? ` (${status})` : ''}` : null,
@@ -230,9 +237,111 @@ export function parseComplaints(wb, plan, addOp) {
   plan.complaints.unlinked = [...unlinked].sort((a, b) => b[1] - a[1]).map(([n, c]) => `${n} (${c})`);
 }
 
+// ---------------------------------------------------------------- AMC / warranty register
+const AMC = { client_id: /^clientid/, hospital: /^hospitalname/, customer: /^customername/, address: /^address/, city: /^city/, state: /^state/, contact: /^contactperson/, mobile: /^mobile/, email: /^email/, system: /^systemdetails/,
+  months: /^warrantyduration/, wstart: /^warrantystart/, wend: /^endofwarranty/, services: /^noofservices|^servicescovered/, s1: /^s1$/, s2: /^s2$/, s3: /^s3$/, s4: /^s4$/,
+  astart: /^startofamc/, aend: /^endofamc/, agreed: /asperoriginal/, amount: /^amcamount$/, pc: /^particlecountstart/, pcnext: /^nextparticle/ };
+export const isAmcRegister = wb => wb.worksheets.some(ws => columns(ws, AMC, ['hospital', 'astart', 'aend']));
+const dmy = d => (d ? d.split('-').reverse().join('/') : '');
+const yearOn = (d, n) => { const [y, m, x] = d.split('-').map(Number); return real(y + n, m, x) || real(y + n, m, x - 1); };
+
+export function parseAmc(wb, plan, addOp) {
+  const clientOf = clientMatcher(), rows = [];
+  for (const ws of wb.worksheets) {
+    const hd = columns(ws, AMC, ['hospital', 'astart', 'aend']);
+    if (!hd) continue;
+    for (let r = hd.row + 1; r <= ws.rowCount; r++) {
+      const g = k => (hd.cols[k] ? ws.getRow(r).getCell(hd.cols[k]).value : null), hospital = text(g('hospital'));
+      if (!hospital || /^example hospital$/i.test(hospital)) continue;
+      const say = t => note(plan, ws.name, r, `${hospital}: ${t}`), amount = k => { const n = Number(String(cell(g(k)) ?? '').replace(/[,₹\s]/g, '')); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null; };
+      const count = k => { const c = cell(g(k)); return typeof c === 'number' && c > 0 && c < 200 ? c : /^\d{1,3}$/.test(text(g(k))) ? Number(text(g(k))) : null; };
+      const day = k => {
+        const d = dates(g(k))[0]?.d;
+        if (d) return d;
+        const m = text(g(k)).match(/(\d{1,2})[./-](\d{1,2})[./-](\d{4})/); // 31/11/2025 does not exist
+        if (!m || Number(m[2]) > 12) return null;
+        const last = iso(new Date(Date.UTC(Number(m[3]), Number(m[2]), 0)));
+        say(`date "${m[0]}" does not exist → ${dmy(last)}`);
+        return last;
+      };
+      // rows typed one column off: the warranty start in "duration", or the number of services in "S1"
+      let months = count('months'), wstart = day('wstart'), wend = day('wend'), services = count('services'), visits = ['s1', 's2', 's3', 's4'].map(day);
+      if (!months && dates(g('months')).length) { const a = day('months'); say(`warranty dates one column to the left → ${dmy(a)} to ${dmy(wstart)}`); months = count('wend'); wend = wstart; wstart = a; }
+      if (!services && count('s1') && count('s1') < 13 && !visits[0]) { services = count('s1'); visits = visits.slice(1); say('visit dates one column to the right, read as S1, S2, S3'); }
+      const amc_start = day('astart'); let amc_end = day('aend');
+      if (amc_start && amc_end && amc_end < amc_start) { const e = yearOn(amc_end, 1); say(`AMC ends before it starts (${dmy(amc_end)}) → ${dmy(e)}`); amc_end = e; }
+      if (amc_start && amc_end && Date.parse(amc_end) - Date.parse(amc_start) > 380 * 864e5) say(`AMC of more than a year, ${dmy(amc_start)} to ${dmy(amc_end)}: please check`);
+      // a visit a year too late ("01/12/2027" between September 2026 and May 2027)
+      visits = visits.map((v, i) => { const next = visits.slice(i + 1).find(Boolean); if (v && next && v > next) { const e = yearOn(v, -1); if (e < next && (!visits[i - 1] || e > visits[i - 1])) { say(`visit S${i + 1} ${dmy(v)} → ${dmy(e)}`); return e; } } return v; });
+      const planned = visits.map((v, i) => ({ visit: `S${i + 1}`, planned: v || '', done: '', report: '', remark: '' })).filter(v => v.planned);
+      if (amc_start && planned.length && planned.every(v => v.planned < amc_start) && amc_end >= today()) say('the visit dates are of the year before: plan the visits of this AMC');
+      const city0 = text(g('city')), was = text(g('state')), state = stateOf(was, city0);
+      if (was && state !== was) say(`state "${was}" → ${state}`);
+      const person = text(g('customer')), client = clientOf(hospital, city0) || (/\bdr/i.test(person) ? clientOf(person.replace(/^dr[.,\s]*/i, 'Dr '), city0) : null);
+      rows.push({ sheet: ws.name, n: r, client, data: { client_id: text(g('client_id')) || null, hospital, customer_id: client?.id || null, customer_name: person || null, address: lines(g('address')) || null, city: city0 || null, state,
+        contact_person: text(g('contact')) || null, mobile: lines(g('mobile')).split('\n').join(' / ') || null, email: lines(g('email')).replace(/'/g, '').split('\n').join(', ') || null, system_details: text(g('system')) || null,
+        warranty_months: months, warranty_start: wstart, warranty_end: wend, services_covered: services, amc_start, amc_end, amc_amount_agreement: amount('agreed'), amc_amount: amount('amount'), particle_count_date: day('pc'), particle_next: day('pcnext'),
+        coverage: amc_start ? 'AMC' : wstart ? 'Warranty' : 'None', service_plan: planned } });
+    }
+  }
+  // the same client id and hospital again = its earlier AMC years: the newest is the record, the others go in its notes
+  const by = new Map();
+  for (const x of rows) { const k = `${norm(x.data.client_id)}|${norm(x.data.hospital)}`; (by.get(k) || by.set(k, []).get(k)).push(x); }
+  const have = db.prepare('SELECT id, client_id, hospital, city FROM amc_contracts').all();
+  plan.amc = { active: 0, value: 0, linked: 0, unlinked: [] };
+  for (const list of by.values()) {
+    list.sort((a, b) => String(b.data.amc_start || '').localeCompare(String(a.data.amc_start || '')));
+    const [x, ...before] = list, d = x.data;
+    if (before.length) {
+      d.notes = `Earlier AMC: ${before.map(o => `${dmy(o.data.amc_start)} to ${dmy(o.data.amc_end)}${o.data.amc_amount ? `, ₹ ${o.data.amc_amount.toLocaleString('en-IN')}` : ''}`).join('; ')}`;
+      for (const o of before) { note(plan, o.sheet, o.n, `${d.hospital}: earlier AMC year, written in the notes of row ${x.n}`); for (const [k, v] of Object.entries(o.data)) if (['address', 'contact_person', 'mobile', 'email', 'warranty_months', 'services_covered'].includes(k) && !d[k]) d[k] = v; }
+    }
+    const T = today(), live = d.amc_start && d.amc_end >= T;
+    if (live) { plan.amc.active++; plan.amc.value += d.amc_amount || 0; }
+    if (x.client) plan.amc.linked++; else plan.amc.unlinked.push([d.hospital, d.city].filter(Boolean).join(', '));
+    const hit = have.find(h => norm(h.hospital) === norm(d.hospital) && (norm(h.client_id) === norm(d.client_id) || (!h.client_id && norm(h.city) === norm(d.city))));
+    addOp(plan, { sheet: x.sheet, n: x.n, kind: 'amc', errors: [], dupId: hit?.id || null, data: d,
+      label: `${d.hospital}${d.city ? ', ' + d.city : ''} · ${d.amc_start ? `AMC ${dmy(d.amc_start)} to ${dmy(d.amc_end)}${live ? '' : ' (over)'}` : d.wstart || d.warranty_start ? `warranty to ${dmy(d.warranty_end)}` : 'no dates'}${d.amc_amount ? ` · ₹ ${d.amc_amount.toLocaleString('en-IN')}` : ''}${x.client ? ` · client: ${x.client.name}` : ''}` });
+  }
+}
+export function saveAmcOp(op, mode, user) {
+  const filled = Object.fromEntries(Object.entries(op.data).filter(([, v]) => v != null && v !== ''));
+  // the client's address and email, where the customer has none (its invoices need them)
+  const c = filled.customer_id && db.prepare('SELECT address, email FROM customers WHERE id = ?').get(filled.customer_id), mail = (String(filled.email || '').match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0];
+  if (c && ((!c.address && filled.address) || (!c.email && mail))) updateRow('customers', filled.customer_id, { ...(!c.address && filled.address ? { address: filled.address } : {}), ...(!c.email && mail ? { email: mail } : {}) }, user, { system: true });
+  if (!op.dupId) { insertRow('amc_contracts', filled, user, { system: true }); return 'created'; }
+  if (mode !== 'update') return 'skipped';
+  const now = db.prepare('SELECT * FROM amc_contracts WHERE id = ?').get(op.dupId), { service_plan, notes, customer_id, ...rest } = filled;
+  const patch = Object.fromEntries(Object.entries(rest).filter(([k, v]) => String(now[k] ?? '') !== String(v)));
+  // the visits of the same AMC stay as they are in the CRM (with what is done); a new AMC year brings its own
+  if (service_plan?.length && (now.amc_start !== (filled.amc_start ?? null) || !JSON.parse(now.service_plan || '[]').length)) patch.service_plan = service_plan;
+  if (notes && !now.notes) patch.notes = notes;
+  if (customer_id && !now.customer_id) patch.customer_id = customer_id;
+  if (!Object.keys(patch).length) return 'skipped';
+  updateRow('amc_contracts', op.dupId, patch, user, { system: true });
+  return 'updated';
+}
+
+// The AMC or warranty that covers a customer on a day; only when there is exactly one.
+export function coverOn(customerId, date) {
+  if (!customerId || !date) return null;
+  const r = db.prepare(`SELECT id FROM amc_contracts WHERE customer_id = ? AND ((COALESCE(amc_start, '') <> '' AND ? BETWEEN amc_start AND COALESCE(NULLIF(amc_end, ''), '9999')) OR (COALESCE(warranty_start, '') <> '' AND ? BETWEEN warranty_start AND COALESCE(NULLIF(warranty_end, ''), '0000')))`).all(Number(customerId), date, date);
+  return r.length === 1 ? r[0].id : null;
+}
+// Complaints already in the CRM get the AMC that covered them, so "In AMC" and the calls used are right.
+export function linkAmcTickets(user) {
+  let n = 0;
+  for (const t of db.prepare('SELECT id, customer_id, date FROM service_tickets WHERE amc_id IS NULL AND customer_id IS NOT NULL').all()) {
+    const a = coverOn(t.customer_id, t.date);
+    if (a) { updateRow('service_tickets', t.id, { amc_id: a }, user, { system: true }); n++; }
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------- save one row. Returns 'created', 'updated' or 'skipped'.
 export function saveClientOp(op, mode, user, opts) {
   const filled = Object.fromEntries(Object.entries(op.data).filter(([, v]) => v != null && v !== ''));
+  if (op.kind === 'amc') return saveAmcOp(op, mode, user);
   if (op.dupId && mode !== 'update') return 'skipped';
   if (op.kind === 'customer') {
     if (!op.dupId) { insertRow('customers', filled, user, { system: true }); return 'created'; }
