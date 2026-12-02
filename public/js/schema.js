@@ -375,7 +375,11 @@ const BILL_ADJ = `MAX(0, MIN(${BILL_OWN}, (SELECT COALESCE(SUM(p.amount),0) FROM
      FROM vendor_bills b2 WHERE b2.po_id = {t}.po_id AND (b2.bill_date < {t}.bill_date OR (b2.bill_date = {t}.bill_date AND b2.id < {t}.id)))))`;
 export const TDS_SECTIONS = { '': 0, '194C – Contractor / job work': 2, '194C – Contractor (individual / HUF)': 1, '194J – Professional / technical': 10, '194I – Rent': 10, '194H – Commission': 5, '194Q – Purchase of goods': 0.1 };
 export const EXPENSE_NO_PO = ['Salary / Wages', 'Rent', 'Electricity / Utilities', 'Statutory / Govt fees', 'Travel / Conveyance', 'Food / Lodging'];
-export const EXPENSE_CATEGORIES = [...EXPENSE_NO_PO, 'Site expenses (petty)', 'Courier / Postage', 'Repairs (small)', 'Other'];
+export const EXPENSE_CATEGORIES = [...EXPENSE_NO_PO, 'Site expenses (petty)', 'Local labour', 'Transport', 'Courier / Postage', 'Repairs (small)', 'Other'];
+// Project costing: the heads of a project's budget (the same as the order acceptance) and where each expense goes
+export const COST_HEADS = ['Material', 'Labour / installation', 'Travel & stay', 'Transport', 'Other'];
+export const EXPENSE_HEAD = { 'Salary / Wages': 'Labour / installation', 'Local labour': 'Labour / installation', 'Travel / Conveyance': 'Travel & stay', 'Food / Lodging': 'Travel & stay', Transport: 'Transport', 'Courier / Postage': 'Transport' };
+export const SITE_EXPENSE_CATEGORIES = ['Site expenses (petty)', 'Local labour', 'Transport', 'Travel / Conveyance', 'Food / Lodging', 'Repairs (small)', 'Other'];
 // TDS the customer deducts when paying us (we claim it against Form 26AS / the Form 16A they send).
 export const CUSTOMER_TDS = ['', '194C – Contract work', '194J – Professional / technical', '194Q – Purchase of goods', 'GST TDS (Govt, sec 51)', 'Other'];
 export const MILESTONE_TRIGGERS = ['With PO / advance', 'Before dispatch', 'On delivery', 'On installation', 'On commissioning / handover', 'Running bill', 'Other'];
@@ -2221,6 +2225,9 @@ export const ENTITIES = {
       { key: 'vendor_id', label: 'Vendor', type: 'ref', ref: 'vendors', hint: 'Taken from the PO' },
       { key: 'project_id', label: 'Project', type: 'ref', ref: 'projects', readonly: true },
       { key: 'amount', label: 'Invoice Amount incl. GST (₹)', type: 'money', required: true },
+      { key: 'taxable', label: 'Value without GST (₹)', type: 'money', hint: 'Blank = worked out from the GST of the PO' },
+      { key: 'itc', label: 'GST Credit', type: 'select', options: ['', 'Claimable', 'Not claimable'], hint: 'Blank = claimable. Not claimable: the GST becomes part of the project cost' },
+      { key: 'cost_head', label: 'Count in Project as', type: 'select', options: ['', ...COST_HEADS], hint: 'Only for labour, services and material sent straight to site. Blank = came through the store (counted when issued)' },
       { key: 'due_date', label: 'Payment Due', type: 'date', hint: 'From the PO payment terms if blank' },
       { key: 'match_note', label: '3-way check (PO – received – bill)', type: 'text', readonly: true, span: 2 },
       { key: 'override_by', label: '3-way override by (GM)', type: 'text', readonly: true },
@@ -2304,6 +2311,8 @@ export const ENTITIES = {
       { key: 'amount', label: 'Amount (₹)', type: 'money', required: true },
       { key: 'description', label: 'What for', type: 'textarea', span: 2, required: true },
       { key: 'mode', label: 'Mode', type: 'select', options: ['Cash', 'NEFT / RTGS', 'UPI', 'Cheque', 'Other'], default: 'Cash' },
+      { key: 'gst_amount', label: 'GST in the Amount (₹)', type: 'money', readonly: true },
+      { key: 'itc', label: 'GST Credit', type: 'text', readonly: true },
       { key: 'reference', label: 'UTR / Cheque No', type: 'text', readonly: true },
       { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Pending Approval', 'Approved', 'Paid', 'Rejected', 'Reversed'], default: 'Draft', readonly: true },
       { key: 'approval_stage', label: 'Waiting For', type: 'text', readonly: true },

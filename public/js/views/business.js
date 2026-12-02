@@ -1,6 +1,6 @@
 // MD view – business results: what is entered so far, the company's monthly P&L and cash, profit per project,
 // and store issues still to be linked to a project (by the "issued to" text on the slip). Server: server/business.js.
-import { h, api, toast, busy, confirmBox, tip } from '../ui.js';
+import { h, api, toast, busy, confirmBox, tip, state } from '../ui.js';
 import { inr } from '../calc.js';
 
 const rs = v => {
@@ -81,6 +81,7 @@ export async function businessView(root, fyArg) {
   // 4. Profit per project
   const flagCol = f => f.includes('above') ? 'var(--bad)' : f.includes('No order') ? 'var(--muted)' : 'var(--warn)';
   const pt = p.totals;
+  const costing = state.user.role === 'admin' || String(state.settings.project_cost_on || '') === '1';
   const projects = h('div.card', h('h2', 'Profit per project (active and on hold)'),
     h('p.muted', 'Cost so far = material out of the store for the project + porter + paid site expenses. Margin left = order value − cost so far. Tap a project for its purchase detail.'),
     h('div.table-wrap', h('table.data', { style: { fontSize: '13px' } },
@@ -89,7 +90,7 @@ export async function businessView(root, fyArg) {
         const costCell = h('td.num', rs(x.cost));
         tip(costCell, `Material ₹ ${inr(x.material, 0)} · porter ₹ ${inr(x.porter, 0)} · site expenses ₹ ${inr(x.expenses, 0)}`);
         return h('tr.clickable', { onclick: e => { if (e.target.closest('a')) return; location.hash = `#/project-analysis/${x.id}`; } },
-          h('td', h('div', x.name), h('div.muted', { style: { fontSize: '12px' } }, [x.no, x.customer, x.stage].filter(Boolean).join(' · '))),
+          h('td', h('div', x.name), h('div.muted', { style: { fontSize: '12px' } }, [x.no, x.customer, x.stage].filter(Boolean).join(' · ')), costing ? h('a', { href: `#/project-cost/${x.id}` }, 'Budget & profit ›') : null),
           h('td.num', x.order_value ? rs(x.order_value) : h('a', { href: `#/edit/projects/${x.id}`, title: 'Enter the order value (basic) on the project' }, 'Set ›')),
           h('td.num', x.order_value ? `${rs(x.invoiced)} (${x.billed_pct}%)` : rs(x.invoiced)),
           h('td.num', rs(x.received)),

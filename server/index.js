@@ -62,6 +62,7 @@ import * as pofollow from './pofollow.js';
 import * as news from './news.js';
 import * as loginlog from './loginlog.js';
 import * as business from './business.js';
+import * as pcost from './projectcost.js';
 import * as mdweekly from './mdweekly.js';
 const { draftRow } = sf;
 import { exportEntity, importEnquiries } from './excel.js';
@@ -74,6 +75,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 
 migrate();
+pcost.migrateProjectCost();
 ai.migrateAi();
 ai.startEngine(); // the built-in AI engine (data/ai-engine), when it is there
 seed();
@@ -1006,6 +1008,14 @@ api.post('/stock/min-levels', need('items'), wrap(req => stock.setMinLevels(req.
 const needBusiness = req => { if (!hasFunction(req.user.role, 'see_business')) throw new HttpError(403, 'Business results are for the MD (Roles: see business results)'); };
 api.get('/business/overview', wrap(req => { needBusiness(req); return business.overview({ fy: req.query.fy }); }));
 api.get('/business/projects', wrap(req => { needBusiness(req); return business.projects({ all: req.query.all === '1' }); }));
+// Project costing: budget, actual cost and profit per project (rights and the on / off switch are checked in projectcost.js)
+api.put('/project-cost/switch', wrap(req => pcost.setSwitch(!!req.body?.on, req.user)));
+api.get('/project-cost/:id', wrap(req => pcost.view(req.params.id, req.user)));
+api.put('/project-cost/:id/budget', wrap(req => pcost.saveBudget(req.params.id, req.body, req.user)));
+api.put('/expenses/:id/gst', wrap(req => pcost.setExpenseGst(req.params.id, req.body, req.user)));
+api.get('/site-expenses', wrap(req => pcost.siteExpenses(req.user)));
+api.post('/site-expenses', wrap(req => pcost.addSiteExpense(req.body, req.user)));
+api.get('/site-expenses/photo/:id', wrap((req, res) => { const a = roles.attachmentFile(pcost.siteExpensePhoto(req.params.id, req.user)); res.setHeader('Content-Type', a.mime); res.sendFile(a.full); }));
 api.get('/business/unlinked', wrap(req => { needBusiness(req); return business.unlinked(); }));
 // the MD's weekly summary; who it is emailed to is for the MD and admin only
 const needWeeklyMail = req => { needBusiness(req); if (!mdweekly.mayMail(req.user)) throw new HttpError(403, 'Only the MD or an admin sets the weekly email'); };
@@ -1353,6 +1363,7 @@ api.delete('/files/:id', wrap(req => {
   const a = roles.attachmentFile(req.params.id);
   if (a.entity.startsWith('journey:')) { journey.removeFile(a, req.user); return { ok: true }; }
   if (a.entity === 'service_reports' && db.prepare('SELECT status FROM service_reports WHERE id = ?').get(a.record_id)?.status === 'Completed') throw new HttpError(409, 'This service report is signed: its photos cannot change');
+  if (a.entity === 'expenses' && !['Draft', 'Rejected'].includes(db.prepare('SELECT status FROM expenses WHERE id = ?').get(a.record_id)?.status || 'Draft')) throw new HttpError(409, 'The bill of a submitted expense cannot be removed');
   roles.deleteAttachment(req.params.id, req.user, canDelete(a.entity, req.user.role));
   return { ok: true };
 }));
@@ -1479,6 +1490,7 @@ api.delete('/:entity/:id', wrap(req => {
   if (entity === 'production_reports' && row.status === 'Submitted') throw new HttpError(409, 'A submitted daily report cannot be deleted; reopen it first');
   if (entity === 'production_orders' && db.prepare("SELECT 1 FROM production_reports r, json_each(COALESCE(NULLIF(r.lines, ''), '[]')) j WHERE CAST(json_extract(j.value, '$.order_id') AS INTEGER) = ? LIMIT 1").get(row.id)) throw new HttpError(409, 'This order is on daily production reports; cancel it instead');
   const emptySlips = entity === 'material_requests' ? sf.emptySlipsOfMR(row) : [];
+  if (entity === 'projects' && db.prepare('SELECT 1 FROM project_budgets WHERE project_id = ?').get(row.id)) throw new HttpError(409, 'This project has a budget: set its status to Cancelled instead of deleting it');
   if (entity === 'payments') throw new HttpError(409, 'A receipt cannot be deleted; the GM can reverse it with a reason (e.g. cheque bounced)');
   if (entity === 'invoices' && row.status !== 'Draft') throw new HttpError(409, `An issued invoice cannot be deleted${hasFunction(req.user.role, 'pay_final') ? '; cancel it (with a reason) or make a credit note' : '; the GM can cancel it, or make a credit note'}`);
   if (entity === 'credit_notes' && !['Draft', 'Rejected'].includes(row.status)) throw new HttpError(409, `A ${row.status.toLowerCase()} credit note cannot be deleted`);

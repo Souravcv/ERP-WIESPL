@@ -1079,6 +1079,7 @@ function actionsFor(entity, row, reload, ctx = {}) {
     case 'projects':
       if (canView('schedule_activities', state.user.role)) A.push(h('a.btn.primary', { href: `#/planner/${id}` }, '📅 Planner (Gantt)'));
       A.push(h('a.btn', { href: `#/project-analysis/${id}` }, '📈 Purchase analysis'));
+      if (hasFunction(state.user.role, 'see_business') && (state.user.role === 'admin' || String(state.settings.project_cost_on || '') === '1')) A.push(h('a.btn', { href: `#/project-cost/${id}` }, '💹 Budget & profit'));
       if (can('boqs')) A.push(h('button.btn.primary', { onclick: go(() => newBoqDialog({ project_id: id })) }, '📂 New Work Order (upload)'));
       if (can('boms')) A.push(h('button.btn', { onclick: go(() => newBomDialog({ project_id: id })) }, '📑 New BOQ (bill of material)'));
       if (can('requisitions')) A.push(h('button.btn', { onclick: () => newRecord('requisitions', { project_id: id }) }, '📝 Requisition'));
@@ -1170,6 +1171,12 @@ function actionsFor(entity, row, reload, ctx = {}) {
         await post(`/${entity}/${id}/submit`);
         toast('Sent for approval'); window.dispatchEvent(new Event('approvals-changed')); reload();
       }) }, '📤 Submit for approval'));
+      if (entity === 'expenses' && hasFunction(role, 'pay_approve') && ['Pending Approval', 'Approved', 'Paid'].includes(st)) A.push(h('button.btn', { onclick: go(async () => {
+        const g = h('input', { type: 'number', min: 0, step: '0.01', inputmode: 'decimal', value: row.gst_amount ?? '' }), itc = h('select', ['Claimable', 'Not claimable'].map(x => h('option', x)));
+        itc.value = row.itc || 'Claimable';
+        if (!(await modal(`GST in ${row.voucher_no} (₹ ${inr(row.amount)})`, h('div.grid', h('label', 'GST in the bill (₹), blank = none', g), h('label', 'GST credit', itc)), [{ label: 'Cancel', value: false }, { label: 'Save', cls: 'primary', value: true }]))) return;
+        await api(`/expenses/${id}/gst`, { method: 'PUT', body: { gst_amount: g.value, itc: itc.value } }); toast('Saved'); reload();
+      }) }, '🧾 GST in this bill'));
       if (st === 'Approved' && hasFunction(role, 'pay_record')) A.push(h('button.btn.good', { onclick: go(async () => {
         const date = h('input', { type: 'date', value: today() });
         const mode = h('select', ['NEFT / RTGS', 'Cheque', 'UPI', 'Cash', 'DD', 'Other'].map(x => h('option', x))); mode.value = row.mode || 'NEFT / RTGS';

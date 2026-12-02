@@ -60,7 +60,7 @@ const DAILY = {
     ['#/list/items', '🗃️', 'Items', 'items'], ['#/min-levels', '📉', 'Minimum stock', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock summary', 'fn:see_store_stock']],
   purchase: [['#/list/requisitions', '📝', 'Requisitions', 'requisitions'], ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO tracker', 'purchase_orders'],
     ['#/materials', '📦', 'Material tracker', 'purchase_orders'], ['#/list/vendors', '🏭', 'Vendors', 'vendors'], ['#/item-links', '🔗', 'Store item links', 'boms']],
-  site: [['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/site-material', '🧾', 'Site material', 'projects'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'],
+  site: [['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/site-material', '🧾', 'Site material', 'projects'], ['#/site-expense', '💵', 'Site expense', 'set:project_cost_on'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'],
     ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'], ['#/planner', '📅', 'Project planner', 'schedule_activities'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
   design: [['#/list/boqs', '📂', 'Work orders', 'boqs'], ['#/list/boms', '📑', 'BOQs', 'boms'], ['#/list/material_approvals', '📐', 'Drawing & material approvals', 'material_approvals'],
     ['#/design-desk', '📐', 'Design desk', 'fn:design_desk'], ['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
@@ -86,7 +86,7 @@ function buildNav(pending = 0) {
   // each screen once (the first place that has it), with its short name; the explanation in brackets shows on hover
   const seen = new Set();
   const once = href => !seen.has(href) && seen.add(href);
-  const may = who => (who.startsWith('fn:') ? hasFunction(role, who.slice(3)) : canView(who, role));
+  const may = who => (who.startsWith('set:') ? String(state.settings?.[who.slice(4)] || '') === '1' : who.startsWith('fn:') ? hasFunction(role, who.slice(3)) : canView(who, role));
   const personal = [h('a.nav-ai', { href: '#/ai' }, '🤖 WIESPL AI'), WORKER_ROLES.includes(role) ? null : h('a', { href: '#/drafts' }, '📝 My drafts'), h('a', { href: '#/policies' }, '📜 Company Policies'),
     h('a', { href: '#/performance' }, '📈 Performance'), hasFunction(role, 'screen_taskboard') ? h('a', { href: '#/taskboard' }, '🗂️ Task board') : null, hasFunction(role, 'screen_news') ? h('a', { href: '#/news' }, '📰 News') : null].filter(Boolean);
   if (family) {
@@ -214,6 +214,8 @@ async function route() {
       case 'store-check': await storeCheckView(view); break;
       case 'tasks': await tasksView(view); refreshPending(); break;
       case 'project-analysis': await projectAnalysisView(view, a); break;
+      case 'project-cost': { const { projectCostView } = await import('./views/projectcost.js'); await projectCostView(view, a); break; }
+      case 'site-expense': { const { siteExpenseView } = await import('./views/projectcost.js'); await siteExpenseView(view); break; }
       case 'business': { if (a === 'weekly') { const m = await import('./views/mdweekly.js'); await m.weeklyView(view, b); break; } const { businessView } = await import('./views/business.js'); await businessView(view, a); break; }
       case 'materials': { const { materialsView } = await import('./views/materials.js'); await materialsView(view, a); break; }
       case 'project-store': { const { projectStoreView } = await import('./views/projectstore.js'); await projectStoreView(view, a); break; }

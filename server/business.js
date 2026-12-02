@@ -11,6 +11,7 @@
 import { db, audit } from './db.js';
 import { HttpError, insertRow } from './crud.js';
 import { stockSummary } from './stock.js';
+import { isOn, projectCost } from './projectcost.js';
 
 const r0 = n => Math.round(Number(n) || 0);
 const today = () => new Date().toLocaleString('sv-SE').slice(0, 10);
@@ -117,7 +118,8 @@ export function projects(q = {}) {
     const expenses = one("SELECT SUM(amount) v FROM expenses WHERE project_id = ? AND status = 'Paid'", p.id);
     const committed = one(`SELECT SUM(json_extract(j.value, '$.qty') * json_extract(j.value, '$.rate')) v FROM purchase_orders po, json_each(po.lines) j
       WHERE po.status NOT IN ('Draft', 'Cancelled', 'Rejected', 'Archived (old)') AND (COALESCE(json_extract(j.value, '$.project_id'), po.project_id) = ?)`, p.id);
-    const cost = material + porter + expenses;
+    // with project costing on: the same cost as its Budget & profit screen (also vendor bills direct to the project)
+    const cost = isOn() ? projectCost(p.id, { guesses: [] }).actual : material + porter + expenses;
     const spentPct = order ? Math.round(cost / order * 100) : null;
     const flags = [];
     if (!order) flags.push('No order value');
@@ -141,7 +143,7 @@ const CITY = new Set(['pune', 'mumbai', 'nagpur', 'delhi', 'solapur', 'amravati'
 const words = s => new Set(String(s || '').toLowerCase().replace(/[^a-z]+/g, ' ').split(' ').filter(w => w.length > 2 && !STOP.has(w)));
 
 const sorted = w => [...w].sort().join(''); // "nobel" = "noble"
-function bestProject(name, projectsList) {
+export function bestProject(name, projectsList) {
   const a = words(name);
   if (!a.size) return null;
   let best = null, tie = false;
@@ -160,7 +162,7 @@ function bestProject(name, projectsList) {
 }
 
 export function unlinked() {
-  const rows = db.prepare(`SELECT TRIM(m.issued_to) name, COUNT(*) lines, SUM(m.qty * COALESCE(m.rate, i.rate, 0)) value, MIN(m.date) first, MAX(m.date) last
+  const rows = db.prepare(`SELECT TRIM(m.issued_to) name, COUNT(*) lines, SUM(CASE WHEN m.type = 'RETURN' THEN -1 ELSE 1 END * m.qty * COALESCE(m.rate, i.rate, 0)) value, MIN(m.date) first, MAX(m.date) last
     FROM stock_moves m JOIN items i ON i.id = m.item_id
     WHERE m.project_id IS NULL AND m.type IN ('OUTWARD', 'RETURN') AND TRIM(COALESCE(m.issued_to, '')) <> '' GROUP BY 1 ORDER BY value DESC`).all();
   const plist = db.prepare('SELECT p.id, p.name, p.site, c.name customer FROM projects p LEFT JOIN customers c ON c.id = p.customer_id').all();

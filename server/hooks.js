@@ -1,5 +1,6 @@
 // Per-module business rules applied on every save: document numbering, totals, derived fields.
 import { taskSaved as journeyTaskSaved } from './journey.js';
+import { checkBillHead } from './projectcost.js';
 import { afterFollowup } from './pofollow.js';
 import { db, nextSeq, getSettings } from './db.js';
 import { quoteTotals, linesTotals, gstTotals, poTotals } from '../public/js/calc.js';
@@ -329,6 +330,14 @@ export function beforeSave(name, row, existing, user) {
         const no = String(row.bill_no ?? existing?.bill_no ?? '').trim();
         const dup = no && db.prepare('SELECT b.id, p.po_no FROM vendor_bills b LEFT JOIN purchase_orders p ON p.id = b.po_id WHERE lower(trim(b.bill_no)) = lower(?) AND b.vendor_id = ? AND b.id <> ?').get(no, row.vendor_id ?? existing?.vendor_id, existing?.id ?? 0);
         if (dup) throw Object.assign(new Error(`Invoice ${no} of this vendor is already entered (PO ${dup.po_no || ''})`), { status: 409 });
+        checkBillHead(row, existing);
+        // the value without GST: as typed, else in the proportion of the PO
+        const amt = Number(row.amount ?? existing?.amount) || 0;
+        if ((row.taxable ?? existing?.taxable) == null && amt && poId) {
+          const t = db.prepare('SELECT subtotal, tax FROM purchase_orders WHERE id = ?').get(Number(poId));
+          if (Number(t?.subtotal) > 0) row.taxable = Math.round(amt * t.subtotal / (Number(t.subtotal) + (Number(t.tax) || 0)) * 100) / 100;
+        }
+        if (Number(row.taxable ?? existing?.taxable) > amt) throw Object.assign(new Error('The value without GST cannot be more than the invoice amount'), { status: 400 });
         // Bill due date: the PO's next payment still due.
         if (po && !(row.due_date ?? existing?.due_date)) row.due_date = parse(po.payment_schedule, []).filter(p => p.status !== 'Paid' && p.due_date).map(p => p.due_date).sort()[0] || null;
       }
