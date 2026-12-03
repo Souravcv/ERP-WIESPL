@@ -376,7 +376,7 @@ function poDoc(po, v, s, internal = false) {
       td([h('b', 'To'), h('br'), h('b', v.name), h('br'), ...multiline(v.address || ''), [v.city, v.state, v.pincode].filter(Boolean).length ? [h('br'), [v.city, v.state, v.pincode].filter(Boolean).join(', ')] : null,
         v.gstin ? [h('br'), `GST No. : ${v.gstin}`] : null, v.emails ? [h('br'), `Email :- ${String(v.emails).split('\n').join(' ')}`] : null], { style: { width: '38%' } }),
       td([h('b', 'Delivery & Billing Address'), h('br'), ...multiline(po.delivery_address || s.po_delivery_address || '')], { style: { width: '32%' } }),
-      td([h('b', 'Contact person :'), ' ', po.contact_person || '', h('br'), po.contact_phone || '', h('br'), ...String(po.contact_emails || '').split(/[,;]\s*/).filter(Boolean).flatMap(e => [`Email : ${e}`, h('br')])])),
+      td([h('b', 'Contact person :'), ' ', h('span', { style: { whiteSpace: 'nowrap' } }, [po.contact_person, po.contact_phone].filter(Boolean).join(' – ')), h('br'), ...String(po.contact_emails || '').split(/[,;]\s*/).filter(Boolean).flatMap(e => [`Email : ${e}`, h('br')])])),
       // Contact person, and the contact number on the row below, for the vendor and for us.
       h('tr', td(`Contact Person : ${po.vendor_contact || v.contact_person || ''}`), td(`Contact Person : ${po.contact_person || ''}`, { colspan: 2 })),
       h('tr', td(`Contact No : ${po.vendor_phone || v.phone || ''}`), td(`Contact No : ${po.contact_phone || ''}`, { colspan: 2 })))),
@@ -385,12 +385,12 @@ function poDoc(po, v, s, internal = false) {
       h('tr', td([h('b', 'Ref.:- '), po.quotation_ref ? `Your quotation / P.I. No. ${po.quotation_ref}${po.quotation_date ? ' dated ' + fmtDate(po.quotation_date).replaceAll('/', '.') : ''}` : 'Your quotation / P.I. No. & date'])),
       h('tr', td(multiline(s.po_greeting || ''))))),
     h('table', { style: { marginTop: '-1px' } },
-      h('thead', h('tr', ['Sr. No.', 'Item No.', 'HSN', 'ITEM NAME & SPECIFICATION', 'Qty.', 'UOM', 'Rate (₹)', 'GST', 'Amount (₹)'].map((x, i) => h('th' + (i >= 4 && i !== 5 ? '.num' : ''), x)))),
+      h('thead', h('tr', ['Sr. No.', 'Item No.', 'HSN', 'ITEM NAME & SPECIFICATION', 'Qty.', 'UOM', 'Rate (₹)', 'GST', 'Amount (₹)'].map((x, i) => h('th' + (i >= 6 ? '.num' : ''), x)))),
       h('tbody', lines.map(l => h('tr',
         td(l.description ? ++sr : '', { style: { width: '4%' } }),
         td(poCodes(l).code, { style: { overflowWrap: 'break-word' } }), td(poCodes(l).hsn),
         td([...descSpec(l.description, l.spec, true), internal && (l.site || l.site_label) ? h('div', { style: { fontSize: '10px', fontWeight: 600, overflowWrap: 'anywhere' } }, `${l.split?.length > 1 ? 'For' : 'Site'}: ${l.site || l.site_label}`) : null], { style: { width: '52%' } }),
-        td(l.qty ?? '', { class: 'num' }), td(l.uom || ''), td(l.rate != null && Number(l.qty) ? inr(l.rate) : '', { class: 'num' }),
+        td(l.qty ?? '', { style: { textAlign: 'center' } }), td(l.uom || '', { style: { textAlign: 'center' } }), td(l.rate != null && Number(l.qty) ? inr(l.rate) : '', { class: 'num' }),
         td(Number(l.qty) ? `${l.gst ?? 0}%` : '', { class: 'num' }), td(Number(l.qty) ? inr((Number(l.qty) || 0) * (Number(l.rate) || 0)) : '', { class: 'num' })))),
       h('tfoot', h('tr', td(h('b', 'Sub Total'), { colspan: 8, style: { textAlign: 'right' } }), td(h('b', rs(t.items)), { class: 'num' })))),
     h('table', { style: { marginTop: '-1px' } }, h('tbody', h('tr',
@@ -416,7 +416,7 @@ function poDoc(po, v, s, internal = false) {
     // Commercial → GM.
     (() => {
       const purchase = [...new Set([po.prepared_by || po.created_by, po.purchase_approved_by].filter(Boolean).map(plainName))];
-      const cells = [[purchase.join(' / '), [po.prepared_by || po.created_by, po.purchase_approved_by].filter(Boolean).join(' · '), !!po.purchase_approved_by],
+      const cells = [[purchase.join(' / '), [po.prepared_by || po.created_by, po.purchase_approved_by].filter((x, i, all) => x && all.findIndex(y => y && plainName(y) === plainName(x)) === i).join(' · '), !!po.purchase_approved_by],
         [plainName(po.comm_approved_by), po.comm_approved_by], [plainName(po.approved_by), po.approved_by]];
       // POs approved before Nov 2026 still show their Technical approval
       const tech = !!po.tech_approved_by;
@@ -449,7 +449,7 @@ function materialRequestDoc(r, s) {
 
 // Material description with its specification below it (prints have no separate Specification column).
 const descSpec = (desc, spec, bold = false) => [bold ? h('b', desc || '') : (desc || ''), spec ? h('div.spec-lines', specBlocks(spec).map(b => (b.pairs
-  ? h('div.spec-pairs', b.pairs.map(([k, v]) => [h('span', k), h('span', ':'), h('span', v)])) : h('div', b.text)))) : null];
+  ? h('div.spec-pairs', b.pairs.map(([k, v]) => [h('span', k), h('span', ':'), h('span', v)])) : h(b.gap ? 'div.spec-gap' : 'div', b.text)))) : null];
 
 function requisitionDoc(r, s) {
   const lines = (r.lines || []).filter(l => l.description || l.spec || l.qty);

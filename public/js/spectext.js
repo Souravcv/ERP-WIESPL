@@ -21,15 +21,19 @@ export function specLines(spec) {
   return out;
 }
 
-// → blocks: { text } for a plain line, { pairs: [[label, value] …] } for two or more pairs in a row
+// A little space is printed above the size (gap), also when it follows a list of pairs.
+const SIZE = /^sizes?(?![a-z])/i;
+// → blocks: { text, gap } for a plain line, { pairs: [[label, value] …] } for two or more pairs in a row
 export function specBlocks(spec) {
   const out = [];
   for (const l of specLines(spec)) {
     if (!l.label) out.push({ text: l.text });
+    else if (SIZE.test(l.label)) out.push({ text: `${l.label}: ${l.value}` });
     else if (out.at(-1)?.pairs) out.at(-1).pairs.push([l.label, l.value]);
     else out.push({ pairs: [[l.label, l.value]] });
   }
-  return out.map(b => (b.pairs?.length === 1 ? { text: `${b.pairs[0][0]}: ${b.pairs[0][1]}` } : b));
+  return out.map(b => (b.pairs?.length === 1 ? { text: `${b.pairs[0][0]}: ${b.pairs[0][1]}` } : b))
+    .map((b, i, all) => (i && SIZE.test(b.text || '') && !SIZE.test(all[i - 1].text || '') ? { ...b, gap: true } : b));
 }
 
 // Item code and HSN of a PO line. Many POs have the HSN typed (or imported) in the item code: it is printed under HSN.
