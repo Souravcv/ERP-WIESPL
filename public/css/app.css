@@ -651,6 +651,7 @@ html[lang="mr"] body { font-family: "Segoe UI", "Nirmala UI", "Noto Sans Devanag
 }
 
 /* PO sign-offs: smaller signatures, the stamp beside the purchase signature */
+.doc table.po-sign { break-inside: avoid; }
 .doc table.po-sign img.sig { max-height: 30px; max-width: 105px; margin: 0 0 2px; }
 .doc table.po-sign img.stamp { height: 52px; margin: 0 0 2px; }
 
