@@ -312,7 +312,8 @@ export const APPROVAL_FLOWS = {
   // order acceptance: Finance checks terms, profit and hidden costs; then the work order is released (GM / MD, or the person set in Settings)
   'Sales Order': [{ stage: 'Finance', fn: 'order_finance' }, { stage: 'Release', fn: 'approve_sales_order' }],
   Requisition: [{ stage: 'Purchase Head', fn: 'approve_requisition' }],
-  // Three people approve a PO: Purchase → Commercial → GM. The GM may ask one more person (with remarks) before it is approved.
+  // Three people approve a PO: Purchase → Commercial → GM. A PO the Purchase Head submits has her approval already and
+  // starts at Commercial (owner, 3 Dec 2026). The GM may ask one more person (with remarks) before it is approved.
   'Purchase Order': [
     { stage: 'Purchase Approval', fn: 'po_check', field: 'purchase_approved_by' },
     { stage: 'Commercial', fn: 'po_commercial', field: 'comm_approved_by' },
@@ -1140,7 +1141,7 @@ export const ENTITIES = {
     statusField: 'status', print: 'invoice',
     related: [['payments', 'invoice_id'], ['credit_notes', 'invoice_id']],
     fields: [
-      { key: 'invoice_no', label: 'Invoice No', type: 'text', readonly: true, hint: 'Given when the invoice is issued: RA bill RA3/2026-27/40 (the project\'s RA no., the year, the running invoice no.)' },
+      { key: 'invoice_no', label: 'Invoice No', type: 'text', readonly: true, hint: 'Given when the invoice is issued: 83/2026-27; RA bill RA3/2026-27/40 (the project\'s RA no., the year, the running invoice no.)' },
       { key: 'type', label: 'Type', type: 'select', options: ['Tax Invoice', 'Proforma Invoice'], default: 'Tax Invoice' },
       { key: 'bill_kind', label: 'Invoice Kind', type: 'select', options: ['Normal', 'RA bill (running project)'], default: 'Normal', hint: 'RA bill: a running bill of a project, numbered RA1, RA2 … for each project' },
       { key: 'ra_no', label: 'RA No', type: 'number', readonly: true, hint: 'Given when issued: the next RA bill of this project' },
@@ -1159,7 +1160,7 @@ export const ENTITIES = {
       { key: 'service_approval', label: 'Approval (service)', type: 'text', readonly: true },
       { key: 'service_doc', label: 'Service Proforma', type: 'text', hidden: true, computed: "(CASE WHEN {t}.type = 'Proforma Invoice' AND ({t}.ticket_id IS NOT NULL OR {t}.amc_id IS NOT NULL OR EXISTS (SELECT 1 FROM costing_sheets cs WHERE cs.invoice_id = {t}.id AND cs.kind = 'Service')) THEN 'Yes' END)" },
       { key: 'milestone_no', label: 'Milestone No', type: 'number', hidden: true },
-      { key: 'place_of_supply', label: 'Place of Supply', type: 'select', options: STATES, default: 'Maharashtra' },
+      { key: 'place_of_supply', label: 'Place of Supply', type: 'select', options: STATES, hint: 'Filled from the client\'s state. Our own state: CGST + SGST. Any other state: IGST' },
       { key: 'due_date', label: 'Due Date', type: 'date', hint: 'Blank = invoice date + the client\'s credit days, set when issued' },
       { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Issued', 'Partially Paid', 'Retention Held', 'Paid', 'Cancelled'], default: 'Draft', readonly: true },
       { key: 'retention_pct', label: 'Retention %', type: 'number', default: 0 },

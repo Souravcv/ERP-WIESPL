@@ -85,6 +85,10 @@ function openStep(docType, docId, row, stepIndex, user, requestedBy = user.name)
   return step;
 }
 
+// Whoever gives the Purchase approval as their own job (the Purchase Head). The GM, the MD and admins may give it too,
+// but a PO they submit for Purchase still waits for it.
+const purchaseOwn = user => !SEES_ALL_APPROVALS.includes(user.role) && hasFunction(user.role, 'po_check');
+
 export function submitForApproval(docType, id, user) {
   const d = DOCS[docType];
   const row = getRow(d.entity, id);
@@ -117,10 +121,14 @@ export function submitForApproval(docType, id, user) {
   }
   return tx(() => {
     db.prepare("UPDATE approvals SET status = 'Rejected', comments = COALESCE(comments, 'Superseded by resubmission') WHERE doc_type = ? AND doc_id = ? AND status = 'Pending'").run(docType, Number(id));
+    // the Purchase Head's own PO: submitting it is the Purchase approval, so it goes straight to Commercial
+    const own = docType === 'Purchase Order' && purchaseOwn(user);
+    if (own) insertRow('approvals', { doc_type: docType, doc_id: Number(id), doc_ref: row[d.ref], stage: flow[0].stage, title: d.title(row), amount: row[d.amount], requested_by: user.name, requested_at: stamp(),
+      status: 'Approved', decided_by: user.name, decided_at: stamp(), comments: 'Given with the submission by the Purchase Head' }, user, { system: true });
     // a leave with no HOD (no reporting manager, no head in the department) goes straight to HR
-    const step = openStep(docType, id, row, docType === 'Leave' && !hodOf(row) ? 1 : 0, user);
+    const step = openStep(docType, id, row, own || (docType === 'Leave' && !hodOf(row)) ? 1 : 0, user);
     const patch = { status: docType === 'Requisition' ? 'Submitted' : 'Pending Approval' };
-    if (d.entity === 'purchase_orders') Object.assign(patch, { approval_stage: step.stage, purchase_approved_by: null, tech_approved_by: null, comm_approved_by: null, approved_by: null, extra_approval: null });
+    if (d.entity === 'purchase_orders') Object.assign(patch, { approval_stage: step.stage, purchase_approved_by: own ? `${user.name} (${stamp()})` : null, tech_approved_by: null, comm_approved_by: null, approved_by: null, extra_approval: null });
     if (d.noLines) Object.assign(patch, { approval_stage: step.stage, approved_by: null });
     return updateRow(d.entity, id, patch, user, { system: true });
   });
@@ -133,6 +141,22 @@ export function migratePoSteps() {
     db.prepare(`UPDATE purchase_orders SET vendor_contact = v.contact_person, vendor_phone = COALESCE(v.phone, vendor_phone) FROM vendors v
       WHERE v.id = purchase_orders.vendor_id AND purchase_orders.status = 'Draft' AND COALESCE(purchase_orders.vendor_contact, '') = '' AND v.contact_person <> '' AND v.updated_at > purchase_orders.created_at`).run();
     db.prepare("INSERT INTO settings (key, value) VALUES ('po_vendor_contact_v1', '\"1\"')").run();
+  }
+  // Once (owner, 3 Dec 2026): the Account Manager gave the Purchase approval of PO 481/2026-27 by mistake. The PO was made
+  // and submitted by the Purchase Head, so that approval is hers, at the time she submitted it.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'po_481_purchase_fix'").get()) {
+    const a = db.prepare(`SELECT a.id, a.doc_id, a.requested_by, a.requested_at, a.decided_by, a.decided_at FROM approvals a JOIN purchase_orders p ON p.id = a.doc_id
+      JOIN users r ON r.name = a.requested_by AND r.role = 'purchase_head' JOIN users u ON u.name = a.decided_by AND u.role = 'accounts'
+      WHERE a.doc_type = 'Purchase Order' AND a.stage = 'Purchase Approval' AND a.status = 'Approved' AND p.po_no = '481/2026-27' AND p.purchase_approved_by LIKE a.decided_by || ' (%'`).get();
+    tx(() => {
+      if (a) {
+        const note = `Given by ${a.decided_by} on ${a.decided_at} by mistake and removed; the Purchase Head's submission is the Purchase approval`;
+        db.prepare('UPDATE approvals SET decided_by = ?, decided_at = ?, comments = ? WHERE id = ?').run(a.requested_by, a.requested_at, note, a.id);
+        db.prepare('UPDATE purchase_orders SET purchase_approved_by = ? WHERE id = ?').run(`${a.requested_by} (${a.requested_at})`, a.doc_id);
+        audit('System', 'purchase_orders', a.doc_id, 'purchase approval corrected', note);
+      }
+      db.prepare("INSERT INTO settings (key, value) VALUES ('po_481_purchase_fix', '\"1\"')").run();
+    });
   }
   const n = db.prepare("UPDATE approvals SET stage = 'Commercial' WHERE doc_type = 'Purchase Order' AND stage = 'Technical Approval' AND status = 'Pending'").run().changes;
   db.prepare("UPDATE purchase_orders SET approval_stage = 'Commercial' WHERE approval_stage = 'Technical Approval'").run();

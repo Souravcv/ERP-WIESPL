@@ -596,7 +596,7 @@ export function beforeSave(name, row, existing, user) {
           const ra = (db.prepare("SELECT MAX(ra_no) m FROM invoices WHERE project_id = ? AND ra_no IS NOT NULL AND status <> 'Cancelled' AND id <> ?").get(Number(pid), existing.id).m || 0) + 1;
           row.ra_no = ra;
           row.invoice_no = docNo('invoice', date, (n, fy) => `RA${ra}/20${fy}/${Number(n)}`);
-        } else row.invoice_no = docNo('invoice', date, (n, fy) => `20${fy}/${Number(n)}`); // a normal invoice: the year and the running no. (2026-27/41)
+        } else row.invoice_no = docNo('invoice', date, (n, fy) => `${Number(n)}/20${fy}`); // a normal invoice, as on paper: 83/2026-27
       }
       const soId = row.sales_order_id ?? existing?.sales_order_id;
       if (!existing && soId) {
@@ -606,6 +606,11 @@ export function beforeSave(name, row, existing, user) {
           if (!(Number(row.retention_pct) > 0) && so.retention_pct > 0) row.retention_pct = so.retention_pct;
           if (!row.project_id) row.project_id = db.prepare('SELECT id FROM projects WHERE sales_order_id = ? ORDER BY id LIMIT 1').get(Number(soId))?.id || null;
         }
+      }
+      // The place of supply decides CGST + SGST or IGST: the client's state (by the GST number when there is one).
+      if (!String(('place_of_supply' in row ? row.place_of_supply : existing?.place_of_supply) ?? '').trim()) {
+        const c = db.prepare('SELECT state, gstin FROM customers WHERE id = ?').get(Number(row.customer_id ?? existing?.customer_id) || 0);
+        row.place_of_supply = GST_STATE_CODES[String(c?.gstin || '').trim().slice(0, 2)] || c?.state || getSettings().state || 'Maharashtra';
       }
       if ('lines' in row) Object.assign(row, linesTotals(parse(row.lines, [])));
       break;

@@ -98,6 +98,19 @@ export function linesTotals(lines = []) {
   return { subtotal, tax, total: round2(subtotal + tax) };
 }
 
+// GST of an invoice: CGST + SGST when the place of supply is the company's own state, IGST for any other state.
+export const sameState = (place, home) => { const k = x => String(x || '').trim().toLowerCase(), own = k(home) || 'maharashtra'; return (k(place) || own) === own; };
+// The taxes of invoice lines, one row per tax and rate ([name, %, amount]); the grand total in whole rupees.
+export function invoiceTaxes(lines = [], intra = true) {
+  const byRate = new Map();
+  for (const l of lines) { const r = num(l.gst), a = round2(num(l.qty) * num(l.rate)); if (a) byRate.set(r, round2((byRate.get(r) || 0) + a)); }
+  const basic = round2([...byRate.values()].reduce((a, b) => a + b, 0));
+  const taxes = [...byRate].filter(([r]) => r > 0).sort((a, b) => a[0] - b[0]).flatMap(([r, base]) => (intra
+    ? [['CGST', r / 2, round2(base * r / 200)], ['SGST', r / 2, round2(base * r / 200)]] : [['IGST', r, round2(base * r / 100)]]));
+  const exact = round2(basic + taxes.reduce((a, t) => a + t[2], 0)), grand = Math.round(exact);
+  return { basic, taxes, exact, grand, round_off: round2(grand - exact) };
+}
+
 // PO totals as printed on the WIESPL PO: CGST + SGST within the company's state, IGST otherwise,
 // then rounded to whole rupees with the difference shown as "Round off".
 export function gstTotals(lines = [], intraState = true) {

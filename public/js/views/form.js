@@ -1,6 +1,6 @@
 import { h, api, state, toast, fail, modal, confirmBox, fieldInput, refOptions, clearRefCache, badge, money, fmtDate, today, busy, reservedRetry, backLink, goBack, redirect } from '../ui.js';
-import { ENTITIES, canWrite, canView, canDelete, hasFunction, APPROVAL_FLOWS, FUNCTIONS, ITEM_CATEGORIES, UOMS, WO_DEPARTMENTS, ROLE_INFO, EXTRA_STAGE } from '../schema.js';
-import { linesTotals, inr, round2, poTotals, PO_CHARGES } from '../calc.js';
+import { GST_STATE_CODES, ENTITIES, canWrite, canView, canDelete, hasFunction, APPROVAL_FLOWS, FUNCTIONS, ITEM_CATEGORIES, UOMS, WO_DEPARTMENTS, ROLE_INFO, EXTRA_STAGE } from '../schema.js';
+import { linesTotals, inr, round2, poTotals, PO_CHARGES, sameState, invoiceTaxes } from '../calc.js';
 import { table, newRecord, recordHref } from './list.js';
 import { newBoqDialog } from './dispatch.js';
 import { newBomDialog } from './bom.js';
@@ -70,7 +70,7 @@ export function itemPicker(items, value, { readonly, onPick } = {}) {
 }
 
 // ---------------------------------------------------------------- line items (PO / invoice / requisition)
-function linesEditor(f, value, { readonly, onTotals, extras }) {
+function linesEditor(f, value, { readonly, onTotals, extras, intra }) {
   let lines = Array.isArray(value) ? value.map(l => ({ ...l })) : [];
   const amounts = f.amounts !== false;
   const wrap = h('div');
@@ -93,7 +93,8 @@ function linesEditor(f, value, { readonly, onTotals, extras }) {
       return;
     }
     const t = linesTotals(lines);
-    totalsBox.replaceChildren(h('span', 'Taxable value'), h('span.right', inr(t.subtotal)), h('span', 'GST'), h('span.right', inr(t.tax)),
+    totalsBox.replaceChildren(h('span', 'Taxable value'), h('span.right', inr(t.subtotal)),
+      ...(intra && t.tax ? invoiceTaxes(lines, intra()).taxes.flatMap(([k, r, v]) => [h('span', `${k} ${r}%`), h('span.right', inr(v))]) : [h('span', 'GST'), h('span.right', inr(t.tax))]),
       h('span.grand', 'Total'), h('span.right.grand', inr(t.total)));
     onTotals?.(t);
   }
@@ -1375,6 +1376,8 @@ export async function recordView(root, entity, id) {
       const ed = linesEditor(f, row[f.key], {
         readonly: !writable,
         onTotals: t => { for (const k of ['subtotal', 'tax', 'round_off', 'total', 'gst_label']) if (inputs[k] && t[k] !== undefined) inputs[k].el.value = t[k]; },
+        // an invoice shows IGST, or CGST + SGST, by its place of supply
+        intra: entity === 'invoices' ? () => sameState(inputs.place_of_supply?.get?.() ?? row.place_of_supply, state.settings?.state) : null,
         // PO charges and their GST %, read live from the form.
         extras: f.poTotals ? () => Object.fromEntries([...PO_CHARGES.map(([k]) => k), 'other_charges_label', 'charges_gst'].map(k => [k, inputs[k]?.get?.() ?? row[k]])) : null,
       });
@@ -1510,6 +1513,18 @@ export async function recordView(root, entity, id) {
       inputs.lines?.refresh?.();
       toast(`Terms copied from this vendor's last PO ${t.from_po}. Change them if this quotation says otherwise.`);
     });
+  }
+  if (entity === 'invoices' && writable && inputs.place_of_supply && inputs.customer_id) {
+    // the client's state is the place of supply: another state than ours = IGST
+    const place = inputs.place_of_supply, redo = () => inputs.lines?.refresh?.();
+    const fromClient = async () => {
+      const cid = inputs.customer_id.get(), c = cid ? await api(`/customers/${cid}`).catch(() => null) : null;
+      const st = c && (GST_STATE_CODES[String(c.gstin || '').trim().slice(0, 2)] || c.state);
+      if (st && inputs.customer_id.get() === cid) { place.set(st); redo(); }
+    };
+    place.el.addEventListener('change', redo);
+    inputs.customer_id.el.addEventListener('change', () => fromClient().catch(fail));
+    if (isNew && inputs.customer_id.get() && !place.get()) fromClient().catch(fail);
   }
   if (entity === 'purchase_orders' && writable && inputs.requisition_id) {
     inputs.requisition_id.el.addEventListener('change', () => fillFromRequisition(inputs.requisition_id.get(), inputs).catch(fail));
