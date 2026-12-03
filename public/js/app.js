@@ -313,19 +313,25 @@ async function changePassword(force = false) {
   if (force && !ok) return changePassword(true);
 }
 
+// Phones open on My Attendance: its file comes together with the rest, not after the sign-in check.
+if (location.hash.startsWith('#/attend')) import('./views/attend.js').catch(() => {});
 async function start() {
   try {
+    const people = api('/people');
+    people.catch(() => {});
     const me = await api('/me');
     state.user = me.user; state.settings = me.settings;
     if (me.perms) setPermissions({ [me.user.role]: me.perms });
     if (!hasFunction(me.user.role, 'see_stock_value')) hideStockValueFields();
     if (!hasFunction(me.user.role, 'see_store_stock')) hideStoreStockFields();
-    state.people = await api('/people');
+    state.people = await people;
   } catch {
+    $('boot')?.remove();
     $('app').classList.add('hidden');
     $('login').classList.remove('hidden');
     return;
   }
+  $('boot')?.remove();
   $('login').classList.add('hidden');
   $('app').classList.remove('hidden');
   $('user-name').textContent = `${state.user.name} · ${state.user.role_label || state.user.role}`;

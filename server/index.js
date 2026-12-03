@@ -65,6 +65,7 @@ import * as tds from './tds.js';
 import * as pofollow from './pofollow.js';
 import * as news from './news.js';
 import * as loginlog from './loginlog.js';
+import { fastFiles, packJson } from './fast.js';
 import * as business from './business.js';
 import * as pcost from './projectcost.js';
 import * as creports from './costreports.js';
@@ -118,11 +119,14 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'same-origin');
   next();
 });
-app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html' }));
+app.use(fastFiles(path.join(__dirname, '..', 'public')));
+// pictures may be kept for a day
+app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html', setHeaders: (res, f) => { if (/\.(jpe?g|png|webp)$/.test(f)) res.setHeader('Cache-Control', 'public, max-age=86400'); } }));
 // DWG reader (libredwg-web, WebAssembly) for the 3D plan viewer; runs in the browser
 app.use('/vendor/libredwg', express.static(path.join(__dirname, '..', 'node_modules', '@mlightcad', 'libredwg-web'), { maxAge: '7d' }));
 
 const api = express.Router();
+api.use(packJson);
 const wrap = fn => async (req, res, next) => {
   try { const out = await fn(req, res); if (out !== undefined && !res.headersSent) res.json(out); } catch (e) { next(e); }
 };
