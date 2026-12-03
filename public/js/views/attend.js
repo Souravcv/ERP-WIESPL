@@ -24,7 +24,8 @@ async function locate() {
 }
 // One GPS fix, as precise as the phone can give within 20 s.
 function fixOnce() {
-  if (app) return app('getPosition').catch(e => { throw new Error(e?.message || String(e)); });
+  if (app) return Promise.race([app('getPosition').catch(e => { throw new Error(e?.message || String(e)); }),
+    new Promise((_, no) => setTimeout(() => no(new Error('No GPS fix: switch on GPS, step outside or near a window and try again')), 45e3))]);
   return new Promise((resolve, reject) => {
     if (!window.isSecureContext) return reject(new Error('GPS works only on the secure (https) address of the CRM: open it on the phone through the https link'));
     if (!navigator.geolocation) return reject(new Error('This browser cannot give a location'));
@@ -33,6 +34,24 @@ function fixOnce() {
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
   });
 }
+
+// Clock in / out must not be lost to a weak signal, a dead connection (the phone was asleep) or a CRM update (it restarts in
+// about 30 s): each try ends after 20 s and is sent again, marked as a retry so that the server never records it twice.
+const WAITS = [1500, 4000, 10000, 15000];
+async function sendSure(path, body) {
+  for (let n = 0; ; n++) {
+    const stopper = new AbortController(), t = setTimeout(() => stopper.abort(), 20e3);
+    try { return await api(path, { method: 'POST', body: n ? { ...body, retry: true } : body, signal: stopper.signal }); }
+    catch (e) {
+      if (e.status && ![502, 503, 504].includes(e.status)) throw e;   // the CRM answered: its reason counts
+      if (n >= WAITS.length) throw new Error(`No connection to the CRM: this is NOT recorded yet. Check mobile data / Wi-Fi and press the button again.`);
+      toast('Weak connection: sending again, please wait…');
+      await new Promise(r => setTimeout(r, WAITS[n]));
+    } finally { clearTimeout(t); }
+  }
+}
+// What went wrong on the phone itself (GPS, connection) is told to the CRM, so HR can look it up. The CRM keeps its own refusals.
+const tell = (action, e) => { if (!e.status) api('/hr/clock-problem', { method: 'POST', body: { action, message: e.message } }).catch(() => {}); fail(e); };
 
 // Selfie from the front camera, made small (≤ 720 px JPEG) before it is sent.
 function selfie() {
@@ -203,7 +222,7 @@ export async function attendView(root) {
     const photo = withPhoto ? await selfie() : undefined;
     // a fix from the last minute is used as it is (the one shown on the screen)
     const pos = recent && Date.now() - recent.at < 60e3 ? recent.pos : (toast('Getting your location…'), await locate());
-    return api(path, { method: 'POST', body: { ...pos, ...extra, photo } });
+    return sendSure(path, { ...pos, ...extra, photo });
   };
 
   const nowHm = new Date().toTimeString().slice(0, 5), LT = me.leave_today;
@@ -243,7 +262,7 @@ export async function attendView(root) {
           const r = await send('/hr/clock-in', { mode: mode.value, note: note.value, site_id: mode.value === 'Travel / outstation' ? undefined : site.value || undefined }, needPhoto, fix);
           toast(r.notice || (r.site ? `Clocked in at ${r.site}${r.distance != null ? ' · ' + dist(r.distance) : ''}` : 'Clocked in (travel)'), !!r.notice && r.inside === false);
           reload();
-        } catch (e) { fail(e); }
+        } catch (e) { tell('clock in', e); }
       }) }, needPhoto ? '📸 Clock in (selfie + location)' : '📍 Clock in')) : null,
     working ? h('div.grid', { style: { gap: '10px' } },
       needPhoto ? h('button.btn.good', { style: { fontSize: '17px', padding: '13px' }, onclick: busy(async () => {
@@ -267,7 +286,7 @@ export async function attendView(root) {
       } }), 'Keep screen on at site (location checks keep running)'),
       me.out_wait_ms > 0 ? h('button.btn', { disabled: true, style: { fontSize: '17px', padding: '13px' } }, '🔒 Clock out opens at', ` ${me.out_from}`) : h('button.btn.danger', { style: { fontSize: '17px', padding: '13px' }, onclick: busy(async () => {
         if (!confirm('Clock out now?')) return;
-        try { const r = await send('/hr/clock-out'); toast(`Clocked out: ${r.attendance.hours} h, ${r.attendance.status}`); stop(); await app?.('stop'); reload(); } catch (e) { fail(e); }
+        try { const r = await send('/hr/clock-out'); toast(`Clocked out: ${r.attendance.hours} h, ${r.attendance.status}`); stop(); await app?.('stop').catch(() => {}); reload(); } catch (e) { tell('clock out', e); if (e.status === 409) reload(); }
       }) }, needPhoto ? '📸 Clock out (selfie + location)' : '📍 Clock out')) : null,
     h('p.muted', { style: { fontSize: '12px', marginTop: '10px' } }, app
       ? `Your location is taken when you clock in / out, press a check, and from clock-in to clock-out every ${R.pingMinutes} min and when you leave the site, also with the phone locked (a notification shows while it is shared). ${needPhoto ? `Field staff: a photo presence check about every ${R.checkEvery} h.` : ''}`

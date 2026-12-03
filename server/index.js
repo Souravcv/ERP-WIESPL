@@ -12,7 +12,7 @@ import * as dispatch from './dispatch.js';
 import { seed } from './seed.js';
 import {
   authenticate, requireRole, createSession, destroySession, verifyPassword, hashPassword, publicUser,
-  loginAllowed, loginFailed, loginSucceeded, purgeExpiredSessions,
+  loginAllowed, loginFailed, loginSucceeded, purgeExpiredSessions, userForLogin, plainName,
 } from './auth.js';
 import { listRows, getRow, insertRow, updateRow, deleteRow, canRemove, options, entityOr404, HttpError } from './crud.js';
 import * as notify from './notify.js';
@@ -130,9 +130,9 @@ const wrap = fn => async (req, res, next) => {
 // ---------------------------------------------------------------- auth
 api.post('/login', wrap((req, res) => {
   const { username = '', password = '' } = req.body || {};
-  const key = `${String(username).toLowerCase()}|${req.ip}`;
+  const key = `${plainName(username)}|${req.ip}`;
   if (!loginAllowed(key)) throw new HttpError(429, 'Too many failed attempts. Try again in 15 minutes.');
-  const u = db.prepare('SELECT * FROM users WHERE lower(username) = lower(?) AND active = 1').get(String(username).trim());
+  const u = userForLogin(username);
   if (!u || !verifyPassword(password, u.pass_hash)) { loginFailed(key); loginlog.recordLogin(req, res, 'failed', { username: String(username).trim(), id: u?.id, name: u?.name }); throw new HttpError(401, 'Wrong username or password'); }
   loginSucceeded(key);
   createSession(res, u.id);
@@ -935,11 +935,14 @@ api.post('/production_reports/:id/reopen', need('production_reports'), wrap(req 
 // the proxy's own entry (the last one): the first entry of X-Forwarded-For is whatever the phone sent
 const clientIp = loginlog.clientIp;
 api.get('/hr/me', wrap(req => hr.myDay(req.user)));
-api.post('/hr/clock-in', wrap((req, res) => hr.clockIn(req.user, req.body, clientIp(req), loginlog.deviceOf(req, res))));
+// A clock-in / out that is refused, or fails on the phone, is kept with its reason (Admin → audit): "it did not work" can be looked up.
+const clockTry = (action, user, fn) => { try { return fn(); } catch (e) { hr.clockProblem(user, action, e.message); throw e; } };
+api.post('/hr/clock-problem', wrap(req => hr.clockProblem(req.user, req.body?.action, `on the phone: ${req.body?.message || ''}`)));
+api.post('/hr/clock-in', wrap((req, res) => clockTry('clock in', req.user, () => hr.clockIn(req.user, req.body, clientIp(req), loginlog.deviceOf(req, res)))));
 api.post('/hr/check', wrap(req => hr.check(req.user, req.body, clientIp(req))));
 api.post('/hr/going-out', wrap(req => hr.goingOut(req.user, req.body, clientIp(req))));
 api.post('/hr/back', wrap(req => hr.backAtSite(req.user, req.body, clientIp(req))));
-api.post('/hr/clock-out', wrap(req => hr.clockOut(req.user, req.body, clientIp(req))));
+api.post('/hr/clock-out', wrap(req => clockTry('clock out', req.user, () => hr.clockOut(req.user, req.body, clientIp(req)))));
 api.post('/hr/leave', wrap(req => hr.applyLeave(req.user, req.body)));
 api.put('/hr/leave/:id', wrap(req => hr.changeLeave(req.user, req.params.id, req.body)));
 api.post('/hr/leave/:id/cancel', wrap(req => hr.cancelLeave(req.user, req.params.id)));

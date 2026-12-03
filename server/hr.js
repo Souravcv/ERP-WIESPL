@@ -277,10 +277,21 @@ export function evaluate(attId) {
 }
 
 // ---------------------------------------------------------------- the phone
+// The phone sends a clock-in / out again when the answer was lost (body.retry): if the first one was recorded a few
+// minutes ago, that one is the answer.
+const justNow = at => !!at && Date.now() - Date.parse(String(at).replace(' ', 'T')) < 10 * 60e3;
+export function clockProblem(user, action, message) {
+  const kind = action === 'clock out' ? 'clock out' : 'clock in';
+  const row = db.prepare('SELECT a.id FROM attendance a JOIN employees e ON e.id = a.employee_id WHERE lower(e.login) = lower(?) AND a.date = ?').get(user.username, today());
+  audit(user.name, 'attendance', row?.id ?? null, `${kind} failed`, String(message || '').slice(0, 300));
+  return { ok: true };
+}
+
 export function clockIn(user, body = {}, ip, device = null) {
   const emp = employeeOf(user);
   const t = today();
   const existing = db.prepare('SELECT id, check_in, status FROM attendance WHERE employee_id = ? AND date = ?').get(emp.id, t);
+  if (existing && body.retry && justNow(existing.check_in)) return { attendance: forPhone(getRow('attendance', existing.id)), site: siteOf(getRow('attendance', existing.id))?.name || null, distance: null, inside: null, notice: null };
   if (existing?.check_in) throw new HttpError(409, `You clocked in already today at ${hhmm(existing.check_in)}`);
   const p = position(body);
   const travel = body.mode === 'Travel / outstation';
@@ -465,6 +476,8 @@ const clockOutWait = (emp, att) => {
 
 export function clockOut(user, body = {}, ip) {
   const emp = employeeOf(user);
+  const done = body.retry && db.prepare('SELECT id, check_out FROM attendance WHERE employee_id = ? AND date = ?').get(emp.id, today());
+  if (done && justNow(done.check_out)) return { attendance: forPhone(getRow('attendance', done.id)) };
   const att = openDay(emp);
   const from = earliestOut(emp, att);
   if (from && hhmm(now()) < from) throw new HttpError(400, `Your hours are not complete: you can clock out at ${from}. To leave early, apply for a short leave or half day and ask HR to approve it.`);

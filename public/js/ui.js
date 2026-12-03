@@ -65,14 +65,16 @@ function append(el, children) {
   }
 }
 
-export async function api(path, { method = 'GET', body, raw } = {}) {
-  const opts = { method, headers: {} };
+// Logged out on My Attendance: the next sign-in opens it again (app.js).
+export const state401 = { back: null };
+export async function api(path, { method = 'GET', body, raw, signal } = {}) {
+  const opts = { method, headers: {}, signal };
   if (raw) { opts.body = raw; opts.headers['Content-Type'] = 'application/octet-stream'; }
   else if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
   const res = await fetch('/api' + path, opts);
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== '/login') { location.hash = '#/login'; window.dispatchEvent(new Event('logged-out')); }
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (res.status === 401 && path !== '/login') { if (location.hash.startsWith('#/attend')) state401.back = location.hash; location.hash = '#/login'; window.dispatchEvent(new Event('logged-out')); }
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
   return data;
 }
 
@@ -87,14 +89,16 @@ export function toast(msg, isErr = false) {
 export const fail = e => toast(e.message || String(e), true);
 
 // Run an async action from a button once at a time (double clicks, or holding Ctrl+S, must not save twice).
+// How many such actions run now: the page must not reload itself (new version) in the middle of one, e.g. a clock-out.
+export const running = { actions: 0 };
 export function busy(fn) {
-  let running = false;
+  let on = false;
   return async function (e) {
-    if (running) return;
-    running = true;
+    if (on) return;
+    on = true; running.actions++;
     const btn = e?.currentTarget instanceof HTMLButtonElement ? e.currentTarget : null;
     if (btn) btn.disabled = true;
-    try { return await fn.apply(this, arguments); } catch (err) { fail(err); } finally { running = false; if (btn) btn.disabled = false; }
+    try { return await fn.apply(this, arguments); } catch (err) { fail(err); } finally { on = false; running.actions--; if (btn) btn.disabled = false; }
   };
 }
 

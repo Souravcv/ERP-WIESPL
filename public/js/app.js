@@ -1,4 +1,4 @@
-import { h, api, state, toast, fail, modal, markNav, redirect } from './ui.js';
+import { h, api, state, toast, fail, modal, markNav, redirect, running, state401 } from './ui.js';
 import { startI18n, getLang, setLang } from './i18n.js';
 import { initAssistant } from './assistant.js';
 import { ENTITIES, GROUPS, canView, hasFunction, setPermissions, WORKER_ROLES, hideStockValueFields, hideStoreStockFields } from './schema.js';
@@ -337,7 +337,7 @@ async function start() {
   // location checks on every screen while clocked in (web only; the Android app has its own)
   import('./views/attend.js').then(m => m.backgroundChecks()).catch(() => {});
   if (state.user.must_change) await changePassword(true);
-  if (!location.hash || location.hash === '#/login') redirect('#/dashboard');
+  if (!location.hash || location.hash === '#/login') { redirect(state401.back || '#/dashboard'); state401.back = null; }
   else route();
 }
 
@@ -376,7 +376,7 @@ window.addEventListener('hashchange', () => state.user && route());
 // The app and browser tabs stay open for days: when the person comes back after a while (or every 10 min), a new
 // version of the CRM reloads the page; otherwise the screen fetches its data again. Never while someone is typing.
 let runningVersion = null, hiddenAt = 0;
-const typing = () => { const a = document.activeElement; return !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable) || !!document.querySelector('.modal-back'); };
+const typing = () => { const a = document.activeElement; return running.actions > 0 || !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable) || !!document.querySelector('.modal-back'); };
 async function checkVersion(back) {
   if (!state.user) return;
   try {
