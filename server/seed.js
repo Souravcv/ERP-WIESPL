@@ -29,7 +29,7 @@ export const DEFAULT_SETTINGS = {
   reg_address: 'Plot No.31, City S. No. 4415, Sr. No. 270, Dnyanaai, PCMC Link Road, Deoghar Society, Chinchwad, Pimpri Chinchwad, Pune, Maharashtra - 411033',
   works_address: 'Plot No.14, Narsimha Industrial Estate, Tathawade, Near Balaji Law College, Aundh-Rawet BRTS Road, Chinchwad, Pune - 411057. Maharashtra',
   phone: '+91-7276006580',
-  email: 'bgm.sdp@gmail.com',
+  email: 'clientsupport@wiespl.com',
   website: 'www.wiespl.com',
   cin: 'U33112PN2002PTC016644',
   gstin: '',

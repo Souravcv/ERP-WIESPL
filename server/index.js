@@ -111,6 +111,10 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'company_contact_v1'").get()
   setSettings({ ...(s.phone === '+91-20-65100580' ? { phone: '+91-7276006580' } : {}), ...(s.website === 'www.modularot.co.in' ? { website: 'www.wiespl.com' } : {}) });
   db.prepare("INSERT INTO settings (key, value) VALUES ('company_contact_v1', '\"1\"')").run();
 }
+if (!db.prepare("SELECT 1 FROM settings WHERE key = 'company_email_v1'").get()) { // the same for the email
+  if (getSettings().email === 'bgm.sdp@gmail.com') setSettings({ email: 'clientsupport@wiespl.com' });
+  db.prepare("INSERT INTO settings (key, value) VALUES ('company_email_v1', '\"1\"')").run();
+}
 stock.repairPoReceipts();
 fillFamilies();
 sf.backfillLeadTimes();
