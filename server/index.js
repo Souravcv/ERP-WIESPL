@@ -105,6 +105,12 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'reg_address_v2'").get()) {
   setSettings({ reg_address: 'Plot No.31, City S. No. 4415, Sr. No. 270, Dnyanaai, PCMC Link Road, Deoghar Society, Chinchwad, Pimpri Chinchwad, Pune, Maharashtra - 411033' });
   db.prepare("INSERT INTO settings (key, value) VALUES ('reg_address_v2', '\"1\"')").run();
 }
+// Once (owner, 3 Dec 2026): the website and phone on every print; a value changed by hand in Settings stays.
+if (!db.prepare("SELECT 1 FROM settings WHERE key = 'company_contact_v1'").get()) {
+  const s = getSettings();
+  setSettings({ ...(s.phone === '+91-20-65100580' ? { phone: '+91-7276006580' } : {}), ...(s.website === 'www.modularot.co.in' ? { website: 'www.wiespl.com' } : {}) });
+  db.prepare("INSERT INTO settings (key, value) VALUES ('company_contact_v1', '\"1\"')").run();
+}
 stock.repairPoReceipts();
 fillFamilies();
 sf.backfillLeadTimes();
