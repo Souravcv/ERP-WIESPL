@@ -1150,31 +1150,11 @@ span.ai-chip { color: var(--text-2); }
 .nw-btns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 
 /* tax invoice print */
-/* tax invoice, as on WIESPL's paper */
-.doc .inv h2 { color: #000; margin: 0; padding: 3px; border: 1px solid #555; border-bottom: 0; font-size: 15px; }
-.doc .inv { font-size: 11px; line-height: 1.35; }
-.doc .inv table th { background: none; }
-.doc .inv .k { color: #1aa3dc; font-weight: 700; }
-.doc .inv .co { color: #1aa3dc; font-weight: 700; font-size: 12.5px; }
-.doc .inv .inv-logo { width: 27%; text-align: center; vertical-align: middle; }
-.doc .inv .inv-logo img { max-width: 100%; max-height: 92px; }
-.doc .inv .inv-top { display: grid; grid-template-columns: 46% 1fr; gap: 8px 10%; align-items: start; margin: 8px 0; }
-.doc .inv .inv-top .inv-info th { text-align: left; width: 50%; }
-.doc .inv .inv-top .inv-info td { text-align: center; }
-.doc .inv .inv-party { padding-left: 34px; font-weight: 700; }
-.doc .inv .inv-lines th { text-align: center; }
-.doc .inv .inv-lines .c { text-align: center; }
-.doc .inv .inv-lines .spec { white-space: pre-wrap; }
-.doc .inv .inv-blank td { height: 17px; }
-.doc .inv .inv-head td { background: #f3f4f6; }
-.doc .inv .inv-end { display: grid; grid-template-columns: 1fr 40%; gap: 0 10px; margin-top: 4px; break-inside: avoid; }
-.doc .inv .inv-sum td { vertical-align: middle; }
-.doc .inv .inv-terms { margin: 6px 0 0; padding-left: 20px; }
-.doc .inv .inv-terms li { margin: 2px 0; }
-.doc .inv .inv-sign { text-align: center; margin-top: 8px; }
-.doc .inv .inv-sign .seal { min-height: 62px; display: flex; justify-content: center; align-items: center; gap: 6px; }
-.doc .inv .inv-sign img.stamp { height: 62px; margin: 0; }
-.doc .inv .inv-bank { margin-top: 6px; break-inside: avoid; }
+.inv-head td { background: #f3f4f6; }
+.inv-info th { text-align: left; width: 48%; font-weight: 600; }
+.inv-info, .inv-sum { width: 100%; margin: 0; }
+.inv-terms { margin: 0; padding-left: 18px; }
+.inv-terms li { margin: 1px 0; }
 
 /* role editor: screens & visibility */
 .role-screens { border: 1px solid var(--border, #e5e7eb); background: var(--bg, #f8fafc); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }

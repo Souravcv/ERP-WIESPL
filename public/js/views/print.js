@@ -6,7 +6,7 @@ import { bomRows } from './form.js';
 import { PROJECT, ROOM, SITE, roomCalc } from '../brief-fields.js';
 import { designRoom } from '../designcalc.js';
 import { specBlocks, poCodes } from '../spectext.js';
-import { roomAreas, quoteTotals, lineBasicRate, lineQty, inr, amountInWords, linesTotals, gstTotals, round2, poTotals, sameState, invoiceTaxes } from '../calc.js';
+import { roomAreas, quoteTotals, lineBasicRate, lineQty, inr, amountInWords, linesTotals, gstTotals, round2, poTotals, sameState } from '../calc.js';
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 const lines = s => String(s || '').split('\n');
@@ -735,62 +735,60 @@ export async function printView(root, kind, id) {
 }
 
 // ---------------------------------------------------------------- the tax invoice, in WIESPL's format
-// As on paper (invoice 83/2026-27): the company with its logo; Bill To / Ship To with the GST no.; invoice no., date, Udyam
-// (MSME) no., challan, the client's work order; the material by area (a line without qty and rate is an area heading:
-// A Mj OT 1, B Mj OT 2 … numbered 1, 2 … under it); basic total, IGST (or CGST + SGST in our own state) per rate, round
-// off, grand total; the terms, signatory with the stamp, the customer's seal, bank details.
-const INVOICE_TERMS = ['Our responsibility ceases as soon as goods leave our premises.', 'Material stored at your premises is under your responsibility.',
-  'Material provided as per work order.', 'Rejected material should be returned with in 7 days.', 'Interest will be charges @ 24 % p.a. on bills not paid within 30 days.',
-  'Goods once sold will not be taken back under any circumstances.', 'Rates applied are inclusive of installation and finishing as per provision of our BOQ.',
-  'Subject to PUNE Jurisdiction.', 'Material provided will be under comprehensive warranty 12 month from the date of installation and commissioning.'];
-const ANNEXURE_TERM = 'Supply of material as per attached Annexure.'; // bills of a project
-const INVOICE_ROWS = 10; // a short invoice is filled up with empty rows, as on paper
+// Bill To / Ship To with GST no.; invoice no., date, Udyam (MSME) no., challan no., the client's work order no. and date;
+// the material by area (a line without qty and rate is an area heading: A Mj OT 1, B Mj OT 2 … numbered 1, 2 … under it);
+// basic total, CGST + SGST (or IGST) per rate, round off, grand total; the terms, signatory, client's seal, bank details.
+const INVOICE_TERMS = ['Supply of material as per attached Annexure.', 'Our responsibility ceases as soon as goods leave our premises.',
+  'Material stored at your premises is under your responsibility.', 'Material provided as per work order.', 'Rejected material should be returned with in 7 days.',
+  'Interest will be charges @ 24 % p.a. on bills not paid within 30 days.', 'Goods once sold will not be taken back under any circumstances.',
+  'Rates applied are inclusive of installation and finishing as per provided BOQ.', 'Subject to PUNE Jurisdiction.',
+  'Material provided will be under comprehensive warranty 12 month from the date of installation.'];
 // the client's address with the city, state and pin code it does not already hold
 function partyAddress(c) {
   const a = String(c.address || '').trim(), has = x => a.toLowerCase().includes(String(x).trim().toLowerCase());
-  const city = c.place && !has(c.place) ? c.place : '';
   const end = [c.state && c.state !== 'Other' && !has(c.state) ? c.state : '', c.pincode && !has(c.pincode) ? c.pincode : ''].filter(Boolean).join(' - ');
-  return [a, city, end].filter(Boolean).join('\n');
+  return [a, c.place && !has(c.place) ? c.place : '', end].filter(Boolean).join('\n');
 }
-function invoiceDoc(inv, c, so, s) {
+function invoiceDoc(inv, c, so, company) {
+  // the phone, email and website of invoices (header and footer), as on WIESPL's paper invoice
+  const s = { ...company, phone: company.invoice_phone || '+91-7276006580', email: company.invoice_email || 'accounts@wiespl.com, clientsupport@wiespl.com', website: company.invoice_website || 'www.wiespl.com' };
+  const intra = sameState(inv.place_of_supply, s.state);
   const items = (inv.lines || []).filter(l => l.description || Number(l.qty) || Number(l.rate));
   const isHead = l => !(Number(l.qty) || 0) && !(Number(l.rate) || 0) && l.description;
-  const t = invoiceTaxes(items, sameState(inv.place_of_supply, s.state));
-  const dash = d => fmtDate(d).replaceAll('/', '-');
+  const amt = l => round2((Number(l.qty) || 0) * (Number(l.rate) || 0));
+  // GST per rate
+  const byRate = new Map();
+  for (const l of items) if (!isHead(l)) { const r = Number(l.gst) || 0; byRate.set(r, round2((byRate.get(r) || 0) + amt(l))); }
+  const basic = round2([...byRate.values()].reduce((a, b) => a + b, 0));
+  const taxes = [...byRate].filter(([r]) => r > 0).flatMap(([r, base]) => (intra ? [[`CGST ${r / 2}%`, round2(base * r / 200)], [`SGST ${r / 2}%`, round2(base * r / 200)]] : [[`IGST ${r}%`, round2(base * r / 100)]]));
+  const exact = basic + taxes.reduce((a, [, v]) => a + v, 0), grand = Math.round(exact), roundOff = round2(grand - exact);
   let letter = 0, sr = 0;
   const rows = items.map(l => {
-    if (isHead(l)) { sr = 0; return h('tr.inv-head', h('td.c', h('b', String.fromCharCode(65 + letter++))), h('td', { colspan: 6 }, h('b', l.description))); }
-    return h('tr', h('td.c', ++sr), h('td.spec', String(l.description || '').trim()), h('td.c', l.hsn || ''), h('td.c', l.qty == null || l.qty === '' ? '' : inr(l.qty)), h('td.c', l.uom || ''), h('td.num', inr(l.rate)), h('td.num', inr(round2((Number(l.qty) || 0) * (Number(l.rate) || 0)))));
+    if (isHead(l)) { sr = 0; return h('tr.inv-head', h('td', h('b', String.fromCharCode(65 + letter++))), h('td', { colspan: 6 }, h('b', l.description))); }
+    return h('tr', h('td', ++sr), h('td.spec', l.description), h('td.nowrap', l.hsn || ''), h('td.num', l.qty ?? ''), h('td', l.uom || ''), h('td.num', inr(l.rate)), h('td.num', inr(amt(l))));
   });
-  for (let i = rows.length; i < INVOICE_ROWS; i++) rows.push(h('tr.inv-blank', Array.from({ length: 7 }, () => h('td'))));
-  const party = (label, address) => h('table', { style: { marginTop: '-1px' } }, h('tbody', h('tr', h('td', label)),
-    h('tr', h('td.inv-party', c.name || '', h('br'), ...multiline(address), c.gstin ? [h('br'), `GST No : ${c.gstin}`] : null))));
-  const info = [['Invoice No.', h('b', inv.invoice_no || 'DRAFT – not issued')], ['Date', h('b', dash(inv.date))], ['Udyam Reg. No. (MSME)', h('b', s.udyam_no || 'Udyam-MH-26-0033790')],
-    ['Challan No', inv.challan_nos], ['Work Order Number', inv.wo_number || so?.client_po_no], ['Work Order Date', dash(inv.wo_date || so?.client_po_date)], ['Place of supply', inv.place_of_supply]].filter(x => x[1]);
-  const terms = Array.isArray(s.invoice_terms) && s.invoice_terms.length ? s.invoice_terms : [inv.project_id || letter ? ANNEXURE_TERM : null, ...INVOICE_TERMS].filter(Boolean);
-  const sum = (k, pct, v, bold) => h('tr', [k, pct].map(x => h('td', { style: { textAlign: 'center' } }, bold ? h('b', x) : x)), h('td.num', bold ? h('b', v) : v));
-  const key = x => h('span.k', x);
-  const bank = String(s.bank_details || '').replace(/^"+|"+$/g, '').trim() || ['Western India Electromedical Systems Pvt Ltd.', 'Bank - Axis Bank Ltd., Branch - Chinchwad,', 'Account No. 103010200001007, IFSC code - UTIB0000103.'].join('\n');
-  const by = inv.issued_by;
-  return h('div.doc', h('div.page.inv', h('h2', inv.type === 'Proforma Invoice' ? 'Proforma Invoice' : 'Tax Invoice'),
+  const party = (label, name, address, gstin) => h('div', h('b', label), h('div', { style: { paddingLeft: '14px' } }, h('b', name || ''), h('br'), ...multiline(address || ''), gstin ? [h('br'), `GST No : ${gstin}`] : null));
+  const info = [['Invoice No.', h('b', inv.invoice_no || 'DRAFT – not issued')], ['Date', fmtDate(inv.date)], ['Udyam Reg. No. (MSME)', s.udyam_no || 'Udyam-MH-26-0033790'],
+    ['Challan No', inv.challan_nos], ['Work Order Number', inv.wo_number || so?.client_po_no], ['Date', fmtDate(inv.wo_date || so?.client_po_date)], ['Place of supply', inv.place_of_supply]].filter(x => x[1]);
+  const terms = (Array.isArray(s.invoice_terms) && s.invoice_terms.length ? s.invoice_terms : INVOICE_TERMS);
+  const sum = (k, v, bold) => h('tr', h('td', { style: { textAlign: 'right' } }, bold ? h('b', k) : k), h('td.num', bold ? h('b', inr(v)) : inr(v)));
+  return h('div.doc', page(letterhead(s), h('h2', inv.type === 'Proforma Invoice' ? 'Proforma Invoice' : 'Tax Invoice'),
     h('table', h('tbody', h('tr',
-      h('td', h('div.co', s.company_name), h('div', key('Reg. : '), s.reg_address), h('div', { style: { marginTop: '5px' } }, key('Works : '), s.works_address),
-        h('div', { style: { marginTop: '5px' } }, key('Tel. : '), `${s.invoice_phone || '+91-7276006580'}, `, key('Email : '), `${s.invoice_email || 'accounts@wiespl.com, clientsupport@wiespl.com'}, `, key('GST No : '), s.gstin),
-        h('div', key('Website : '), `${s.invoice_website || 'www.wiespl.com'}, `, key('CIN : '), s.cin)),
-      h('td.inv-logo', h('img', { src: 'logo.jpeg', alt: 'WIESPL' }))))),
-    h('div.inv-top', h('div', party('Bill To :-', partyAddress(c)), party('Ship To :-', inv.ship_to || partyAddress(c))),
-      h('table.inv-info', h('tbody', info.map(([k, v]) => h('tr', h('th', k), h('td', v)))))),
-    h('table.inv-lines',
-      h('thead', h('tr', ['Sr. No.', 'Description of Goods', 'HSN/SAC CODE', 'Qty.', 'UOM', 'Rate', 'Amount'].map((x, i) => h('th', { style: { width: ['6%', '', '12%', '9%', '8%', '13%', '15%'][i] } }, x)))),
-      h('tbody', rows, h('tr', h('td'), h('td.c', h('b', 'Total')), h('td'), h('td'), h('td'), h('td'), h('td.num', h('b', inr(t.basic)))))),
-    h('div.inv-end',
-      h('div', h('div', h('b', amountInWords(t.grand))), h('ol.inv-terms', terms.map(x => h('li', x)))),
-      h('div', h('div', { style: { textAlign: 'right' } }, 'E. & O.E.'),
-        h('table.inv-sum', h('tbody', sum('Basic Total', '', inr(t.basic), true), t.taxes.map(([k, r, v]) => sum(k, `${r.toFixed(1)}%`, inr(v))),
-          sum('Round off', '', t.round_off ? inr(t.round_off) : '-'), sum('Grand Total', '', inr(t.grand), true))),
-        h('div.inv-sign', h('b', 'For Western India Electromedical Systems Pvt Ltd.'), h('div.seal', by ? [stampImg(), sigImg(by)] : null), h('b', 'Authorised Signatory'), by ? h('div', plainSigner(by)) : null))),
-    h('table.inv-bank', h('tbody', h('tr',
-      h('td', { style: { width: '45%', textAlign: 'center' } }, "Customer's Seal & Signature"),
-      h('td', h('div', { style: { textAlign: 'center' } }, h('b', 'Bank Details :')), ...multiline(bank))))),
-    inv.notes ? h('div.spec', { style: { marginTop: '6px' } }, inv.notes) : null));
+      h('td', { style: { width: '55%', verticalAlign: 'top' } }, party('Bill To :-', c.name, partyAddress(c), c.gstin), h('div', { style: { marginTop: '8px' } }, party('Ship To : -', c.name, inv.ship_to || partyAddress(c), c.gstin))),
+      h('td', { style: { verticalAlign: 'top', padding: 0 } }, h('table.inv-info', h('tbody', info.map(([k, v]) => h('tr', h('th', k), h('td', v))))))))),
+    h('table', { style: { marginTop: '8px' } },
+      h('thead', h('tr', ['Sr. No.', 'Description of Goods', 'HSN/SAC CODE', 'Qty.', 'UOM', 'Rate', 'Amount'].map((x, i) => h('th' + (i === 3 || i >= 5 ? '.num' : ''), x)))),
+      h('tbody', rows),
+      h('tfoot', h('tr', h('td'), h('td', { colspan: 5 }, h('b', 'Total')), h('td.num', h('b', inr(basic)))))),
+    h('table', { style: { marginTop: '6px' } }, h('tbody', h('tr',
+      h('td', { style: { width: '58%', verticalAlign: 'top' } }, h('div', h('b', amountInWords(grand))), h('div', { style: { marginTop: '4px', fontSize: '11px' } }, 'E. & O.E.')),
+      h('td', { style: { padding: 0, verticalAlign: 'top' } }, h('table.inv-sum', h('tbody', sum('Basic Total', basic), taxes.map(([k, v]) => sum(k, v)), roundOff ? sum('Round off', roundOff) : null, sum('Grand Total', grand, true))))))),
+    h('table', { style: { marginTop: '6px' } }, h('tbody', h('tr',
+      h('td', { style: { width: '58%', verticalAlign: 'top', fontSize: '11px' } }, h('ol.inv-terms', terms.map(t => h('li', t)))),
+      h('td', { style: { verticalAlign: 'top' } }, sign(s, inv.issued_by))))),
+    h('table', { style: { marginTop: '6px' } }, h('tbody', h('tr',
+      h('td', { style: { width: '40%', height: '70px', verticalAlign: 'bottom' } }, h('b', "Client's Seal & Signature")),
+      h('td', { style: { verticalAlign: 'top', fontSize: '11px' } }, h('b', 'Bank Details :'), h('br'), ...multiline(String(s.bank_details || '').replace(/^"+|"+$/g, '').trim() || ['Western India Electromedical Systems Pvt Ltd.', 'Bank - Axis Bank Ltd., Branch - Chinchwad,', 'Account No. 103010200001007, IFSC code - UTIB0000103.'].join('\n')))))),
+    inv.notes ? h('div.spec', { style: { marginTop: '6px', fontSize: '11px' } }, inv.notes) : null,
+    footer(s)));
 }
