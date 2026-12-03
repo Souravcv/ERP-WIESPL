@@ -652,8 +652,12 @@ html[lang="mr"] body { font-family: "Segoe UI", "Nirmala UI", "Noto Sans Devanag
 
 /* PO sign-offs: smaller signatures, the stamp beside the purchase signature */
 .doc table.po-sign { break-inside: avoid; }
+/* the company stamp lies over the signature, as on paper; the signature stays readable through it */
+.doc .po-seal { display: grid; place-items: center; }
+.doc .po-seal > * { grid-area: 1 / 1; }
+.doc .po-seal > div { display: flex; justify-content: center; gap: 4px; }
 .doc table.po-sign img.sig { max-height: 30px; max-width: 105px; margin: 0 0 2px; }
-.doc table.po-sign img.stamp { height: 52px; margin: 0 0 2px; }
+.doc table.po-sign img.stamp { height: 56px; margin: 0 0 2px; opacity: .75; mix-blend-mode: multiply; }
 
 /* ---------------------------------------------------------------- the look: menu, top bar, cards and tables */
 :root { --bg: #f4f6fb; --border: #e2e7f0; --radius: 12px; --shadow: 0 1px 2px rgba(16,24,40,.04), 0 2px 8px rgba(16,24,40,.05); --shadow-up: 0 4px 16px rgba(16,24,40,.10); }

@@ -426,7 +426,7 @@ function poDoc(po, v, s, internal = false) {
       return h('table.po-sign', { style: { marginTop: '-1px', textAlign: 'center' } }, h('tbody',
         h('tr', heads.map(x => h('th', { style: { width: `${100 / heads.length}%` } }, x))),
         h('tr', cells.map(([name, who, stamp]) => h('td', { style: { height: '40px', verticalAlign: 'bottom' } },
-          h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px' } }, stamp ? stampImg() : null, who ? sigImg(who) : null), name || ''))),
+          h('div.po-seal', who ? h('div', sigImg(who)) : null, stamp ? stampImg() : null), name || ''))),
         h('tr', roles.map(x => h('td', x)))));
     })(),
     h('div', { style: { fontSize: '10px', marginTop: '4px' } }, s.po_doc_no || 'WIESPL/PUR./02/R0'),
