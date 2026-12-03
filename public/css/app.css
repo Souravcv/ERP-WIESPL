@@ -428,15 +428,32 @@ dl.detail-grid dd { margin: 0; font-size: 13px; white-space: pre-line; overflow-
   body > *:not(.print-root) { display: none !important; }
   .print-root { display: block !important; }
   .print-bar { display: none !important; }
-  .doc .page { padding: 0; }
+  html, body { background: #fff; height: auto; min-height: 0; }
+  .print-root .doc .page { padding: 0 1px; }
+  /* the sizes inside the margins are also in js/printfit.js, which makes each page fit */
   @page { size: A4; margin: 12mm; }
   @page wide { size: A4 landscape; margin: 10mm; }
-  .doc .page.landscape { page: wide; }
-  @page gantt { size: A3 landscape; margin: 8mm; }
-  .doc .page.gantt { page: gantt; }
+  .doc .page.landscape, .doc .page.gantt { page: wide; }
+  .doc tr, .doc .sign, .doc .doc-foot, .gp-sign { break-inside: avoid; }
+  .doc h2, .doc h3 { break-after: avoid; }
 }
+/* a total is printed once, at the end of the table, not on every sheet */
+.doc tfoot { display: table-row-group; }
+/* a page measured at the size of the paper, just before printing */
+.print-root.measure, .print-root.measure .doc { display: block !important; width: auto; max-width: none; margin: 0; }
+.print-root.measure .doc .page { padding: 0 1px; margin: 0; max-width: none; }
+/* a screen of the CRM on paper */
+.doc .screen-copy div { max-height: none !important; overflow: visible !important; }
+.doc .screen-copy thead, .doc .screen-copy th, .doc .screen-copy td { position: static !important; }
+.print-root .doc .card, .print-root .doc .kpi { box-shadow: none; padding: 8px 12px; margin-bottom: 10px; break-inside: auto; }
+.print-root .doc .card.flush { padding: 0; border: 0; }
+.print-root .doc .kpis .kpi { margin: 0; }
+.print-root .doc table.data th, .print-root .doc table.data td { padding: 3px 5px; min-width: 0; }
+.print-root .doc table.data th { color: #000; }
+.print-root .doc table.data { min-width: 0; }
 @media screen {
-  .print-root .doc { max-width: 1100px; margin: 16px auto; box-shadow: 0 2px 12px rgba(0,0,0,.15); }
+  .print-root .doc { max-width: 210mm; margin: 16px auto; box-shadow: 0 2px 12px rgba(0,0,0,.15); }
+  .print-root .doc:has(.page.landscape, .page.gantt) { max-width: 297mm; }
   .print-root { min-height: 100vh; background: #e5e7eb; }
 }
 
@@ -490,11 +507,10 @@ table.gantt .fold { border: 0; background: none; cursor: pointer; color: var(--t
 .gantt-legend .lg > span:first-child { position: static; display: inline-block; width: 22px; }
 .gantt-legend .gb { height: 10px; } .gantt-legend .gb-base { height: 4px; }
 /* printed bar chart */
-.doc .page.gantt { padding: 6mm; font-size: 9px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.doc .page.gantt { font-size: 9px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .gp-head { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 6px; }
-.gp-head .gp-title { flex: 1; min-width: 150mm; text-align: center; }
-.gp-info { width: 120mm; } .gp-legend { width: 34mm; }
-.print-root .doc:has(.page.gantt) { max-width: none; width: 420mm; }
+.gp-head .gp-title { flex: 1; min-width: 0; text-align: center; }
+.doc table.gp-info { width: 90mm; } .doc table.gp-legend { width: 34mm; }
 .gp-info, .gp-legend { border-collapse: collapse; font-size: 9px; }
 .gp-info th, .gp-info td, .gp-legend td { border: 1px solid #888; padding: 1px 5px; text-align: left; }
 .gp-info th { background: #eef2f7; }
@@ -1146,4 +1162,3 @@ span.ai-chip { color: var(--text-2); }
 .mt-store summary { cursor: pointer; }
 /* budget and actual: four columns fit a phone */
 @media (max-width: 700px) { table.data.budget-table { font-size: 12.5px; min-width: 0; } table.data.budget-table th, table.data.budget-table td { padding: 10px 3px !important; } }
-@media print { .cost-print .table-wrap { overflow: visible; } .cost-print table.data { font-size: 8px !important; } .cost-print table.data th, .cost-print table.data td { padding: 2px !important; min-width: 0 !important; } }

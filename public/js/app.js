@@ -17,6 +17,9 @@ import { bomView } from './views/bom.js';
 import { storeCheckView } from './views/storecheck.js';
 import { tasksView, taskCount } from './views/tasks.js';
 import { projectAnalysisView } from './views/projectanalysis.js';
+import { setupPrint } from './printfit.js';
+
+setupPrint();
 
 const $ = id => document.getElementById(id);
 // Installable on phones (needs the https address); the worker keeps no offline copies.

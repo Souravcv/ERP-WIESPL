@@ -352,7 +352,7 @@ async function portfolioView() {
       h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, none.map(p => h('a.btn.small', { href: `#/planner/${p.id}` }, `+ ${p.no ? p.no + ' · ' : ''}${p.name.trim().slice(0, 50)}`)))) : null);
 }
 
-// ---------------------------------------------------------------- printed bar chart (A3 landscape, like the WIESPL Excel)
+// ---------------------------------------------------------------- printed bar chart (A4 landscape, like the WIESPL Excel)
 export async function plannerPrint(root, projectId) {
   root.classList.remove('hidden');
   root.replaceChildren(h('div.empty', 'Preparing the bar chart…'));
@@ -394,7 +394,7 @@ export async function plannerPrint(root, projectId) {
       }))),
     h('div.gp-sign', ['Prepared by (WIESPL Project Manager)', 'Checked by (Projects Head)', `Acknowledged by (Client / PMC${p.pmc ? ' – ' + p.pmc : ''})`].map(x => h('div', h('div.line'), x)))));
   root.replaceChildren(h('div.print-bar', h('b', `Bar chart – ${p.name}`), h('span', { style: { flex: 1 } }),
-    h('span', { style: { fontSize: '12px', opacity: 0.8 } }, 'A3 landscape · use "Save as PDF" in the print dialog'),
+    h('span', { style: { fontSize: '12px', opacity: 0.8 } }, 'A4 landscape · use "Save as PDF" in the print dialog'),
     h('button.btn.small', { onclick: () => window.print() }, '🖨 Print / Save PDF'),
     h('button.btn.small', { onclick: () => (location.hash = `#/planner/${projectId}`) }, 'Close')), doc);
   document.title = `Bar chart ${p.no || ''} ${p.name}`;
