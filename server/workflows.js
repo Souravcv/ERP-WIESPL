@@ -128,6 +128,12 @@ export function submitForApproval(docType, id, user) {
 
 // POs used to have a Technical step; the ones waiting there move on to Commercial (once, at start-up).
 export function migratePoSteps() {
+  // Once (3 Dec 2026): draft POs made before their vendor's contact was changed take the new contact.
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'po_vendor_contact_v1'").get()) {
+    db.prepare(`UPDATE purchase_orders SET vendor_contact = v.contact_person, vendor_phone = COALESCE(v.phone, vendor_phone) FROM vendors v
+      WHERE v.id = purchase_orders.vendor_id AND purchase_orders.status = 'Draft' AND COALESCE(purchase_orders.vendor_contact, '') = '' AND v.contact_person <> '' AND v.updated_at > purchase_orders.created_at`).run();
+    db.prepare("INSERT INTO settings (key, value) VALUES ('po_vendor_contact_v1', '\"1\"')").run();
+  }
   const n = db.prepare("UPDATE approvals SET stage = 'Commercial' WHERE doc_type = 'Purchase Order' AND stage = 'Technical Approval' AND status = 'Pending'").run().changes;
   db.prepare("UPDATE purchase_orders SET approval_stage = 'Commercial' WHERE approval_stage = 'Technical Approval'").run();
   return n;

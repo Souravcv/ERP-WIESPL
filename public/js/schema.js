@@ -2169,7 +2169,7 @@ export const ENTITIES = {
       { key: 'contact_person', label: 'Our Contact Person', type: 'text', default: 'setting:po_contact_person' },
       { key: 'contact_phone', label: 'Our Contact No', type: 'text', default: 'setting:po_contact_phone' },
       { key: 'contact_emails', label: 'Our Email(s)', type: 'text', default: 'setting:po_contact_emails' },
-      { key: 'lines', label: 'Items', type: 'lines', span: 2, itemRef: true, poTotals: true, hint: 'Item name short (e.g. VFD), the details in Specifications. Leave Qty blank on a heading line (e.g. "Fire Damper" + spec) and add each size as its own line', columns: [
+      { key: 'lines', label: 'Items', type: 'lines', span: 2, itemRef: true, poTotals: true, hint: 'Item name short (e.g. VFD), the details in Specifications: one per line, "Model : X" lines are printed in two columns. Leave Qty blank on a heading line (e.g. "Fire Damper" + spec) and add each size as its own line', columns: [
         { key: 'description', label: 'Item Name', type: 'text', width: 150 },
         { key: 'vendor_code', label: 'Item Code (vendor)', type: 'text', width: 100 },
         { key: 'hsn', label: 'HSN / SAC', type: 'text', width: 90 },

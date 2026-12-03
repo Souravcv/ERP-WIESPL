@@ -118,7 +118,7 @@ function linesEditor(f, value, { readonly, onTotals, extras }) {
         }
         const inp = c.type === 'select' ? h('select', { disabled: readonly || c.readonly }, c.options.map(o => h('option', o)))
           : c.type === 'textarea' || (c.key === 'description' && !f.schedule)
-            ? h('textarea', { rows: c.type === 'textarea' ? 2 : 1, readOnly: readonly || c.readonly, style: { minHeight: '32px' } })
+            ? h('textarea', { rows: c.type === 'textarea' ? Math.min(14, Math.max(2, String(l[c.key] || '').split('\n').length)) : 1, readOnly: readonly || c.readonly, style: { minHeight: '32px' } })
             : h('input', { type: ['number', 'money'].includes(c.type) ? 'number' : c.type === 'date' ? 'date' : 'text', step: 'any', readOnly: readonly || c.readonly });
         inp.value = l[c.key] ?? (c.type === 'select' ? c.options[0] : '');
         // a text column with a list to choose from (e.g. HSN codes of the item master); typing anything else is fine
@@ -147,6 +147,7 @@ function linesEditor(f, value, { readonly, onTotals, extras }) {
           if (!itemId) return;
           const it = await api(`/items/${itemId}`);
           Object.assign(l, { description: l.description || it.name, uom: it.uom || l.uom, hsn: l.hsn || it.hsn || '' });
+          if (!l.spec && it.description && f.columns.some(c => c.key === 'spec')) l.spec = it.description;
           if (amounts) Object.assign(l, { rate: l.rate || it.rate || 0, gst: l.gst ?? it.gst_rate ?? 18 });
           if (f.costKey && !Number(l[f.costKey])) l[f.costKey] = it.rate || 0;
           render();
@@ -1488,12 +1489,14 @@ export async function recordView(root, entity, id) {
   }
   if (entity === 'purchase_orders' && writable && isNew && inputs.vendor_id) {
     // New PO: choosing the vendor brings the terms of its last PO (payment, delivery, warranty …) and its contact person.
+    const filled = {};
     inputs.vendor_id.el.addEventListener('change', async () => {
       const vid = inputs.vendor_id.get();
       if (!vid) return;
       const t = await api(`/purchase_orders/last-terms?vendor_id=${vid}`).catch(() => null);
       if (!t) return;
-      for (const k of ['vendor_contact', 'vendor_phone']) if (t[k] && inputs[k] && !inputs[k].get()) inputs[k].set(t[k]);
+      // another vendor chosen: the contact filled in for the first one goes, one typed by hand stays
+      for (const k of ['vendor_contact', 'vendor_phone']) if (inputs[k] && (!inputs[k].get() || inputs[k].get() === filled[k])) { inputs[k].set(t[k] || ''); filled[k] = t[k] || ''; }
       if (!t.from_po) return;
       for (const k of ['term_advance', 'term_balance', 'term_delivery', 'term_warranty', 'term_freight', 'term_validity', 'term_invoice', 'term_jurisdiction', 'terms', 'charges_gst']) if (t[k] != null && t[k] !== '' && inputs[k]) inputs[k].set(t[k]);
       if (t.payment_schedule?.length && inputs.payment_schedule && !(inputs.payment_schedule.get() || []).length) inputs.payment_schedule.set(t.payment_schedule);

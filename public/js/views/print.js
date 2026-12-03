@@ -5,6 +5,7 @@ import { bomDoc } from './bom.js';
 import { bomRows } from './form.js';
 import { PROJECT, ROOM, SITE, roomCalc } from '../brief-fields.js';
 import { designRoom } from '../designcalc.js';
+import { specBlocks, poCodes } from '../spectext.js';
 import { roomAreas, quoteTotals, lineBasicRate, lineQty, inr, amountInWords, linesTotals, gstTotals, round2, poTotals } from '../calc.js';
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -342,11 +343,11 @@ function designDoc(d, s) {
 }
 
 export function companyHead(s, title) {
-  return h('div', { style: { textAlign: 'center', borderBottom: '2px solid #1f4e9a', paddingBottom: '6px', marginBottom: '6px', position: 'relative' } },
+  return h('div', { style: { textAlign: 'center', borderBottom: '2px solid #1f4e9a', padding: '0 0 6px 70px', marginBottom: '6px', position: 'relative' } },
     h('img', { src: 'logo.jpeg', style: { position: 'absolute', left: 0, top: 0, height: '58px' } }),
     h('div', { style: { fontSize: '17px', fontWeight: 700, color: '#1f4e9a' } }, s.company_name),
-    h('div', { style: { fontSize: '10.5px' } }, `Reg. : ${s.reg_address}`), h('div', { style: { fontSize: '10.5px' } }, `Works : ${s.works_address}`),
-    h('div', { style: { fontSize: '10.5px' } }, `Tel. : ${s.phone}, Email : ${s.email}, Website : ${s.website}`), s.cin ? h('div', { style: { fontSize: '10.5px' } }, `CIN : ${s.cin}`) : null,
+    h('div', { style: { fontSize: '9.8px' } }, `Reg. : ${s.reg_address}`), h('div', { style: { fontSize: '9.8px' } }, `Works : ${s.works_address}`),
+    h('div', { style: { fontSize: '9.8px' } }, `Tel. : ${s.phone}, Email : ${s.email}, Website : ${s.website}`), s.cin ? h('div', { style: { fontSize: '9.8px' } }, `CIN : ${s.cin}`) : null,
     title ? h('div', { style: { fontSize: '15px', fontWeight: 700, marginTop: '4px', textDecoration: 'underline' } }, title) : null);
 }
 
@@ -356,8 +357,6 @@ function poDoc(po, v, s, internal = false) {
   const intra = !v.state || v.state === (s.state || 'Maharashtra');
   const t = poTotals(po, intra);
   const rs = x => `₹ ${inr(x)}`;
-  // Item code column: the vendor's item code (older POs kept the HSN there).
-  const hasVendorCode = lines.some(l => l.vendor_code);
   const noBorder = { border: 'none' };
   const sumRow = (label, val, strong) => h('tr', h('td', { style: strong ? { ...noBorder, borderTop: '1px solid #555' } : noBorder }, strong ? h('b', label) : label),
     h('td.num', { style: strong ? { ...noBorder, borderTop: '1px solid #555' } : noBorder }, strong ? h('b', val) : val));
@@ -365,7 +364,7 @@ function poDoc(po, v, s, internal = false) {
   const td = (c, attrs) => h('td', attrs || {}, c);
   const terms = [
     ['Payment Terms', null], ['Advance', po.term_advance], ['Balance', po.term_balance], ['Delivery', po.term_delivery],
-    ['Warranty', [po.term_warranty, po.terms].filter(Boolean).join('\n')], ['Freight', po.term_freight], ['Validity', po.term_validity],
+    ['Warranty', [po.term_warranty, po.terms].filter(x => x && x.trim() !== '-').join('\n')], ['Freight', po.term_freight], ['Validity', po.term_validity],
     ['Invoice Copies', po.term_invoice], ['Jurisdiction', po.term_jurisdiction]];
   let n = 0;
   return h('div.doc', h('div.page', { style: { fontSize: '11.5px' } },
@@ -386,15 +385,14 @@ function poDoc(po, v, s, internal = false) {
       h('tr', td([h('b', 'Ref.:- '), po.quotation_ref ? `Your quotation / P.I. No. ${po.quotation_ref}${po.quotation_date ? ' dated ' + fmtDate(po.quotation_date).replaceAll('/', '.') : ''}` : 'Your quotation / P.I. No. & date'])),
       h('tr', td(multiline(s.po_greeting || ''))))),
     h('table', { style: { marginTop: '-1px' } },
-      h('thead', h('tr', ['Sr. No.', 'ITEM NAME & SPECIFICATION', 'ITEM CODE', 'Qty.', 'UOM', 'Rate (₹)', 'GST', 'Amount (₹)'].map((x, i) => h('th' + (i >= 3 && i !== 4 ? '.num' : ''), x)))),
+      h('thead', h('tr', ['Sr. No.', 'Item No.', 'HSN', 'ITEM NAME & SPECIFICATION', 'Qty.', 'UOM', 'Rate (₹)', 'GST', 'Amount (₹)'].map((x, i) => h('th' + (i >= 4 && i !== 5 ? '.num' : ''), x)))),
       h('tbody', lines.map(l => h('tr',
-        td(l.description ? ++sr : ''),
-        td([...descSpec(l.description, l.spec, true), internal && (l.site || l.site_label) ? h('div', { style: { fontSize: '10px', fontWeight: 600, overflowWrap: 'anywhere' } }, `${l.split?.length > 1 ? 'For' : 'Site'}: ${l.site || l.site_label}`) : null,
-          hasVendorCode && l.hsn ? h('div', { style: { fontSize: '10px', color: '#555' } }, `HSN/SAC ${l.hsn}`) : null], { style: { width: '46%' } }),
-        td(hasVendorCode ? l.vendor_code || '' : l.hsn || ''),
+        td(l.description ? ++sr : '', { style: { width: '4%' } }),
+        td(poCodes(l).code, { style: { overflowWrap: 'break-word' } }), td(poCodes(l).hsn),
+        td([...descSpec(l.description, l.spec, true), internal && (l.site || l.site_label) ? h('div', { style: { fontSize: '10px', fontWeight: 600, overflowWrap: 'anywhere' } }, `${l.split?.length > 1 ? 'For' : 'Site'}: ${l.site || l.site_label}`) : null], { style: { width: '52%' } }),
         td(l.qty ?? '', { class: 'num' }), td(l.uom || ''), td(l.rate != null && Number(l.qty) ? inr(l.rate) : '', { class: 'num' }),
         td(Number(l.qty) ? `${l.gst ?? 0}%` : '', { class: 'num' }), td(Number(l.qty) ? inr((Number(l.qty) || 0) * (Number(l.rate) || 0)) : '', { class: 'num' })))),
-      h('tfoot', h('tr', td(h('b', 'Sub Total'), { colspan: 7, style: { textAlign: 'right' } }), td(h('b', rs(t.items)), { class: 'num' })))),
+      h('tfoot', h('tr', td(h('b', 'Sub Total'), { colspan: 8, style: { textAlign: 'right' } }), td(h('b', rs(t.items)), { class: 'num' })))),
     h('table', { style: { marginTop: '-1px' } }, h('tbody', h('tr',
       td([h('b', 'Terms & conditions :'), h('table', { style: { border: 'none', marginTop: '4px' } }, h('tbody', terms.filter(([, val], i) => i === 0 || val).map(([k, val]) =>
         h('tr', h('td', { style: { border: 'none', width: '22px', verticalAlign: 'top' } }, ['Advance', 'Balance'].includes(k) ? '' : ++n),
@@ -450,7 +448,8 @@ function materialRequestDoc(r, s) {
 }
 
 // Material description with its specification below it (prints have no separate Specification column).
-const descSpec = (desc, spec, bold = false) => [bold ? h('b', desc || '') : (desc || ''), spec ? h('div.spec', { style: { fontSize: '10.5px', color: '#333', marginTop: '2px' } }, spec) : null];
+const descSpec = (desc, spec, bold = false) => [bold ? h('b', desc || '') : (desc || ''), spec ? h('div.spec-lines', specBlocks(spec).map(b => (b.pairs
+  ? h('div.spec-pairs', b.pairs.map(([k, v]) => [h('span', k), h('span', ':'), h('span', v)])) : h('div', b.text)))) : null];
 
 function requisitionDoc(r, s) {
   const lines = (r.lines || []).filter(l => l.description || l.spec || l.qty);

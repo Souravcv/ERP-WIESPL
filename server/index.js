@@ -545,7 +545,9 @@ api.get('/purchase_orders/last-terms', wrap(req => {
   const out = { vendor_contact: v?.contact_person || null, vendor_phone: v?.phone || null, from_po: po?.po_no || null };
   if (po) {
     for (const k of ['term_advance', 'term_balance', 'term_delivery', 'term_warranty', 'term_freight', 'term_validity', 'term_invoice', 'term_jurisdiction', 'terms', 'charges_gst']) out[k] = po[k];
-    out.vendor_contact = po.vendor_contact || out.vendor_contact; out.vendor_phone = po.vendor_phone || out.vendor_phone;
+    // the contact in the vendor master comes first; the last PO's is used while the master names nobody
+    if (!v?.contact_person && po.vendor_contact) { out.vendor_contact = po.vendor_contact; out.vendor_phone = po.vendor_phone || out.vendor_phone; }
+    out.vendor_phone ||= po.vendor_phone || null;
     // The pattern of the payment schedule (when / %), without this PO's dates and amounts.
     let sched = []; try { sched = JSON.parse(po.payment_schedule || '[]'); } catch { /* none */ }
     out.payment_schedule = sched.map(p => ({ trigger: p.trigger || 'Fixed date', days: p.days ?? null, description: p.description || '', percent: p.percent ?? null, amount: null, due_date: '', status: 'Due' }));

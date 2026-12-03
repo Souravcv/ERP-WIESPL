@@ -574,6 +574,11 @@ export function beforeSave(name, row, existing, user) {
         if (GST_STATE_CODES[g.slice(0, 2)]) row.state = GST_STATE_CODES[g.slice(0, 2)];
         if (!(row.pan ?? existing?.pan)) row.pan = g.slice(2, 12);
       }
+      // A new contact person or number goes on this vendor's POs that are not approved yet; an approved PO stays as it was sent.
+      if (existing) {
+        const changed = ['contact_person', 'phone'].filter(k => k in row && (row[k] || '') !== (existing[k] || '') && row[k]);
+        for (const k of changed) db.prepare(`UPDATE purchase_orders SET ${k === 'phone' ? 'vendor_phone' : 'vendor_contact'} = ? WHERE vendor_id = ? AND status IN ('Draft', 'Pending Approval', 'Rejected')`).run(row[k], existing.id);
+      }
       break;
     }
     case 'invoices': {
