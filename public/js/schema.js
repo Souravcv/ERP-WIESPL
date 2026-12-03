@@ -2355,14 +2355,15 @@ export const ENTITIES = {
   items: {
     label: 'Item Master / Inventory', singular: 'Item', group: 'Store', icon: '🗃️', write: STORE,
     display: "COALESCE({t}.code || ' · ', '') || {t}.name",
-    search: ['code', 'name', 'category', 'location', 'hsn', 'description'],
-    list: ['code', 'name', 'category', 'uom', 'stock', 'rate', 'stock_value', 'reorder_level'],
+    search: ['code', 'name', 'family', 'category', 'location', 'hsn', 'description'],
+    list: ['code', 'name', 'family', 'category', 'uom', 'stock', 'rate', 'stock_value', 'reorder_level'],
     related: [['stock_moves', 'item_id']],
     more: ['needs_tds', 'location', 'alternate_vendor_id', 'notes', 'site_watch', 'iqc_norms'],
     fields: [
       { key: 'code', label: 'Item Code', type: 'text', hint: 'Leave blank for the next number' },
       { key: 'name', label: 'Item Name', type: 'text', required: true },
       { key: 'category', label: 'Category', type: 'select', options: ITEM_CATEGORIES, default: 'Bought-out' },
+      { key: 'family', label: 'Family (similar items)', type: 'text', hint: 'Leave blank: it is taken from the name (all MCBs, all lugs …). Change it here or in Store → Item Families' },
       { key: 'uom', label: 'UOM', type: 'select', options: UOMS, default: 'Nos' },
       { key: 'rate', label: 'Current Price (₹ per unit)', type: 'money' },
       { key: 'gst_rate', label: 'GST %', type: 'number', default: 18 },

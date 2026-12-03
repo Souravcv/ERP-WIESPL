@@ -4,7 +4,9 @@ import { h, api, state, toast, fail, modal, refOptions, money, fmtDate, badge, b
 import { MOVE_TYPES, hasFunction, canWrite, canDelete } from '../schema.js';
 import { inr, round2 } from '../calc.js';
 import { itemPicker } from './form.js';
+import { poBox } from './stock.js';
 
+const isoDay = (d, add = 0) => { const x = new Date(`${d || new Date().toLocaleString('sv-SE').slice(0, 10)}T12:00:00`); x.setDate(x.getDate() + add); return x.toLocaleString('sv-SE').slice(0, 10); };
 const qs = () => Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || ''));
 const IN_TYPES = ['INWARD', 'JOB_IN', 'PRODUCED', 'RETURN', 'OPENING', 'ADJUST'], OUT_TYPES = ['OUTWARD', 'TRANSFER', 'SCRAP', 'JOB_OUT'];
 const TABS = [['', 'All'], ['in', '⬇ All inward'], ['out', '⬆ All outward'], ['INWARD', '📥 Inward (GRN)'], ['OUTWARD', '📤 Issue / Outward'], ['TRANSFER', '🔀 Transfer (MTN)'], ['RETURN', '↩️ Return'],
@@ -22,6 +24,7 @@ const party = r => ({
 
 export async function stockMovementsView(root) {
   const p = qs();
+  if (/^\d{4}-\d\d-\d\d$/.test(p.day || '')) p.from = p.to = p.day;
   let type = TABS.some(t => t[0] === p.type) ? p.type : '';
   const mayEdit = hasFunction(state.user.role, 'stock_post');
   const mayChange = canWrite('stock_moves', state.user.role), mayDelete = canDelete('stock_moves', state.user.role);
@@ -49,6 +52,25 @@ export async function stockMovementsView(root) {
   f.po.value = p.po || '';
   const tabs = h('div.tabs.wrap');
   const out = h('div');
+  // The work of one day: step through the days; the totals of that day stand above the list.
+  const oneDay = () => (f.from.value && f.from.value === f.to.value ? f.from.value : '');
+  const setDay = d => { f.from.value = f.to.value = d; open.clear(); load(); };
+  const dayBar = h('div.toolbar'), daySum = h('div');
+  function drawDay(rows) {
+    const d = oneDay();
+    dayBar.replaceChildren(h('button.btn', { type: 'button', title: 'The day before', onclick: () => setDay(isoDay(d, -1)) }, '◀'),
+      h('button', { type: 'button', class: `btn${d === isoDay() ? ' primary' : ''}`, title: 'Everything received, issued and moved today', onclick: () => setDay(isoDay()) }, '📅 Today'),
+      h('button.btn', { type: 'button', title: 'The day after', disabled: !d || d >= isoDay(), onclick: () => setDay(isoDay(d, 1)) }, '▶'),
+      d ? h('b', fmtDate(d)) : h('span.muted', 'the work of one day'), d ? h('button.btn.small', { type: 'button', onclick: () => setDay('') }, 'All days') : '', d ? h('button.btn.small', { type: 'button', onclick: () => window.print() }, '🖨 Print the day') : '');
+    if (!d) { daySum.replaceChildren(); return; }
+    const kinds = [['Received (GRN)', ['INWARD']], ['Issued / sent', ['OUTWARD']], ['Transferred', ['TRANSFER', 'MOVE']], ['Returned', ['RETURN']], ['Production', ['PRODUCED']], ['Job work', ['JOB_OUT', 'JOB_IN']], ['Scrap & adjustment', ['SCRAP', 'ADJUST']]];
+    daySum.replaceChildren(h('div.kpis', kinds.map(([label, types]) => {
+      const own = rows.filter(r => types.includes(r.type));
+      if (!own.length) return null;
+      const n = own.reduce((a, r) => a + r.items, 0), value = types[0] === 'INWARD' ? own.reduce((a, r) => a + (Number(r.value) || 0), 0) : 0;
+      return h('div.kpi', h('div.label', label), h('div.value', `${own.length} slip${own.length === 1 ? '' : 's'}`), h('div.sub', [`${n} item${n === 1 ? '' : 's'}`, value ? money(value) : ''].filter(Boolean).join(' · ')));
+    })));
+  }
   const open = new Set();
 
   // the project of a stock line, set or corrected where the slip is opened (blank = general stock)
@@ -116,6 +138,7 @@ export async function stockMovementsView(root) {
     try {
       setHashQuery(new URLSearchParams(Object.entries({ type, mode: mode === 'item' ? 'item' : '', project: project || '', item: item || '', q: f.q.value.trim(), from: f.from.value, to: f.to.value, po: f.po.value }).filter(([, v]) => v)).toString());
       const { rows, counts } = await api(`/stock/docs?${query()}`);
+      drawDay(rows);
       const countOf = t => (t === 'in' ? IN_TYPES : t === 'out' ? OUT_TYPES : t ? [t] : Object.keys(counts)).reduce((a, k) => a + (counts[k] || 0), 0);
       tabs.replaceChildren(...TABS.map(([t, l]) => h('button', { class: t === type ? 'active' : '', onclick: () => { type = t; open.clear(); load(); } },
         l, h('span.muted', { style: { marginLeft: '4px', fontSize: '11px' } }, countOf(t)))));
@@ -153,9 +176,9 @@ export async function stockMovementsView(root) {
     h('div.page-head', h('h1', '🔁 Stock Movements'), h('div.actions',
       h('a.btn.primary', { href: '#/stock-entry' }, '+ Stock Entry'), h('button.btn', { title: 'What this tab and filter show: one sheet by GRN / slip, one sheet item by item', onclick: () => download(`/api/export/stock-movements?${query()}`) }, '⬇ Export Excel'), h('a.btn', { href: '#/list/stock_drafts?status=Draft' }, '📝 Drafts'),
       h('a.btn', { href: '#/project-store' }, '🏗️ Project Store'), h('a.btn', { href: '#/stock-summary' }, '📊 Stock Summary'))),
-    tabs,
+    tabs, dayBar,
     h('div.toolbar', modeBox, h('label', { style: { minWidth: '240px' } }, 'Project', projectPick), h('label', { style: { minWidth: '260px' } }, 'Item', itemPick)),
-    h('div.toolbar', f.q, f.po, h('span.muted', 'From'), f.from, h('span.muted', 'to'), f.to), out);
+    h('div.toolbar', f.q, f.po, h('span.muted', 'From'), f.from, h('span.muted', 'to'), f.to), daySum, out);
   await load();
 }
 
@@ -164,26 +187,35 @@ export async function grnEditView(root) {
   const p = qs();
   const [d, vendors, allPos] = await Promise.all([api(`/stock/doc?type=INWARD&doc=${encodeURIComponent(p.doc)}&date=${p.date}`), refOptions('vendors'), api('/purchase_orders?limit=5000')]);
   const m0 = d.moves[0];
-  const head = { date: m0.date, vendor_id: m0.vendor_id, supplier: m0.supplier || '', invoice_no: m0.invoice_no || '', invoice_date: m0.invoice_date || '', po_id: m0.po_id || null };
-  const lines = d.moves.map(m => ({ id: m.id, item_id: m.item_id, label: m.item_id_label, uom: m.uom, qty: m.qty, rate: m.rate, po_line: m.po_id === head.po_id ? m.po_line : null, project_id: m.project_id || null }));
+  const head = { date: m0.date, vendor_id: m0.vendor_id, supplier: m0.supplier || '', invoice_no: m0.invoice_no || '', invoice_date: m0.invoice_date || '' };
+  const lines = d.moves.map(m => ({ id: m.id, item_id: m.item_id, label: m.item_id_label, uom: m.uom, qty: m.qty, rate: m.rate, po_id: m.po_id || null, po_line: m.po_id ? m.po_line : null, project_id: m.project_id || null }));
   const projects = await refOptions('projects');
   const poChoices = allPos.filter(x => !['Draft', 'Cancelled', 'Rejected', 'Pending Approval'].includes(x.status))
     .map(x => ({ id: x.id, label: `${x.po_no} · ${x.vendor_id_label || ''}${x.status === 'Archived (old)' ? ' · old' : x.status === 'Approved' || x.status === 'Sent' ? '' : ' · ' + x.status}`, vendor_id: x.vendor_id }));
-  let po = head.po_id ? await api(`/purchase_orders/${head.po_id}`) : null;
+  const pos = await Promise.all([...new Set(d.moves.map(m => m.po_id).filter(Boolean))].map(id => api(`/purchase_orders/${id}`)));
   const body = h('div');
   const field = (label, el, hint) => h('label', label, hint ? h('span.hint', hint) : null, el);
   const v = (k, el) => { el.value = head[k] ?? ''; el.oninput = el.onchange = () => { head[k] = el.value; }; return el; };
 
   // PO lines this item may have come against (same item first), and the default when nothing is chosen.
-  const poLines = () => (po?.lines || []).map((l, i) => ({ i, l })).filter(x => Number(x.l.qty) > 0);
-  const lineLabel = ({ i, l }) => `${i + 1}. ${[l.description, String(l.spec || '').split('\n')[0]].filter(Boolean).join(' – ').slice(0, 80)} · ordered ${l.qty} ${l.uom || ''}, received ${l.received || 0}`;
-  const guess = ln => { const c = poLines(); return (c.find(x => Number(x.l.item_id) === Number(ln.item_id) && (Number(x.l.received) || 0) < Number(x.l.qty)) || c.find(x => Number(x.l.item_id) === Number(ln.item_id)))?.i ?? null; };
+  const poLines = () => pos.flatMap(po => (po.lines || []).map((l, i) => ({ po, i, l, key: `${po.id}:${i}` }))).filter(x => Number(x.l.qty) > 0);
+  const lineLabel = ({ po, i, l }) => `${pos.length > 1 ? `PO ${po.po_no} · ` : ''}${i + 1}. ${[l.description, String(l.spec || '').split('\n')[0]].filter(Boolean).join(' – ').slice(0, 80)} · ordered ${l.qty} ${l.uom || ''}, received ${l.received || 0}`;
+  const guess = ln => { const c = poLines(); return (c.find(x => Number(x.l.item_id) === Number(ln.item_id) && (Number(x.l.received) || 0) < Number(x.l.qty)) || c.find(x => Number(x.l.item_id) === Number(ln.item_id))) || null; };
 
-  async function setPo(id) {
-    head.po_id = id || null;
-    po = id ? await api(`/purchase_orders/${id}`) : null;
-    if (po && !head.vendor_id) head.vendor_id = po.vendor_id;
-    for (const ln of lines) ln.po_line = po ? guess(ln) : null;
+  // A line without a PO takes the matching line of the PO just added (with one PO only: that PO, matched by the item on saving).
+  const fill = () => { for (const ln of lines) if (!ln.po_id) { const x = guess(ln); if (x) Object.assign(ln, { po_id: x.po.id, po_line: x.i }); else if (pos.length === 1) ln.po_id = pos[0].id; } };
+  async function addPo(id) {
+    if (!id || pos.some(x => x.id === id)) return;
+    const po = await api(`/purchase_orders/${id}`);
+    pos.push(po);
+    if (!head.vendor_id) head.vendor_id = po.vendor_id;
+    fill();
+    render();
+  }
+  function removePo(id) {
+    pos.splice(pos.findIndex(x => x.id === id), 1);
+    for (const ln of lines) if (ln.po_id === id) Object.assign(ln, { po_id: null, po_line: null });
+    if (pos.length) fill();
     render();
   }
 
@@ -194,32 +226,35 @@ export async function grnEditView(root) {
     body.replaceChildren(
       h('div.card', h('div.form-grid',
         field('GRN No', h('input', { value: d.doc_no, disabled: true })), field('Date', v('date', h('input', { type: 'date' }))),
-        field('Against PO', itemPicker(poChoices, head.po_id, { onPick: id => setPo(id).catch(fail) }), 'type the PO number; old (archived) POs are listed too'),
+        h('div', { style: { display: 'grid', gap: '6px', gridColumn: '1 / -1' } }, pos.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' } }, h('span', 'Against'), pos.map(x => h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 6px 4px 10px', border: '1px solid var(--border)', borderRadius: '6px', background: 'var(--bg)' } },
+          h('b', `PO ${x.po_no}${x.revision ? ` Rev. ${x.revision}` : ''}`), h('span', x.vendor_id_label || ''), badge(x.status), h('button.icon-btn.del', { type: 'button', title: `Take PO ${x.po_no} off this GRN`, onclick: () => removePo(x.id) }, '✕')))) : null,
+          field(pos.length ? '+ Add another PO' : 'Against PO', poBox(itemPicker(poChoices.filter(o => !pos.some(x => x.id === o.id)), null, { onPick: id => { addPo(id).catch(fail); } })), 'type the PO number; old (archived) POs are listed too')),
         field('Supplier', itemPicker(vendors, head.vendor_id ? Number(head.vendor_id) : null, { onPick: id => { head.vendor_id = id; } })),
         field('Supplier name (if not in list)', v('supplier', h('input'))), field('Supplier Invoice No', v('invoice_no', h('input'))),
         field('Invoice Date', v('invoice_date', h('input', { type: 'date' }))))),
-      po ? h('p.muted', `PO ${po.po_no}${po.revision ? ` Rev. ${po.revision}` : ''} · ${po.vendor_id_label || ''} · `, badge(po.status), ' — choose the PO line each item came against; the PO’s received quantities are updated when you save.') : h('p.muted', 'No PO attached. Choose the PO above to link this GRN to it.'),
+      pos.length ? h('p.muted', 'Choose the PO line each item came against; the received quantities of the POs are updated when you save.') : h('p.muted', 'No PO attached. Choose the PO above to link this GRN to it.'),
       h('div.card.flush', h('div.table-wrap', h('table.data.lines',
-        h('thead', h('tr', h('th', '#'), h('th', 'Item'), h('th', 'Qty *'), h('th', 'UOM'), h('th', 'Price / piece'), h('th.num', 'Value'), h('th', 'Project'), po ? h('th', 'PO line') : null)),
+        h('thead', h('tr', h('th', '#'), h('th', 'Item'), h('th', 'Qty *'), h('th', 'UOM'), h('th', 'Price / piece'), h('th.num', 'Value'), h('th', 'Project'), pos.length ? h('th', 'PO line') : null)),
         h('tbody', lines.map((ln, i) => {
           const val = h('td.num', inr((Number(ln.qty) || 0) * (Number(ln.rate) || 0)));
           const upd = () => { val.textContent = inr((Number(ln.qty) || 0) * (Number(ln.rate) || 0)); sum(); };
-          const sel = po ? h('select', h('option', { value: '' }, '(match by item)'), opts.map(o => h('option', { value: o.i }, lineLabel(o)))) : null;
-          if (sel) { sel.value = ln.po_line ?? ''; sel.onchange = () => { ln.po_line = sel.value === '' ? null : Number(sel.value); }; }
+          // "<po>:" = that PO, the line found by the item
+          const sel = pos.length ? h('select', { style: { maxWidth: '420px' } }, pos.map(x => h('option', { value: `${x.id}:` }, pos.length > 1 ? `PO ${x.po_no} · (match by item)` : '(match by item)')), pos.length > 1 ? h('option', { value: '' }, 'no PO') : null, opts.map(o => h('option', { value: o.key }, lineLabel(o)))) : null;
+          if (sel) { sel.value = ln.po_id ? `${ln.po_id}:${ln.po_line ?? ''}` : ''; sel.onchange = () => { const [a, b] = sel.value.split(':'); ln.po_id = Number(a) || null; ln.po_line = b ? Number(b) : null; }; }
           return h('tr', h('td.muted', i + 1), h('td', ln.label),
             h('td', h('input', { type: 'number', step: 'any', value: ln.qty, style: { width: '90px' }, oninput: e => { ln.qty = e.target.value; upd(); } })), h('td', ln.uom || ''),
             h('td', h('input', { type: 'number', step: 'any', value: ln.rate ?? '', style: { width: '110px' }, oninput: e => { ln.rate = e.target.value; upd(); } })), val,
             h('td', (() => { const ps = h('select', { style: { maxWidth: '240px' } }, h('option', { value: '' }, '— no project (stock) —'), projects.map(o => h('option', { value: o.id, selected: Number(ln.project_id) === o.id }, o.label))); ps.onchange = () => { ln.project_id = ps.value ? Number(ps.value) : null; }; return ps; })()),
             sel ? h('td', sel) : null);
         })),
-        h('tfoot', h('tr', h('td', { colspan: 5 }, 'Total'), h('td.num', total), h('td'), po ? h('td') : null))))));
+        h('tfoot', h('tr', h('td', { colspan: 5 }, 'Total'), h('td.num', total), h('td'), pos.length ? h('td') : null))))));
     sum();
   }
 
   async function save(allowNegative = false) {
-    const payload = { doc: p.doc, date: p.date, ...head, po_id: head.po_id || null, allowNegative,
-      lines: lines.map(l => ({ id: l.id, qty: Number(l.qty), rate: l.rate === '' || l.rate == null ? null : Number(l.rate), po_line: l.po_line, project_id: l.project_id || null })) };
-    if (!head.po_id) payload.po_no = null;
+    const payload = { doc: p.doc, date: p.date, ...head, po_id: null, allowNegative,
+      lines: lines.map(l => ({ id: l.id, qty: Number(l.qty), rate: l.rate === '' || l.rate == null ? null : Number(l.rate), po_id: l.po_id || null, po_line: l.po_line, project_id: l.project_id || null })) };
+    if (!pos.length) payload.po_no = null;
     try {
       const r = await api('/stock/grn', { method: 'PUT', body: payload });
       clearRefCache('items');

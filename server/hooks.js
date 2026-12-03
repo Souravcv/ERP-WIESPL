@@ -3,6 +3,7 @@ import { taskSaved as journeyTaskSaved } from './journey.js';
 import { checkBillHead } from './projectcost.js';
 import { checkChallan } from './accountsgate.js';
 import { afterFollowup } from './pofollow.js';
+import { familyOf } from './families.js';
 import { db, nextSeq, getSettings } from './db.js';
 import { quoteTotals, linesTotals, gstTotals, poTotals } from '../public/js/calc.js';
 import { GST_STATE_CODES, MOVE_TYPES, TDS_SECTIONS, ENTITIES } from '../public/js/schema.js';
@@ -559,6 +560,7 @@ export function beforeSave(name, row, existing, user) {
       if (row.code && db.prepare('SELECT 1 FROM items WHERE code = ? AND id <> ?').get(row.code, existing?.id ?? 0)) {
         throw Object.assign(new Error(`Item code ${row.code} is already used`), { status: 409 });
       }
+      if (!String(('family' in row ? row.family : existing?.family) ?? '').trim()) row.family = familyOf(row.name ?? existing?.name, row.category ?? existing?.category);
       break;
     case 'vendors': {
       // Code VND-<group>-<running no>; the number stays, the letters follow the group.

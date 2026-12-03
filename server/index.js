@@ -77,6 +77,7 @@ import { ENTITIES, canWrite, canView, canDelete, hasFunction, STOCK_SQL, WORKER_
 import * as roles from './roles.js';
 import { planFile, planReady, isCad, preparePlan, prepareMissingPlans } from './plans.js';
 import { fyOf } from '../public/js/calc.js';
+import { fillFamilies, setFamily } from './families.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -104,6 +105,7 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'reg_address_v2'").get()) {
   db.prepare("INSERT INTO settings (key, value) VALUES ('reg_address_v2', '\"1\"')").run();
 }
 stock.repairPoReceipts();
+fillFamilies();
 sf.backfillLeadTimes();
 purgeExpiredSessions();
 notify.purgeOld();
@@ -753,6 +755,7 @@ api.get('/boms/:id/item-matches', wrap(req => { if (!canView('boms', req.user.ro
 api.post('/boms/:id/link-items', wrap(req => { if (!mayLinkItems(req.user)) throw new HttpError(403, 'You cannot link BOQ components to store items'); return flow.linkItems(req.params.id, req.body?.links, req.user); }));
 // all BOQs and work orders at once: lines grouped by what they say, one store item per group
 api.get('/item-links', wrap(req => { if (!canView('boms', req.user.role) && !canView('boqs', req.user.role)) throw new HttpError(403, 'No access to BOQs or work orders'); return itemLinks.groups({ doc: req.query.doc || null }); }));
+api.post('/item-families', need('items'), wrap(req => setFamily(req.body, req.user)));
 api.post('/item-links', wrap(req => { if (!mayLinkItems(req.user) && !canWrite('boqs', req.user.role)) throw new HttpError(403, 'You cannot link BOQ lines to store items'); return itemLinks.link(req.body?.links, req.user); }));
 api.post('/boms/:id/copy-from', need('boms'), wrap(req => { bomEditable(req.params.id, req.user); return flow.copyFromBom(req.params.id, req.body, req.user); }));
 api.post('/boms/:id/submit-review', need('boms'), wrap(req => flow.submitReview(req.params.id, req.user)));
@@ -827,7 +830,7 @@ function postStockEntryNow(reqBody, user) {
   const r = stock.stockEntry(body, req.user);
   // Lead time of each item received against a PO: PO date → GRN date.
   if (body.type === 'INWARD') for (const id of new Set((body.lines || []).map(l => Number(l.item_id)).filter(Boolean))) sf.refreshLeadTime(id);
-  if (body.type === 'INWARD') iqc.notifyGrn(r.doc_no, body.date || new Date().toLocaleString('sv-SE').slice(0, 10), req.user); // the inspector of each material group
+  if (body.type === 'INWARD') for (const d of r.docs || [r]) iqc.notifyGrn(d.doc_no, body.date || new Date().toLocaleString('sv-SE').slice(0, 10), req.user); // the inspector of each material group
   return r;
 }
 

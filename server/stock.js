@@ -28,8 +28,35 @@ export function checkOutwardNo(no) {
   if (used) throw new HttpError(409, `Number ${n} is already used. Type another number, or leave it blank for the next one.`);
 }
 
+// One GRN entry against several POs (everything that came in a day). The POs of one supplier share one GRN number; each
+// other supplier gets its own, because the invoice, the payment and the inspection follow the supplier.
+function grnForPos(body, poIds, user) {
+  const lines = (body.lines || []).filter(l => l.item_id && Number(l.qty));
+  if (lines.some(l => !l.po_id)) throw new HttpError(400, 'Several POs are chosen: pick the PO material on every line');
+  const vendors = new Map();
+  for (const id of poIds) { const po = getRow('purchase_orders', id), v = po.vendor_id || 0; vendors.set(v, [...(vendors.get(v) || []), po]); }
+  if (vendors.size > 1 && String(body.doc_no || '').trim()) throw new HttpError(400, 'These POs are of several suppliers: leave the GRN No blank, each supplier gets its own number');
+  return tx(() => {
+    const docs = [];
+    for (const [vendorId, pos] of vendors) {
+      const bill = vendors.size > 1 ? { vendor_id: vendorId || undefined, supplier: undefined, invoice_no: undefined, invoice_date: undefined, ...(body.bills?.[vendorId] || {}) } : {};
+      const d = { doc_no: String(body.doc_no || '').trim(), vendor: pos[0].vendor_id_label || '', pos: pos.map(x => x.po_no), count: 0, ids: [] };
+      for (const po of pos) {
+        const r = stockEntry({ ...body, ...bill, po_id: po.id, po_no: undefined, doc_no: d.doc_no, lines: lines.filter(l => Number(l.po_id) === po.id) }, user);
+        d.doc_no = r.doc_no; d.count += r.count; d.ids.push(...r.ids);
+      }
+      docs.push(d);
+    }
+    return { doc_no: docs[0].doc_no, type: 'INWARD', count: docs.reduce((a, d) => a + d.count, 0), ids: docs.flatMap(d => d.ids), without_po: false, told: 0, docs };
+  });
+}
+
 export function stockEntry(body, user) {
   const type = body?.type;
+  if (type === 'INWARD' && !body.po_id) {
+    const poIds = [...new Set((body.lines || []).filter(l => l.item_id && Number(l.qty)).map(l => Number(l.po_id)).filter(Boolean))];
+    if (poIds.length) return grnForPos(body, poIds, user);
+  }
   if (!MOVE_TYPES[type]) throw new HttpError(400, 'Choose a movement type');
   const date = body.date || today();
   const lines = (body.lines || []).filter(l => l.item_id && Number(l.qty));
@@ -147,13 +174,13 @@ export function stockEntry(body, user) {
 export function stockSummary(q = {}) {
   const from = q.from || fyStart(fyOf(q.to || today()));
   const to = q.to || today();
-  const items = db.prepare('SELECT id, code, name, category, uom, rate, gst_rate, reorder_level, opening_stock, location FROM items').all();
+  const items = db.prepare('SELECT id, code, name, family, category, uom, rate, gst_rate, reorder_level, opening_stock, location FROM items').all();
   const moves = db.prepare(`SELECT item_id, type, date, qty, rate FROM stock_moves WHERE date <= ? ORDER BY item_id, date, CASE type WHEN 'OPENING' THEN 0 ELSE 1 END, id`).all(to);
   const byItem = new Map();
   for (const m of moves) (byItem.get(m.item_id) || byItem.set(m.item_id, []).get(m.item_id)).push(m);
 
   const rows = items.map(it => {
-    const r = { id: it.id, code: it.code, name: it.name, category: it.category, uom: it.uom, rate: it.rate || 0, reorder_level: it.reorder_level || 0, location: it.location,
+    const r = { id: it.id, code: it.code, name: it.name, family: it.family, category: it.category, uom: it.uom, rate: it.rate || 0, reorder_level: it.reorder_level || 0, location: it.location,
       opening: 0, inward: 0, outward: 0, transfer: 0, return: 0, scrap: 0, adjust: 0, job_out: 0, job_in: 0, closing: 0,
       inward_value: 0, consumption_value: 0, last_out: null, months: new Set() };
     let bal = Number(it.opening_stock) || 0;
@@ -209,7 +236,7 @@ export function stockSummary(q = {}) {
   if (said) { fsn = fsn || said[1]; text = text.replace(said[0], ' ').replace(/\bmoving\b|\bitems?\b|\bstocks?\b/g, ' ').trim(); }
   if (fsn) out = out.filter(r => r.fsn === fsn);
   if (q.abc) out = out.filter(r => r.abc === q.abc);
-  if (text) out = out.filter(r => `${r.code} ${r.name} ${r.location || ''}`.toLowerCase().includes(text));
+  if (text) out = out.filter(r => `${r.code} ${r.name} ${r.family || ''} ${r.location || ''}`.toLowerCase().includes(text));
   if (q.only === 'low') out = out.filter(r => r.low);
   if (q.only === 'instock') out = out.filter(r => r.closing > 0);
   if (q.only === 'negative') out = out.filter(r => r.closing < 0);
@@ -507,7 +534,8 @@ export function editGrn(body, user) {
   if (!moves.length) throw new HttpError(404, 'No such GRN');
   const lines = new Map((body.lines || []).map(l => [Number(l.id), l]));
   for (const id of lines.keys()) if (!moves.some(m => m.id === id)) throw new HttpError(400, 'A line does not belong to this GRN');
-  const newPoId = body.po_id ? Number(body.po_id) : null;
+  // each line can have its own PO; a line that does not say takes the one of the GRN
+  const poIdOf = l => { const id = l?.po_id !== undefined ? l.po_id : body.po_id; return id ? Number(id) : null; };
   return tx(() => {
     const pos = new Map();
     const poOf = id => pos.get(id) || pos.set(id, getRow('purchase_orders', id)).get(id);
@@ -520,11 +548,11 @@ export function editGrn(body, user) {
       const i = lineOf(po, m.item_id, m.po_line, false);
       if (i >= 0) po.lines[i].received = round2(Math.max(0, (Number(po.lines[i].received) || 0) - Number(m.qty)));
     }
-    let newPo = null;
-    if (newPoId) {
-      newPo = poOf(newPoId);
-      if (!was.has(newPo.id)) was.set(newPo.id, fullyIn(newPo));
-      if (!PO_OPEN.includes(newPo.status) && newPo.status !== 'Archived (old)') throw new HttpError(400, `PO ${newPo.po_no} is ${newPo.status}; attach an approved PO`);
+    const newIds = new Set(moves.map(m => poIdOf(lines.get(m.id))).filter(Boolean));
+    for (const id of newIds) {
+      const po = poOf(id);
+      if (!was.has(po.id)) was.set(po.id, fullyIn(po));
+      if (!PO_OPEN.includes(po.status) && po.status !== 'Archived (old)') throw new HttpError(400, `PO ${po.po_no} is ${po.status}; attach an approved PO`);
     }
     // 2. Stock check: a smaller quantity must not take the stock below zero.
     if (!body.allowNegative) {
@@ -541,7 +569,7 @@ export function editGrn(body, user) {
     for (const k of ['vendor_id', 'supplier', 'invoice_no', 'invoice_date', 'date']) if (body[k] !== undefined) head[k] = body[k] === '' ? null : body[k];
     if (!head.date) delete head.date;
     for (const m of moves) {
-      const l = lines.get(m.id) || {};
+      const l = lines.get(m.id) || {}, newId = poIdOf(l), newPo = newId ? poOf(newId) : null;
       const qty = l.qty !== undefined && l.qty !== '' ? Number(l.qty) : Number(m.qty);
       if (!(qty > 0)) throw new HttpError(400, `Enter a quantity for ${m.item_id_label}`);
       const rate = l.rate !== undefined && l.rate !== '' && l.rate != null ? Number(l.rate) : m.rate;
@@ -552,7 +580,7 @@ export function editGrn(body, user) {
         else poLine = null;
       }
       const project = l.project_id !== undefined ? (Number(l.project_id) || null) : (m.project_id || (poLine != null && newPo.lines[poLine].project_id) || newPo?.project_id || null);
-      updateRow('stock_moves', m.id, { ...head, qty, rate, po_id: newPo?.id || null, po_no: newPo ? newPo.po_no : (newPoId === null && body.po_no !== undefined ? body.po_no || null : m.po_no),
+      updateRow('stock_moves', m.id, { ...head, qty, rate, po_id: newPo?.id || null, po_no: newPo ? newPo.po_no : body.po_no !== undefined ? body.po_no || null : m.po_id ? null : m.po_no,
         po_line: poLine, vendor_id: head.vendor_id ?? m.vendor_id ?? newPo?.vendor_id ?? null, project_id: project }, user, { system: true });
     }
     // 4. PO status follows what has come in (an old archived PO keeps its status).
@@ -562,9 +590,9 @@ export function editGrn(body, user) {
         patch.status = fullyIn(po) ? 'Closed' : anyIn(po) ? 'Partially Received' : (po.status === 'Sent' ? 'Sent' : 'Approved');
       }
       updateRow('purchase_orders', po.id, patch, user, { system: true });
-      if (newPo && po.id === newPo.id) poInwardDues(po.id, moves[0].date);
+      if (newIds.has(po.id)) poInwardDues(po.id, moves[0].date);
     }
-    audit(user.name, 'stock_moves', moves[0].id, `GRN ${moves[0].doc_no} edited`, newPo ? `against PO ${newPo.po_no}` : 'no PO');
+    audit(user.name, 'stock_moves', moves[0].id, `GRN ${moves[0].doc_no} edited`, newIds.size ? `against PO ${[...newIds].map(id => poOf(id).po_no).join(', ')}` : 'no PO');
     return stockDoc({ type: 'INWARD', doc: body.doc, date: head.date || body.date });
   });
 }

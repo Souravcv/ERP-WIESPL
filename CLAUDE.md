@@ -83,6 +83,8 @@ memory do not move between computers).
   "Extra approval" (named person + remarks, `EXTRA_STAGE`). Menus: Sales and Projects apart; Delivery Challans in Store; Dispatch Plans in Purchase.
 - MD view (Dec 2026): Business results `server/business.js` · `views/business.js` (#/business). Weekly summary `server/mdweekly.js` · `views/mdweekly.js` (#/business/weekly):
   made on Mondays after 9 for the week before, kept in table `md_weekly`, pop-up to `see_business`, email to setting `web_md_weekly_to` when the mail server is set.
+- Item families (Dec 2026): `server/families.js` (name rules → `items.family`, filled when blank, never overwritten) · `views/itemfamilies.js` (#/item-families).
+- One GRN entry against several POs: lines carry `po_id` + `po_line`; `stock.stockEntry` → `grnForPos`: POs of one supplier share a GRN number, each other supplier gets its own (`docs` in the answer). `editGrn` takes a PO per line. One day of store work: `#/stock-movements?day=YYYY-MM-DD`.
 - Prints (Dec 2026): everything is A4. `public/js/printfit.js` measures each `.doc .page` on `beforeprint` and shrinks it a little when it is too wide or just over a sheet; a screen without its own print is copied to `#print-root` (wide tables turn to landscape). Paper margins: `@page` in `app.css`, same sizes in `printfit.js`.
 - Roles: heads (md, chief_engineer, finance_head, design_head, qc_head, project_head, sales_head, marketing) in `public/js/schema.js`.
 

@@ -37,7 +37,7 @@ const EXTRA_LINKS = {
   Service: [['#/service', '📊', 'Service Dashboard', 'service_tickets'], ['#/service-plan', '🗓️', 'Service Planner', 'amc_contracts'], ['#/my-visits', '🧰', 'My Service Visits', 'service_reports']],
   HR: [['#/hr', '👥', 'HR & Attendance Dashboard', 'attendance']],
   Production: [['#/lots?tab=iqc', '🔍', 'IQC – incoming inspection (GRN)', 'fn:iqc_inspect'], ['#/production/orders', '🏭', 'Production Dashboard (plan & daily review)', 'production_orders'], ['#/production/daily', '📅', 'Finished Goods Output (daily)', 'production_entries'], ['#/production/stock', '📦', 'Production Stock (finished goods held)', 'production_entries'], ['#/project-qc', '✅', 'Project QC', 'project_qc']],
-  Store: [['#/stock-entry', '🔁', 'Stock Entry (GRN / Issue)', 'stock_moves'], ['#/stock-movements', '🗂️', 'Stock Movements (by GRN / slip)', 'stock_moves'], ['#/project-store', '🏗️', 'Project Store (in store / pending per project)', 'fn:see_store_stock'], ['#/dept-stores', '🏬', 'Department Stores (what each department holds)', 'fn:see_store_stock'], ['#/site-material', '🧾', 'Site Material (per site)', 'stock_moves'], ['#/list/scrap_register', '♻️', 'Scrap Register (weighed in / sold)', 'scrap_register'], ['#/lots', '🏷️', 'Lots, IQC & FIFO', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock Summary', 'fn:see_store_stock'], ['#/min-levels', '📉', 'Minimum Stock Levels (set quickly)', 'fn:see_store_stock'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/store-check', '📦', 'BOQ Store Check', 'fn:see_store_stock']],
+  Store: [['#/stock-entry', '🔁', 'Stock Entry (GRN / Issue)', 'stock_moves'], ['#/stock-movements', '🗂️', 'Stock Movements (by GRN / slip)', 'stock_moves'], ['#/project-store', '🏗️', 'Project Store (in store / pending per project)', 'fn:see_store_stock'], ['#/dept-stores', '🏬', 'Department Stores (what each department holds)', 'fn:see_store_stock'], ['#/site-material', '🧾', 'Site Material (per site)', 'stock_moves'], ['#/list/scrap_register', '♻️', 'Scrap Register (weighed in / sold)', 'scrap_register'], ['#/lots', '🏷️', 'Lots, IQC & FIFO', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock Summary', 'fn:see_store_stock'], ['#/item-families', '🧩', 'Item Families (similar items together)', 'items'], ['#/min-levels', '📉', 'Minimum Stock Levels (set quickly)', 'fn:see_store_stock'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/store-check', '📦', 'BOQ Store Check', 'fn:see_store_stock']],
 };
 // [href, icon, label, who: 'admin' or a function key]
 const ADMIN_LINKS = [
@@ -61,7 +61,7 @@ const FAMILY = {
 };
 const DAILY = {
   store: [['#/stock-entry', '🔁', 'Stock in / out', 'stock_moves'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'], ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'],
-    ['#/list/items', '🗃️', 'Items', 'items'], ['#/min-levels', '📉', 'Minimum stock', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock summary', 'fn:see_store_stock']],
+    ['#/list/items', '🗃️', 'Items', 'items'], ['#/item-families', '🧩', 'Item families', 'items'], ['#/min-levels', '📉', 'Minimum stock', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock summary', 'fn:see_store_stock']],
   purchase: [['#/list/requisitions', '📝', 'Requisitions', 'requisitions'], ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO tracker', 'purchase_orders'],
     ['#/materials', '📦', 'Material tracker', 'purchase_orders'], ['#/list/vendors', '🏭', 'Vendors', 'vendors'], ['#/item-links', '🔗', 'Store item links', 'boms']],
   site: [['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/site-material', '🧾', 'Site material', 'projects'], ['#/site-expense', '💵', 'Site expense', 'set:project_cost_on'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'],
@@ -208,6 +208,7 @@ async function route() {
       case 'stock-entry': await stockEntryView(view); break;
       case 'stock-summary': await stockSummaryView(view); break;
       case 'min-levels': await minLevelsView(view); break;
+      case 'item-families': { const m = await import('./views/itemfamilies.js'); await m.itemFamiliesView(view); break; }
       case 'item-links': { const m = await import('./views/itemlinks.js'); await m.itemLinksView(view); break; }
       case 'stock-movements': await stockMovementsView(view); break;
       case 'grn-edit': await grnEditView(view); break;

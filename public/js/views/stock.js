@@ -22,6 +22,7 @@ function hsnList() {
   }
   return 'dl-hsn-grn';
 }
+export const poBox = w => { (w.matches('input') ? w : w.querySelector('input')).placeholder = 'PO number or supplier…'; return w; };
 const field = (label, el, hint) => h('label', label, hint ? h('span.hint', hint) : null, el);
 const DRAFTED = ['OUTWARD', 'TRANSFER']; // saved as a draft; the store posts it
 const CHALLAN_KEYS = ['vendor_id', 'ship_to', 'receiver_name', 'site_contact', 'section', 'vehicle_no', 'driver', 'porter_amount', 'challan_type'];
@@ -103,8 +104,9 @@ export async function stockEntryView(root) {
   const itemOpts = items.map(i => ({ id: i.id, label: `${i.code} · ${i.name}` }));
   const header = {};
   let lines = [];
-  let po = null;
-  let poManySites = false;
+  let po = null; // the first PO chosen (null = none)
+  const pos = []; // all POs this GRN is entered against
+  const bills = {}; // POs of several suppliers: supplier id → its invoice no. and date
   let headPicked = false; // the Project at the top was chosen by hand: it goes on every line without its own
   let boq = null;
   let bom = null;
@@ -115,24 +117,52 @@ export async function stockEntryView(root) {
   const poOpts = []; // lines of the chosen PO, offered on each GRN line
   const ch = {}; // delivery challan details (ship-to address, vehicle …)
   if (startDc) ch.challan_type = 'Non-Returnable';
+  const poOptId = (poId, i) => poId * 1000 + i + 1;
+  // the suppliers of the chosen POs, each with its POs
+  const suppliers = () => [...new Set(pos.map(x => x.vendor_id || 0))].map(id => { const own = pos.filter(x => (x.vendor_id || 0) === id); return { id, name: own[0].vendor_id_label || 'no supplier on the PO', pos: own }; });
+  // After a PO is added or taken off: the material offered on the lines, the supplier and the project follow the chosen POs.
+  function syncPos() {
+    po = pos[0] || null;
+    poOpts.length = 0;
+    for (const x of pos) {
+      let heading = '';
+      x.lines.forEach((l, i) => {
+        if (l.description) heading = l.description;
+        const pending = Math.max(0, round2((Number(l.qty) || 0) - (Number(l.received) || 0)));
+        if (!(Number(l.qty) > 0)) return;
+        const note = [l.description || heading, !l.description && l.spec ? String(l.spec).split('\n')[0] : ''].filter(Boolean).join(' – ');
+        poOpts.push({ id: poOptId(x.id, i), po_id: x.id, po_line: i, label: `${pos.length > 1 ? `PO ${x.po_no} · ` : ''}${note} · ordered ${l.qty} ${l.uom || ''}, received ${l.received || 0}, pending ${pending}`, item_id: l.item_id || null, pending, rate: l.rate, gst: l.gst, hsn: l.hsn, uom: l.uom });
+      });
+    }
+    const many = suppliers().length > 1;
+    if (many) { for (const s of suppliers()) bills[s.id] ||= { invoice_no: '', invoice_date: '' }; header.doc_no = ''; }
+    header.po_id = pos.length === 1 ? po.id : null;
+    header.vendor_id = po && !many ? po.vendor_id : null;
+    // one project for all the material: it stands at the top; else each line keeps the project of its PO line
+    if (!headPicked) {
+      const sites = new Set(pos.flatMap(x => { const on = x.lines.flatMap(l => (l.split?.length ? l.split.map(s => s.project_id) : [l.project_id])).filter(Boolean); return x.project_id ? [x.project_id, ...(pos.length > 1 ? on : [])] : on; }).map(Number));
+      header.project_id = sites.size === 1 && (pos.length === 1 || pos.every(x => x.project_id || x.lines.some(l => l.project_id || l.split?.length))) ? [...sites][0] : null;
+    }
+    if (pos.length && !poOpts.some(o => o.pending > 0)) toast(`Everything on PO ${pos.map(x => x.po_no).join(', ')} has been received`);
+  }
+  // Added and removed on the open slip, so what is already typed stays.
+  async function addPo(id) {
+    if (!id || pos.some(x => x.id === id)) return;
+    pos.push(await api(`/purchase_orders/${id}`));
+    poChanged();
+  }
+  function removePo(id) {
+    pos.splice(pos.findIndex(x => x.id === id), 1);
+    lines = lines.filter(l => l.po_id !== id);
+    if (!lines.length) lines.push({ item_id: null, qty: '' });
+    poChanged();
+  }
+  function poChanged() { syncPos(); setHashQuery(`type=INWARD${pos.length ? `&po=${pos.map(x => x.id).join(',')}` : ''}`); draw(); }
 
   if (p.po) {
-    po = await api(`/purchase_orders/${p.po}`);
     type = 'INWARD';
-    Object.assign(header, { po_id: po.id, vendor_id: po.vendor_id, project_id: po.project_id });
-    // A PO without a project on its head, but all its lines for one site: that site.
-    const sites = new Set(po.lines.flatMap(l => (l.split?.length ? l.split.map(x => x.project_id) : [l.project_id])).filter(Boolean).map(Number));
-    if (!header.project_id && sites.size === 1) header.project_id = [...sites][0];
-    poManySites = sites.size > 1;
-    let heading = '';
-    po.lines.forEach((l, i) => {
-      if (l.description) heading = l.description;
-      const pending = round2((Number(l.qty) || 0) - (Number(l.received) || 0));
-      if (!(Number(l.qty) > 0)) return;
-      const note = [l.description || heading, !l.description && l.spec ? String(l.spec).split('\n')[0] : ''].filter(Boolean).join(' – ');
-      poOpts.push({ id: i + 1, label: `${note} · ordered ${l.qty} ${l.uom || ''}, received ${l.received || 0}, pending ${Math.max(0, pending)}`, item_id: l.item_id || null, pending: Math.max(0, pending), rate: l.rate, gst: l.gst, hsn: l.hsn, uom: l.uom });
-    });
-    if (!poOpts.some(o => o.pending > 0)) toast(`Everything on PO ${po.po_no} has been received`);
+    for (const id of [...new Set(String(p.po).split(',').map(Number).filter(Boolean))]) pos.push(await api(`/purchase_orders/${id}`));
+    syncPos();
   }
   if (p.boq) {
     type = 'OUTWARD';
@@ -183,9 +213,10 @@ export async function stockEntryView(root) {
   // Line picker: type part of the material and choose from what is still pending on the BOQ / work order.
   const linkKey = () => (bom ? 'bom_item_id' : 'boq_item_id');
   // Project of a GRN line: chosen on the line, else the Project chosen at the top, else what the PO line says.
-  const poLineOf = l => (po && Number.isInteger(l.po_line) ? po.lines[l.po_line] : null);
+  const poOf = l => pos.find(x => x.id === l.po_id) || null;
+  const poLineOf = l => (Number.isInteger(l.po_line) ? poOf(l)?.lines[l.po_line] || null : null);
   const splitOf = l => (!l.project_id && poLineOf(l)?.split?.length > 1 ? poLineOf(l).split : null);
-  const lineProject = l => l.project_id || (headPicked ? header.project_id : poLineOf(l)?.project_id || header.project_id) || null;
+  const lineProject = l => l.project_id || (headPicked ? header.project_id : poLineOf(l)?.project_id || header.project_id || poOf(l)?.project_id) || null;
   const projectName = id => projects.find(x => x.id === Number(id))?.label || 'stock';
   // Every slip can carry several projects: a project per line (blank = the one at the top). Not for a work order / BOQ (its own project).
   const perLine = () => !(boq || bom);
@@ -232,19 +263,19 @@ export async function stockEntryView(root) {
       onclick: () => { lines.splice(i + 1, 0, { ...l, qty: '', department: null }); render(); } }, '+ Another department'));
   const deptCol = () => !fromDept();
   function poPicker(l) {
-    const cur = Number.isInteger(l.po_line) ? l.po_line + 1 : null;
-    const used = new Set(lines.filter(x => x !== l && Number.isInteger(x.po_line)).map(x => x.po_line + 1));
+    const cur = Number.isInteger(l.po_line) ? poOptId(l.po_id, l.po_line) : null;
+    const used = new Set(lines.filter(x => x !== l && Number.isInteger(x.po_line)).map(x => poOptId(x.po_id, x.po_line)));
     return h('span', { style: { display: 'contents' } }, itemPicker(poOpts.filter(o => !used.has(o.id) || o.id === cur), cur, { onPick: id => {
       const o = poOpts.find(x => x.id === id);
-      if (o) Object.assign(l, { po_line: o.id - 1, item_id: l.item_id || o.item_id, qty: o.pending || l.qty, rate: o.rate, gst: o.gst, hsn: o.hsn, uom: o.uom, poPending: o.pending });
-      else delete l.po_line;
+      if (o) Object.assign(l, { po_id: o.po_id, po_line: o.po_line, item_id: l.item_id || o.item_id, qty: o.pending || l.qty, rate: o.rate, gst: o.gst, hsn: o.hsn, uom: o.uom, poPending: o.pending });
+      else { delete l.po_line; delete l.po_id; }
       render();
     } }), cur && l.poPending != null ? h('div.muted', { style: { fontSize: '12px' } }, `pending on PO: ${l.poPending} ${l.uom || ''}`) : null);
   }
   // "All pending" fills one line per pending PO / BOQ / work order material, for when everything has arrived.
   function addAllPending() {
     lines = lines.filter(l => l.item_id || Number(l.qty));
-    if (po) for (const o of poOpts) { if (o.pending > 0 && !lines.some(l => l.po_line === o.id - 1)) lines.push({ po_line: o.id - 1, item_id: o.item_id, qty: o.pending, rate: o.rate, gst: o.gst, hsn: o.hsn, uom: o.uom, poPending: o.pending }); }
+    if (po) for (const o of poOpts) { if (o.pending > 0 && !lines.some(l => l.po_id === o.po_id && l.po_line === o.po_line)) lines.push({ po_id: o.po_id, po_line: o.po_line, item_id: o.item_id, qty: o.pending, rate: o.rate, gst: o.gst, hsn: o.hsn, uom: o.uom, poPending: o.pending }); }
     else for (const o of pendingOpts) { if (o.pending > 0 && !lines.some(l => l[linkKey()] === o.id)) lines.push({ [linkKey()]: o.id, item_id: o.item_id, qty: o.pending, uom: o.uom, boqPending: o.pending }); }
     if (!lines.length) lines.push({ item_id: null, qty: '' });
     render();
@@ -269,7 +300,7 @@ export async function stockEntryView(root) {
     if (!header.date) { header.date = type === 'OPENING' ? `20${fyOf(today()).slice(0, 2)}-04-01` : today(); date.value = header.date; }
     const F = [field('Date *', date), type === 'OUTWARD' ? field(tabOf() === 'DC' ? 'Challan No' : 'Issue No', v('doc_no', h('input', { placeholder: 'Type it, or leave blank for the next number' })))
       : type === 'TRANSFER' ? field('Transfer No', h('input', { value: 'given when the store posts it', disabled: true }))
-      : field({ INWARD: 'GRN No', JOB_IN: 'GRN No', JOB_OUT: 'Vendor DC No', RETURN: 'Return No', SCRAP: 'Scrap No' }[type] || 'Doc No', v('doc_no', h('input', { placeholder: 'Auto (001/2026-27)' })))];
+      : field({ INWARD: 'GRN No', JOB_IN: 'GRN No', JOB_OUT: 'Vendor DC No', RETURN: 'Return No', SCRAP: 'Scrap No' }[type] || 'Doc No', type === 'INWARD' && suppliers().length > 1 ? h('input', { value: 'one number per supplier, given on saving', disabled: true }) : v('doc_no', h('input', { placeholder: 'Auto (001/2026-27)' })))];
     if (type === 'OUTWARD') {
       const doc = h('select', [['issue', 'Issue'], ['dc', 'Delivery Challan (DC)']].map(([v2, l]) => h('option', { value: v2 }, l)));
       doc.value = tabOf() === 'DC' ? 'dc' : 'issue';
@@ -278,11 +309,21 @@ export async function stockEntryView(root) {
       F.unshift(field('Issue or DC *', doc));
     }
     if (type === 'INWARD') {
-      // Choosing a PO reloads the slip with that PO's pending lines.
-      F.push(field('Against PO', itemPicker(openPos, po?.id ?? null, { onPick: id => { location.hash = id ? `#/stock-entry?type=INWARD&po=${id}` : '#/stock-entry?type=INWARD'; } }), 'approved POs with material pending'));
+      // One PO or several: everything that came in can be entered together.
+      const left = openPos.filter(o => !pos.some(x => x.id === o.id));
+      F.push(h('div', { style: { display: 'grid', gap: '6px', gridColumn: '1 / -1' } }, h('b', { style: { fontSize: '13px' } }, pos.length > 1 ? `Against ${pos.length} POs` : 'Against PO'),
+        pos.length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } }, pos.map(x => h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 6px 4px 10px', border: '1px solid var(--border)', borderRadius: '6px', background: 'var(--bg)' } },
+          h('b', x.po_no), h('span', x.vendor_id_label || ''), h('button.icon-btn.del', { type: 'button', title: `Take PO ${x.po_no} and its lines off this entry`, onclick: () => removePo(x.id) }, '✕')))) : null,
+        left.length ? h('label', { style: { maxWidth: '480px' } }, pos.length ? '+ Add another PO' : 'Choose the PO', h('span.hint', pos.length ? 'for material of another PO that came in the same day, also of another supplier' : 'approved POs with material pending; more POs can be added after the first'),
+          poBox(itemPicker(left, null, { onPick: id => { addPo(id).catch(fail); } }))) : h('span.muted', 'No other approved PO with material pending')));
       F.push(field('Project', itemPicker(projects, header.project_id ? Number(header.project_id) : null, { onPick: id => { header.project_id = id; headPicked = true; render(); } }), 'For all lines. Material for several projects: choose the project on each line below (+ Another project splits a line); blank = stock'));
-      if (po?.project_note) F.push(h('div.span-2', { style: { whiteSpace: 'pre-wrap', padding: '8px 10px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '6px' } }, h('b', 'Projects written on this PO: '), po.project_note));
-      F.push(pick('vendor_id', vendors, 'Supplier'), field('Supplier name (if not in list)', v('supplier', h('input'))),
+      for (const x of pos) if (x.project_note) F.push(h('div.span-2', { style: { whiteSpace: 'pre-wrap', padding: '8px 10px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '6px' } }, h('b', pos.length > 1 ? `Projects written on PO ${x.po_no}: ` : 'Projects written on this PO: '), x.project_note));
+      if (suppliers().length > 1) F.push(h('div', { style: { gridColumn: '1 / -1' } }, h('b', { style: { fontSize: '13px' } }, 'Invoice of each supplier'), h('p.muted', { style: { margin: '2px 0 6px' } }, 'Each supplier gets its own GRN number when you save.'),
+        h('div.table-wrap', h('table.data.lines', h('thead', h('tr', ['Supplier', 'POs', 'Invoice No', 'Invoice Date'].map(x => h('th', x)))), h('tbody', suppliers().map(s => {
+          const b = bills[s.id], inp = (k, a) => h('input', { ...a, value: b[k] || '', 'aria-label': `${a.type === 'date' ? 'Invoice date' : 'Invoice no'} of ${s.name}`, oninput: e => { b[k] = e.target.value; } });
+          return h('tr', h('td', s.name), h('td', s.pos.map(x => x.po_no).join(', ')), h('td', inp('invoice_no', { type: 'text' })), h('td', inp('invoice_date', { type: 'date' })));
+        }))))));
+      else F.push(pick('vendor_id', vendors, 'Supplier'), field('Supplier name (if not in list)', v('supplier', h('input'))),
         field('Supplier Invoice No', v('invoice_no', h('input'))), field('Invoice Date', v('invoice_date', h('input', { type: 'date' }))));
       if (!po) F.push(field('or PO No', v('po_no', h('input', { placeholder: 'e.g. 020/2026-27' })), 'an approved PO in the CRM'),
         h('label.span-2', 'Reason for receiving without a PO (if there is no PO) *', h('span.hint', 'Purchase, Accounts and the GM are told, so the PO can be raised or attached'),
@@ -369,7 +410,7 @@ export async function stockEntryView(root) {
     });
     body.replaceChildren(
       h('div.card', h('div.form-grid', headerFields())),
-      po && type === 'INWARD' ? poStatus(po) : null,
+      type === 'INWARD' ? pos.map(poStatus) : null,
       h('div.card.flush', h('div.table-wrap', h('table.data.lines',
         h('thead', h('tr', h('th', '#'), (boq || bom) ? h('th', `${bom ? 'BOQ' : 'Work order'} material being sent *`) : null, po && type === 'INWARD' ? h('th', 'PO material received *') : null, h('th', (boq || bom || po) ? 'Store item *' : 'Item *'), type === 'INWARD' ? h('th', 'HSN Code') : null, h('th.num', 'In stock'), h('th', type === 'ADJUST' ? 'Qty (+/-) *' : 'Qty *'), priced ? h('th', type === 'JOB_IN' ? 'Price / piece' : 'Price / piece *') : null, priced ? h('th.num', 'Value') : null, type === 'INWARD' ? h('th', 'Batch / lot') : null, type === 'INWARD' ? h('th', 'Rack / bin') : null, perLine() ? h('th', 'Project') : null, deptCol() ? h('th', 'Department') : null, h('th', 'Remark'), h('th'))),
         h('tbody', rows))),
@@ -411,6 +452,7 @@ export async function stockEntryView(root) {
     if (DRAFTED.includes(type)) return saveDraft();
     // Outward slips carry no price on screen; the item price is still stored for the consumption value in the stock summary.
     const payload = { ...header, ...((boq || bom) ? ch : {}), type, lines: expandLines().filter(l => l.item_id && l.qty !== '' && Number(l.qty)).map(l => ({ ...l, rack: l.rack ?? itemById.get(l.item_id)?.location ?? null, rate: PRICED.includes(type) ? l.rate ?? null : itemById.get(l.item_id)?.rate ?? null, ...(perLine() && !splitOf(l) ? { project_id: lineProject(l) } : {}) })), allowNegative, allowReserved, site_reason };
+    if (type === 'INWARD' && suppliers().length > 1) payload.bills = bills;
     if (makeChallan && !boq && !bom && ['OUTWARD', 'TRANSFER'].includes(type)) Object.assign(payload, { make_challan: true, challan: ch });
     if ((boq || bom) && lines.some(l => Number(l.qty) && !l[linkKey()])) throw new Error(`Pick the ${bom ? 'BOQ' : 'work order'} material on every line (type part of its name and choose it)`);
     if (type === 'JOB_OUT' && !header.vendor_id && !String(header.to_location || '').trim()) throw new Error('Choose the job work vendor (or type the name)');
@@ -430,8 +472,9 @@ export async function stockEntryView(root) {
       const open = url => { window.open(url, '_blank'); return false; }; // keep the dialog open to print the other one too
       await modal('Saved', h('div.grid', h('p', r.challan && against
         ? `Issued ${r.count} item(s) against ${against}. Delivery challan ${r.challan.challan_no} was created automatically and the ${bom ? 'BOQ' : 'work order'} now shows this material as sent.`
-        : `${MOVE_TYPES[type].label} ${r.doc_no} saved with ${r.count} item(s).${r.challan ? ` Delivery challan ${r.challan.challan_no} made with it.` : ''}${r.without_po ? ` No PO: ${r.told} person(s) in Purchase / Accounts / GM were told.` : ''}`)), [
-        { label: '🖨 Print issue slip', action: () => open(`#/print/stockdoc/${type}?doc=${encodeURIComponent(r.doc_no)}`) },
+        : r.docs?.length > 1 ? `${r.docs.length} GRNs saved, one per supplier: ${r.docs.map(d => `${d.doc_no} ${d.vendor} (PO ${d.pos.join(', ')}, ${d.count} item${d.count === 1 ? '' : 's'})`).join('; ')}.`
+        : `${MOVE_TYPES[type].label} ${r.doc_no} saved with ${r.count} item(s)${r.docs?.[0].pos.length > 1 ? ` against POs ${r.docs[0].pos.join(', ')}` : ''}.${r.challan ? ` Delivery challan ${r.challan.challan_no} made with it.` : ''}${r.without_po ? ` No PO: ${r.told} person(s) in Purchase / Accounts / GM were told.` : ''}`)), [
+        ...(r.docs || [r]).map(d => ({ label: `🖨 Print ${type === 'INWARD' ? `GRN${r.docs?.length > 1 ? ` ${d.doc_no}` : ''}` : 'issue slip'}`, action: () => open(`#/print/stockdoc/${type}?doc=${encodeURIComponent(d.doc_no)}`) })),
         r.challan ? { label: '🖨 Print challan', action: () => open(`#/print/challan/${r.challan.id}`) } : null,
         r.challan && against ? { label: bom ? '📑 Open BOQ' : '📂 Open work order', action: () => { location.hash = bom ? `#/bom/${bom.id}` : `#/boq/${boq.id}`; return true; } } : null,
         { label: 'New entry', cls: 'primary', value: true }].filter(Boolean));
@@ -464,13 +507,13 @@ export async function stockEntryView(root) {
   saveLabel();
   const tabs = h('div.tabs.wrap', TABS.map(t => h('button', { class: t === type ? 'active' : '', disabled: (!!po && t !== 'INWARD') || ((!!boq || !!bom) && t !== 'OUTWARD') || (!!draft && t !== type), onclick: () => { type = t; makeChallan = false; setHashQuery(`type=${t}`); lines = lines.map(l => ({ ...l, rate: null })); header.doc_no = ''; draw(); } }, TITLES[t])));
   function draw() {
-    tabs.querySelectorAll('button').forEach((b, i) => b.classList.toggle('active', TABS[i] === type));
+    tabs.querySelectorAll('button').forEach((b, i) => { b.classList.toggle('active', TABS[i] === type); if (!boq && !bom && !draft) b.disabled = pos.length > 0 && TABS[i] !== 'INWARD'; });
     saveLabel();
     render();
   }
   root.replaceChildren(
     h('div.page-head', h('h1', draft ? `🔁 Stock Entry – draft #${draft.id}` : '🔁 Stock Entry'), h('div.actions', h('a.btn', { href: '#/list/stock_drafts?status=Draft' }, '📝 Drafts'),
-      h('a.btn', { href: '#/stock-summary' }, '📊 Stock Summary'), h('a.btn', { href: '#/stock-movements' }, '🗂️ All movements'),
+      h('a.btn', { href: `#/stock-movements?day=${today()}`, title: 'Everything received and issued today' }, '📅 Today’s entries'), h('a.btn', { href: '#/stock-summary' }, '📊 Stock Summary'), h('a.btn', { href: '#/stock-movements' }, '🗂️ All movements'),
       canWrite('stock_moves', state.user.role) ? h('a.btn', { href: '#/import?kind=items', title: 'Upload the WIESPL Smart Store workbook (items, opening stock and all inward / outward / transfer / return / scrap entries), or a stock movements sheet' }, '📥 Import Excel') : null,
       canWrite('stock_moves', state.user.role) ? saveBtn : null)),
     firstUseHint('stock-entry'),
