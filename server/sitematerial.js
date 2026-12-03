@@ -38,6 +38,9 @@ const project = pid => {
 };
 // the supervisor of a site: the project's Site Engineer (or anyone with the site material right when none is set)
 const isSupervisor = (p, user) => (p.engineer ? p.engineer === user.name : false);
+// every site engineer (and the Projects head) enters the material used each day, also while helping on another's site
+const mayUse = user => hasFunction(user.role, 'site_material') || isHead(user);
+const USE = 'Daily use';
 // only that site's engineer (or the Projects head) confirms and counts; with no engineer set, anyone with the site right
 const mayAct = (p, user) => isSupervisor(p, user) || isHead(user) || (!p.engineer && hasFunction(user.role, 'site_material'));
 
@@ -52,7 +55,7 @@ export function reconcile(pid, user) {
   const allow = allowances();
   const rows = new Map();
   const row = id => {
-    if (!rows.has(id)) rows.set(id, { item_id: id, required: 0, sent: 0, spare: 0, short: 0, damaged: 0, returned: 0, installed: null, at_site: null, counted_on: null });
+    if (!rows.has(id)) rows.set(id, { item_id: id, required: 0, sent: 0, spare: 0, short: 0, damaged: 0, returned: 0, installed: null, at_site: null, counted_on: null, used: 0, uses: [], moves: [], since: '' });
     return rows.get(id);
   };
   // the material budget: the project's BOQs
@@ -61,10 +64,10 @@ export function reconcile(pid, user) {
   // sent to the site (issues and transfers for the project, not to a department) and returned from it
   // (material at a job-work vendor for the project is the vendor's, not the site's)
   const vendors = new Set(db.prepare('SELECT LOWER(TRIM(name)) n FROM vendors').all().map(v => v.n));
-  for (const m of db.prepare("SELECT type, item_id, qty, issued_to, to_location FROM stock_moves WHERE project_id = ? AND type IN ('OUTWARD', 'TRANSFER', 'RETURN')").all(p.id)) {
+  for (const m of db.prepare("SELECT type, item_id, qty, issued_to, to_location, created_at FROM stock_moves WHERE project_id = ? AND type IN ('OUTWARD', 'TRANSFER', 'RETURN')").all(p.id)) {
     if (!m.item_id || vendors.has(String((m.type === 'TRANSFER' ? m.to_location : m.issued_to) || '').trim().toLowerCase())) continue;
-    if (m.type === 'RETURN') { if (!toDept(m.issued_to) || /site/i.test(m.issued_to || '')) row(m.item_id).returned = r3(row(m.item_id).returned + Number(m.qty || 0)); }
-    else if (!toDept(m.type === 'TRANSFER' ? m.to_location : m.issued_to)) row(m.item_id).sent = r3(row(m.item_id).sent + Number(m.qty || 0));
+    if (m.type === 'RETURN') { if (!toDept(m.issued_to) || /site/i.test(m.issued_to || '')) { row(m.item_id).returned = r3(row(m.item_id).returned + Number(m.qty || 0)); row(m.item_id).moves.push([m.created_at || '', -Number(m.qty || 0)]); } }
+    else if (!toDept(m.type === 'TRANSFER' ? m.to_location : m.issued_to)) { row(m.item_id).sent = r3(row(m.item_id).sent + Number(m.qty || 0)); row(m.item_id).moves.push([m.created_at || '', Number(m.qty || 0)]); }
   }
   // challans: spares, short / damaged on arrival, labels; and what still waits for the site's confirmation
   const challans = db.prepare("SELECT id, challan_no, date, status, lines, receipt, received_by, delivered_date, overrun_ok, vendor_id FROM challans WHERE project_id = ? AND status <> 'Cancelled' ORDER BY date DESC, id DESC").all(p.id);
@@ -77,21 +80,27 @@ export function reconcile(pid, user) {
       if (l.spare === 'Spare') x.spare = r3(x.spare + Number(l.qty));
       if (!String(l.pack || '').trim()) unlabelled++;
       const r = rec.find(z => Number(z.i) === i);
-      if (r) { const gap = r3(Number(l.qty) - (Number(r.received) || 0)); if (gap > 0) x[r.condition === 'Damaged' ? 'damaged' : 'short'] = r3(x[r.condition === 'Damaged' ? 'damaged' : 'short'] + gap); }
+      if (r) { const gap = r3(Number(l.qty) - (Number(r.received) || 0)); if (gap > 0) x.moves.push([/\(confirmed in the CRM ([\d: -]+)\)/.exec(c.received_by || '')?.[1] || c.delivered_date || '', -gap]); if (gap > 0) x[r.condition === 'Damaged' ? 'damaged' : 'short'] = r3(x[r.condition === 'Damaged' ? 'damaged' : 'short'] + gap); }
     });
   }
   // installed / billed (office) and the supervisor's last count
   for (const r of db.prepare('SELECT item_id, qty, note, by_user, at FROM site_installed WHERE project_id = ?').all(p.id)) Object.assign(row(r.item_id), { installed: r.qty, installed_note: r.note, installed_by: r.by_user });
-  const checks = db.prepare('SELECT id, date, kind, checked_by, lines FROM site_checks WHERE project_id = ? ORDER BY date DESC, id DESC').all(p.id);
+  const checks = db.prepare('SELECT id, date, kind, checked_by, lines, remarks, created_at FROM site_checks WHERE project_id = ? ORDER BY date DESC, id DESC').all(p.id);
   for (const c of [...checks].reverse()) for (const l of parse(c.lines)) {
-    if (!l.item_id || l.at_site === '' || l.at_site == null) continue;
-    Object.assign(row(Number(l.item_id)), { at_site: Number(l.at_site), counted_on: c.date });
+    if (!l.item_id) continue;
+    if (c.kind === USE) { const x = row(Number(l.item_id)); x.used = r3(x.used + (Number(l.used) || 0)); x.uses.push([c.date, c.created_at || '', Number(l.used) || 0]); continue; }
+    if (l.at_site === '' || l.at_site == null) continue;
+    Object.assign(row(Number(l.item_id)), { at_site: Number(l.at_site), counted_on: c.date, since: c.created_at || '' });
   }
-  const list = [...rows.values()].filter(x => x.sent || x.required || x.returned).map(x => {
+  const list = [...rows.values()].filter(x => x.sent || x.required || x.returned).map(({ moves, uses, since, ...x }) => {
+    // in the site store now: the last count and what came, went or was used after it; never counted: all that arrived less what was used
+    const never = x.at_site == null, later = uses.filter(([d, at]) => never || d > x.counted_on || (d === x.counted_on && at > since));
+    x.now = r3(Math.max(0, (x.at_site ?? 0) + moves.filter(([at]) => never || at > since).reduce((s, [, q]) => s + q, 0) - later.reduce((s, [, , q]) => s + q, 0)));
+    if (later.length) Object.assign(x, { at_site: x.now, counted_on: later[later.length - 1][0] }); // kept up to date by the daily use
     const it = items.get(x.item_id) || {};
     const pct = Number(allow[it.category]) || 0;
     const allowed = r3(Math.max(0, x.sent - x.spare) * pct / 100);
-    const atSite = x.at_site ?? 0;
+    const atSite = x.at_site == null ? 0 : x.now;
     // the supervisor answers for what arrived (sent − short / damaged in transit)
     const accountable = r3(x.sent - x.short - x.damaged);
     const unaccounted = x.installed == null ? null : r3(accountable - x.returned - x.installed - atSite - allowed);
@@ -108,7 +117,7 @@ export function reconcile(pid, user) {
       sent_value: prices ? Math.round(x.sent * (Number(it.rate) || 0)) : null, flags };
   }).sort((a, b) => (b.watch - a.watch) || (b.flags.length - a.flags.length) || String(a.name).localeCompare(String(b.name)));
   const scrap = db.prepare("SELECT material, SUM(weight_kg) kg FROM scrap_register WHERE project_id = ? AND kind = 'Received from site' GROUP BY material ORDER BY material").all(p.id);
-  const lastCheck = checks.find(c => c.kind !== 'Site closure count') || null;
+  const lastCheck = checks.find(c => !['Site closure count', USE].includes(c.kind)) || null;
   const closure = checks.find(c => c.kind === 'Site closure count') || null;
   const pending = challans.filter(c => c.status === 'Dispatched').length;
   const totals = {
@@ -117,7 +126,7 @@ export function reconcile(pid, user) {
     unaccounted_value: prices ? list.reduce((s, r) => s + (r.unaccounted_value || 0), 0) : null,
     unaccounted_items: list.filter(r => r.unaccounted > 0.0005).length,
   };
-  return { project: p, prices, head: isHead(user), supervisor: isSupervisor(p, user), can_act: mayAct(p, user), can_store: canWrite('scrap_register', user.role),
+  return { project: p, prices, head: isHead(user), supervisor: isSupervisor(p, user), can_act: mayAct(p, user), can_use: mayUse(user) && !p.recon_head_sign, can_store: canWrite('scrap_register', user.role),
     has_boq: list.some(r => r.required), rows: list, challans: challans.map(c => ({ ...c, lines: parse(c.lines), receipt: parse(c.receipt) })), checks: checks.map(c => ({ ...c, lines: parse(c.lines) })),
     scrap, last_check: lastCheck, closure, pending_receipt: pending, unlabelled, allowances: allow,
     days_since_count: lastCheck ? Math.round((Date.parse(today()) - Date.parse(lastCheck.date)) / 864e5) : null, totals };
@@ -203,11 +212,38 @@ export function addCheck(pid, body, user) {
   if (lines.some(l => !(l.at_site >= 0))) throw new HttpError(400, 'Quantities at site cannot be negative');
   return insertRow('site_checks', { project_id: p.id, date: body.date || today(), kind, checked_by: body.checked_by || user.name, lines, remarks: body.remarks || null }, user, { system: true });
 }
+// The material used at the site in a day: it comes off the site store at once (kept as a "Daily use" count).
+export function addUse(pid, body, user) {
+  if (!mayUse(user)) throw new HttpError(403, 'The site engineers and the Projects head enter the material used at site');
+  return tx(() => {
+    const r = reconcile(pid, user), p = r.project, date = body?.date || today();
+    if (p.recon_head_sign) throw new HttpError(409, 'The site is closed and signed; the Projects head can reopen it');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today()) throw new HttpError(400, 'Choose today or an earlier date');
+    if (date < new Date(Date.now() - 7 * 864e5).toLocaleString('sv-SE').slice(0, 10)) throw new HttpError(400, 'Material used can be entered up to 7 days back');
+    const items = new Map(r.rows.map(x => [x.item_id, x])), seen = new Set(), lines = [];
+    for (const l of body?.lines || []) {
+      if (l.used === '' || l.used == null || Number(l.used) === 0) continue;
+      const x = items.get(Number(l.item_id)), used = Number(l.used), note = String(l.note || '').trim().slice(0, 200) || null;
+      if (!x || !x.sent) throw new HttpError(400, 'Choose material that was sent to this site');
+      if (seen.has(x.item_id)) throw new HttpError(400, `${x.name} is entered twice`);
+      seen.add(x.item_id);
+      if (!Number.isFinite(used)) throw new HttpError(400, `${x.name}: enter a number`);
+      if (used < 0 && !note) throw new HttpError(400, `${x.name}: write why it goes back to the site store (e.g. entered too much before)`);
+      if (used < 0 && -used > x.used + 1e-9) throw new HttpError(400, `${x.name}: only ${x.used} was entered as used`);
+      if (used > x.now + 1e-9 && !note) throw new HttpError(400, `${x.name}: ${used} used, but the CRM shows ${x.now} ${x.uom || ''} at this site. Write a note why (e.g. bought locally, challan not entered)`);
+      lines.push({ item_id: x.item_id, uom: x.uom || null, used, note });
+    }
+    const remarks = String(body?.remarks || '').trim().slice(0, 1000) || null;
+    if (!lines.length && !remarks) throw new HttpError(400, 'Enter the quantity used for at least one material');
+    const row = insertRow('site_checks', { project_id: p.id, date, kind: USE, checked_by: user.name, lines, remarks }, user, { system: true });
+    return { id: row.id, count: lines.length };
+  });
+}
 export function photo(entity, id, query, buf, user) {
   if (!['challans', 'site_checks'].includes(entity)) throw new HttpError(400, 'Not here');
   const r = getRow(entity, id);
   const p = project(r.project_id);
-  if (!mayAct(p, user)) throw new HttpError(403, 'Only the site engineer or the Projects head adds site photos');
+  if (!mayAct(p, user) && !(r.kind === USE && mayUse(user))) throw new HttpError(403, 'Only the site engineer or the Projects head adds site photos');
   if (!buf?.length) throw new HttpError(400, 'Choose a photo');
   return saveAttachment(entity, r.id, { filename: query.name || 'site photo.jpg', mime: query.type, note: query.note || 'Site photo' }, buf, user);
 }

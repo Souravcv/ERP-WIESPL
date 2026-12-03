@@ -367,7 +367,7 @@ export async function attendView(root) {
 
   syncHalf();
   // the guide opens by itself until the person has clocked in a few times
-  root.replaceChildren(h('div.page-head', h('h1', '🕘 My Attendance')), card, approveCard, attendGuide({ open: me.month.filter(d => d.check_in).length < 3, app: !!app, every: R.pingMinutes }), sites, leave, month);
+  root.replaceChildren(h('div.page-head', h('h1', '🕘 My Attendance'), h('div.actions', h('a.btn.primary', { href: '#/my-work' }, '🗓️ Enter today’s work'))), card, approveCard, attendGuide({ open: me.month.filter(d => d.check_in).length < 3, app: !!app, every: R.pingMinutes }), sites, leave, month);
   if (working && !app) autoCheck();
   if (!a?.check_in && a?.status !== 'On Leave') findMe();
 }

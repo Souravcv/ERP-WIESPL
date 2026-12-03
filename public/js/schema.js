@@ -1098,7 +1098,7 @@ export const ENTITIES = {
     fields: [
       { key: 'project_id', label: 'Project', type: 'ref', ref: 'projects', required: true },
       { key: 'date', label: 'Date', type: 'date', default: 'today', required: true },
-      { key: 'kind', label: 'Count', type: 'select', options: ['Weekly count', 'Visit check', 'Video check', 'Site closure count'], default: 'Weekly count' },
+      { key: 'kind', label: 'Count', type: 'select', options: ['Weekly count', 'Visit check', 'Video check', 'Site closure count', 'Daily use'], default: 'Weekly count' },
       { key: 'checked_by', label: 'Counted By', type: 'person', default: 'me' },
       { key: 'lines', label: 'Items', type: 'lines', span: 2, itemRef: true, amounts: false, columns: [
         { key: 'uom', label: 'UOM', type: 'text', width: 70 },
@@ -2597,7 +2597,12 @@ export const ENTITIES = {
       { key: 'rejected', label: 'Rejected / Rework', type: 'number' },
       { key: 'uom', label: 'UOM', type: 'text' },
       { key: 'hours', label: 'Hours', type: 'number' },
+      { key: 'for_text', label: 'For (no project)', type: 'text' },
+      { key: 'people', label: 'People at site', type: 'number' },
+      { key: 'progress', label: 'Site work done %', type: 'number' },
+      { key: 'problem', label: 'Stuck or needed', type: 'text', span: 2 },
       { key: 'remark', label: 'Remark', type: 'text', span: 2 },
+      { key: 'source', label: 'Entered as', type: 'text', hint: 'own = entered by the person on My work; blank = by the in-charge' },
       { key: 'created_by', label: 'Entered By', type: 'text', computed: '{t}.created_by' },
     ],
   },

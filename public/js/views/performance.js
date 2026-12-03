@@ -137,6 +137,8 @@ export async function performanceView(root) {
       h('div.toolbar', h('span.muted', 'Date'), dateI, t.departments.length > 1 ? dSel : h('b', t.department), h('span', { style: { flex: 1 } }), t.employees.length ? save : null),
       t.employees.length ? h('div.card.flush.table-wrap', h('table.data.lines', h('thead', h('tr', ['Person', 'Work', F.link ? F.linkLabel : null, F.target, F.done, F.rejected, 'UOM', 'Hours', 'Remark', ''].filter(x => x !== null).map(x => h('th', x)))), tbody))
         : h('div.card', h('p', `No active employee is in ${t.department || 'this department'} yet. HR sets the department on the employee record.`)),
+      t.own?.length ? h('div.card', h('h2', 'Entered by the people themselves'), h('div.table-wrap', h('table.data', h('thead', h('tr', ['Person', 'Work', 'For', 'Done', 'Hours'].map(x => h('th', x)))),
+        h('tbody', t.own.map(w => h('tr', h('td', w.name), h('td', w.work), h('td', w.what || ''), h('td', w.done != null ? `${w.done} ${w.uom || ''}` : ''), h('td', w.hours ?? ''))))))) : null,
       h('datalist', { id: 'team-works' }, (F.works.length ? F.works : WORKS).map(w => h('option', { value: w }))),
       h('p.muted', { style: { fontSize: '12px' } }, `Format for ${t.department}: ${F.title}${F.link ? ` · each row for a ${F.linkLabel.toLowerCase()}` : ''}.`),
       h('p.muted', { style: { fontSize: '12px' } }, 'One row per person and work. Rows left without work or quantities are not saved. Saving again replaces this day for this department. The target is what was expected that day; without a target the score uses attendance and quality only.'));
@@ -144,6 +146,6 @@ export async function performanceView(root) {
 
   async function draw() { await (tab === 'team' ? teamScreen() : report()); }
   drawTabs();
-  root.replaceChildren(h('div.page-head', h('h1', '📈 Performance')), tabs, body);
+  root.replaceChildren(h('div.page-head', h('h1', '📈 Performance'), h('div.actions', h('a.btn.primary', { href: '#/my-work' }, '🗓️ My work'))), tabs, body);
   await draw();
 }

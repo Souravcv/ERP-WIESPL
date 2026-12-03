@@ -1,7 +1,7 @@
 import { db, tx, getSettings, audit } from './db.js';
 import { insertRow, updateRow, getRow, HttpError } from './crud.js';
 import { round2 } from '../public/js/calc.js';
-import { APPROVAL_FLOWS, FUNCTIONS, hasFunction, EXTRA_STAGE } from '../public/js/schema.js';
+import { APPROVAL_FLOWS, FUNCTIONS, hasFunction, canView, EXTRA_STAGE } from '../public/js/schema.js';
 import { notify, notifyApprovalRequest, notifyDecision, notifyNew } from './notify.js';
 import { JOURNEY_DOC, mayDecide } from '../public/js/journey.js';
 import { approvalDecided as journeyDecided } from './journey.js';
@@ -145,14 +145,22 @@ function askExtra(ap, extra, comments, user) {
   const remarks = String(extra?.remarks || comments || '').trim();
   if (!name) throw new HttpError(400, 'Choose who else should approve');
   if (!remarks) throw new HttpError(400, 'Write the remarks: what that person should check');
-  const who = db.prepare('SELECT name FROM users WHERE name = ? AND active = 1').get(name);
+  const who = db.prepare('SELECT name, role FROM users WHERE name = ? AND active = 1').get(name);
   if (!who) throw new HttpError(400, `${name} has no active login`);
+  if (name === user.name) throw new HttpError(400, 'Choose somebody else: you are approving it now');
+  if (!canView('approvals', who.role)) throw new HttpError(400, `${name} cannot open approvals in the CRM (Roles & Permissions)`);
   const po = getRow('purchase_orders', ap.doc_id);
   const step = APPROVAL_FLOWS['Purchase Order'].find(s => s.stage === ap.stage);
   const nx = insertRow('approvals', { doc_type: ap.doc_type, doc_id: ap.doc_id, doc_ref: ap.doc_ref, stage: EXTRA_STAGE, title: `${ap.title} · asked by ${user.name}: ${remarks}`,
     amount: ap.amount, requested_by: ap.requested_by || user.name, requested_at: stamp(), status: 'Pending', also_by: name, comments: null }, user, { system: true });
   notify({ userNames: [name], kind: 'approval', title: `Approval needed: PO ${po.po_no || ''}`, body: `${user.name} asks you to approve it too: ${remarks}`, link: `#/view/approvals/${nx.id}` }, user);
   updateRow('purchase_orders', ap.doc_id, { [step.field]: `${user.name} (${stamp()})`, approval_stage: EXTRA_STAGE, extra_approval: `Asked ${name} by ${user.name}: ${remarks}` }, user, { system: true });
+}
+
+export function poForExtra(approvalId, user) {
+  const ap = getRow('approvals', approvalId);
+  if (ap.doc_type !== 'Purchase Order' || ap.stage !== EXTRA_STAGE || !canApprove(ap.doc_type, ap.stage, user, ap)) throw new HttpError(403, 'This PO was not sent to you for approval');
+  return getRow('purchase_orders', ap.doc_id);
 }
 
 // Documents decided by their own module (server/servicebill.js): DECIDE[doc type](approval, decision, comments, user).

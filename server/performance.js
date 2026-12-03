@@ -32,8 +32,8 @@ export function migrateDepartments() {
   return n;
 }
 
-const meOf = user => db.prepare("SELECT * FROM employees WHERE lower(trim(login)) = lower(?) AND COALESCE(status, 'Active') = 'Active'").get(user.username || '') || null;
-const notLinked = user => new HttpError(404, `Your login “${user.username}” is not linked to an employee. Ask HR to enter it as the CRM login on your employee record.`);
+export const meOf = user => db.prepare("SELECT * FROM employees WHERE lower(trim(login)) = lower(?) AND COALESCE(status, 'Active') = 'Active'").get(user.username || '') || null;
+export const notLinked = user => new HttpError(404, `Your login “${user.username}” is not linked to an employee. Ask HR to enter it as the CRM login on your employee record.`);
 
 function scopeOf(user) {
   const me = meOf(user);
@@ -53,9 +53,10 @@ function personRow(e, from, to, holidays, ot = otRules()) {
   const end = to > today() ? today() : to;
   const attendance = db.prepare('SELECT date, status, hours, net_hours, timing, check_in, check_out FROM attendance WHERE employee_id = ? AND date BETWEEN ? AND ?').all(e.id, from, end);
   const overtime = overtimeOf(e, attendance, holidays, ot);
-  const logs = db.prepare('SELECT date, target, done, rejected, hours FROM work_logs WHERE employee_id = ? AND date BETWEEN ? AND ?').all(e.id, from, end);
+  const logs = db.prepare("SELECT date, target, done, rejected, hours, COALESCE(source, '') source FROM work_logs WHERE employee_id = ? AND date BETWEEN ? AND ?").all(e.id, from, end);
+  const byHead = logs.filter(l => l.source !== 'own'); // what a person enters on My work gives no attendance or quality marks
   const onLeave = new Set(attendance.filter(a => ['On Leave', 'Holiday', 'Week Off'].includes(a.status)).map(a => a.date));
-  const logged = new Set(logs.map(l => l.date));
+  const logged = new Set(byHead.map(l => l.date));
   const start = e.joining_date && e.joining_date > from ? e.joining_date : from;
   // Today counts only once the person has clocked in or has work recorded: the day is not over yet.
   const seenToday = attendance.some(a => a.date === today() && a.status !== 'Absent') || logged.has(today());
@@ -69,14 +70,14 @@ function personRow(e, from, to, holidays, ot = otRules()) {
     if (v) { present += v; att.add(a.date); }
   }
   for (const d of logged) if (!att.has(d)) present += 1;
-  const hasTarget = logs.filter(l => Number(l.target) > 0);
+  const hasTarget = byHead.filter(l => Number(l.target) > 0);
   const target = hasTarget.reduce((s, l) => s + Number(l.target), 0);
   const doneVsTarget = hasTarget.reduce((s, l) => s + (Number(l.done) || 0), 0);
-  const done = logs.reduce((s, l) => s + (Number(l.done) || 0), 0), rejected = logs.reduce((s, l) => s + (Number(l.rejected) || 0), 0);
+  const done = byHead.reduce((s, l) => s + (Number(l.done) || 0), 0), rejected = byHead.reduce((s, l) => s + (Number(l.rejected) || 0), 0);
   const achievement = pct(doneVsTarget, target), attendancePct = working ? Math.min(100, pct(present, working)) : null;
   const quality = done + rejected > 0 ? pct(done, done + rejected) : null;
   return { id: e.id, name: e.name, department: e.department || 'Not set', designation: e.designation || '', working_days: working, present_days: r1(present), attendance: attendancePct,
-    late_marks: attendance.filter(a => a.timing === 'Late mark').length, ot_hours: overtime?.hours ?? null, ot_days: overtime?.days ?? null, work_days: logged.size, work_hours: r1(logs.reduce((s, l) => s + (Number(l.hours) || 0), 0)),
+    late_marks: attendance.filter(a => a.timing === 'Late mark').length, ot_hours: overtime?.hours ?? null, ot_days: overtime?.days ?? null, work_days: new Set(logs.map(l => l.date)).size, work_hours: r1(logs.reduce((s, l) => s + (Number(l.hours) || 0), 0)),
     target: r1(target), done: r1(done), rejected: r1(rejected), achievement, quality, score: scoreOf({ achievement, attendance: attendancePct, quality }) };
 }
 
@@ -112,7 +113,7 @@ export function report(user, q = {}) {
   const out = { scope: scope.kind, from, to, parts: SCORE_PARTS, ot: { from: ot.from, min_minutes: ot.min_minutes, off_days: ot.off_days, people: ot.employees.length, can_set: maySetOt(user) }, me, rank, of: inDept.filter(r => r.score != null).length, department: scope.me ? myDept : null, departments };
   if (scope.kind === 'self') out.top = inDept.filter(r => r.score > 0).slice(0, 3).map(r => ({ name: r.name, designation: r.designation, score: r.score }));
   else out.people = everyone.filter(r => !wanted || r.department === wanted).sort(byScore);
-  if (me) out.my_work = db.prepare(`SELECT w.date, w.work, w.target, w.done, w.rejected, w.uom, w.hours, w.remark, COALESCE(o.order_no, COALESCE(NULLIF(pj.project_no, ''), pj.code) || ' ' || pj.name) order_no FROM work_logs w LEFT JOIN production_orders o ON o.id = w.order_id LEFT JOIN projects pj ON pj.id = w.project_id
+  if (me) out.my_work = db.prepare(`SELECT w.date, w.work, w.target, w.done, w.rejected, w.uom, w.hours, w.remark, COALESCE(o.order_no, COALESCE(NULLIF(pj.project_no, ''), pj.code) || ' ' || pj.name, w.for_text) order_no FROM work_logs w LEFT JOIN production_orders o ON o.id = w.order_id LEFT JOIN projects pj ON pj.id = w.project_id
     WHERE w.employee_id = ? AND w.date BETWEEN ? AND ? ORDER BY w.date DESC, w.id DESC LIMIT 200`).all(me.id, from, to > t ? t : to);
   return out;
 }
@@ -133,11 +134,13 @@ export function team(user, q = {}) {
   const { all, dept } = logScope(user, q.department);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(q.date || '') ? q.date : today();
   const departments = all ? db.prepare("SELECT DISTINCT COALESCE(department, 'Not set') d FROM employees WHERE COALESCE(status, 'Active') = 'Active' ORDER BY 1").all().map(r => r.d) : [dept];
-  const logs = db.prepare('SELECT employee_id, work, order_id, project_id, target, done, rejected, uom, hours, remark FROM work_logs WHERE date = ? AND department = ? ORDER BY id').all(date, dept);
+  const logs = db.prepare("SELECT employee_id, work, order_id, project_id, target, done, rejected, uom, hours, remark FROM work_logs WHERE date = ? AND department = ? AND COALESCE(source, '') <> 'own' ORDER BY id").all(date, dept);
+  // what the people entered themselves (My work): shown, not replaced, when the in-charge saves the day
+  const own = db.prepare("SELECT e.name, w.work, COALESCE(p.name, o.order_no, w.for_text) what, w.done, w.uom, w.hours FROM work_logs w JOIN employees e ON e.id = w.employee_id LEFT JOIN projects p ON p.id = w.project_id LEFT JOIN production_orders o ON o.id = w.order_id WHERE w.date = ? AND w.department = ? AND w.source = 'own' ORDER BY e.name, w.id").all(date, dept);
   const format = workFormat(dept);
   const orders = format.link === 'order' ? db.prepare("SELECT id, order_no, description FROM production_orders WHERE status IN ('Released', 'In production') ORDER BY id DESC LIMIT 300").all().map(o => ({ id: o.id, label: `${o.order_no} · ${String(o.description || '').slice(0, 50)}` })) : [];
   const projects = format.link === 'project' ? db.prepare("SELECT id, COALESCE(NULLIF(project_no, ''), code) no, name FROM projects WHERE COALESCE(status, '') NOT IN ('Completed', 'Cancelled') ORDER BY id DESC LIMIT 300").all().map(p => ({ id: p.id, label: `${p.no || ''} ${p.name}`.trim() })) : [];
-  return { date, department: dept, departments, employees: dept ? teamOf(dept) : [], logs, orders, projects, format };
+  return { date, department: dept, departments, employees: dept ? teamOf(dept) : [], logs, own, orders, projects, format };
 }
 
 // The day's work of one department, saved as a whole (a correction replaces what was there). An in-charge may enter today
@@ -162,7 +165,7 @@ export function saveTeam(user, body = {}) {
   const ins = db.prepare(`INSERT INTO work_logs (date, employee_id, department, work, order_id, project_id, target, done, rejected, uom, hours, remark, created_by, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'))`);
   return tx(() => {
-    const had = db.prepare('DELETE FROM work_logs WHERE date = ? AND department = ?').run(date, dept).changes;
+    const had = db.prepare("DELETE FROM work_logs WHERE date = ? AND department = ? AND COALESCE(source, '') <> 'own'").run(date, dept).changes;
     for (const r of rows) ins.run(date, Number(r.employee_id), dept, String(r.work).trim().slice(0, 200), fmt.link === 'order' ? num(r.order_id) : null, fmt.link === 'project' ? num(r.project_id) : null,
       fmt.target ? num(r.target) : null, num(r.done), fmt.rejected ? num(r.rejected) : null, String(r.uom || '').trim().slice(0, 20) || null, num(r.hours), String(r.remark || '').trim().slice(0, 300) || null, user.name);
     audit(user.name, 'work_logs', null, `daily work ${date}`, `${dept}: ${rows.length} row(s)${had ? `, replaced ${had}` : ''}`);

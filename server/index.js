@@ -50,6 +50,7 @@ import * as qcp from './qcplans.js';
 import * as ai from './ai.js';
 import * as enq from './enquiries.js';
 import * as perf from './performance.js';
+import * as myWork from './mywork.js';
 import * as overtime from './overtime.js';
 import * as meetings from './meetings.js';
 import * as journey from './journey.js';
@@ -154,7 +155,7 @@ api.use(authenticate);
 
 // Least-access roles (shop floor, site): only what is listed here and the modules their role is given; every other route
 // is refused, also routes added later. /:entity/options: only for fields of the modules they see (their forms need the lists).
-const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'performance', 'hr', 'logout', 'ai', 'version', 'my-visits']);
+const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'performance', 'hr', 'logout', 'ai', 'version', 'my-visits', 'my-work']);
 // The pick lists a role's forms need: the modules it sees and every module their fields point to (labels only).
 const pickable = (entity, role) => canView(entity, role) || Object.entries(ENTITIES).some(([k, e]) => canView(k, role)
   && e.fields.some(f => f.ref === entity || (f.itemRef && entity === 'items') || (f.columns || []).some(c => c.ref === entity)));
@@ -846,6 +847,18 @@ api.get('/production/stock', wrap(req => { prodView(req); return sf.productionSt
 api.get('/production/daily', wrap(req => { prodView(req); return sf.dailyOutput(req.query); }));
 // Production planning & daily review.
 const planView = req => { if (!canView('production_orders', req.user.role)) throw new HttpError(403, 'No access to production orders'); };
+// My work: everybody enters their own; who sees whose is decided in mywork.js
+api.get('/my-work', wrap(req => myWork.myDay(req.user, req.query)));
+api.get('/my-work/all', wrap(req => myWork.everyone(req.user, req.query)));
+api.get('/my-work/photo/:file', wrap((req, res) => {
+  const a = myWork.photoFile(req.user, req.params.file);
+  res.setHeader('Content-Type', /^image\//.test(a.mime || '') ? a.mime : 'application/octet-stream');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.sendFile(a.full);
+}));
+api.post('/my-work', wrap(req => myWork.save(req.user, req.body)));
+api.post('/my-work/:id/photo', express.raw({ type: () => true, limit: '25mb' }), wrap(req => myWork.addPhoto(req.user, req.params.id, { name: req.query.name, type: req.headers['x-file-type'] }, req.body)));
+api.delete('/my-work/:id', wrap(req => myWork.remove(req.user, req.params.id)));
 // Worker performance and Daily Team Work (what each person sees is decided in performance.js).
 // project meetings: pending per project, live recording, points to fix, minutes → tasks
 api.get('/meetings', wrap(req => meetings.list(req.user, req.query)));
@@ -899,6 +912,7 @@ api.post('/site-material/challans/:id/receive', wrap(req => siteMat.receive(req.
 api.post('/site-material/photo/:entity/:id', express.raw({ type: () => true, limit: '25mb' }), wrap(req => siteMat.photo(req.params.entity, req.params.id, { ...req.query, type: req.headers['x-file-type'] }, req.body, req.user)));
 api.get('/site-material/:id', wrap(req => siteMat.reconcile(req.params.id, req.user)));
 api.post('/site-material/:id/installed', wrap(req => siteMat.setInstalled(req.params.id, req.body, req.user)));
+api.post('/site-material/:id/use', wrap(req => siteMat.addUse(req.params.id, req.body, req.user)));
 api.post('/site-material/:id/checks', wrap(req => siteMat.addCheck(req.params.id, req.body, req.user)));
 api.post('/site-material/:id/sign', wrap(req => siteMat.sign(req.params.id, req.body, req.user)));
 // Company policies: sent by the admin, read and confirmed by each person (server/policies.js)
@@ -1250,6 +1264,13 @@ api.post('/admin/restore', requireRole(), express.raw({ type: () => true, limit:
   fs.renameSync(tmp, RESTORE_FILE);
   audit(req.user.name, 'backup', null, 'restore scheduled');
   return { ok: true, message: 'Backup accepted. Restart the CRM to finish restoring: close the CRM window and run start-crm.bat again (on Render: Manual Deploy → Restart service). The current data is kept in the backups folder.' };
+}));
+// The person the GM asked for one more approval sees that PO, also when the role does not open POs; prices only by "see prices".
+api.get('/approvals/:id/po', wrap(req => {
+  const po = wf.poForExtra(req.params.id, req.user);
+  if (hasFunction(req.user.role, 'see_stock_value')) return po;
+  const clean = o => (Array.isArray(o) ? o.map(clean) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).filter(([k]) => !isCostKey(k)).map(([k, x]) => [k, clean(x)])) : o);
+  return clean(po);
 }));
 api.post('/approvals/:id/decide', wrap(req => wf.decide(req.params.id, req.body?.decision, req.body?.comments, req.user, req.body?.extra || null)));
 api.post('/sales_orders/:id/project', need('projects'), wrap(req => wf.projectFromSalesOrder(req.params.id, req.user)));

@@ -6,8 +6,9 @@ import p3 from './mr3.js';
 import p4 from './mr4.js';
 import p5 from './mr5.js';
 import p6 from './mr6.js';
+import p7 from './mr7.js';
 
-export default { ...p1, ...p2, ...p3, ...p4, ...p5, ...p6 };
+export default { ...p1, ...p2, ...p3, ...p4, ...p5, ...p6, ...p7 };
 
 const NEW = { Enquiry: 'चौकशी', Customer: 'ग्राहक', Contact: 'संपर्क', Quotation: 'कोटेशन', 'Purchase Order': 'खरेदी ऑर्डर', Vendor: 'पुरवठादार', Employee: 'कर्मचारी', Complaint: 'तक्रार', Task: 'काम', Item: 'वस्तू' };
 

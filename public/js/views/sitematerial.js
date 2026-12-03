@@ -2,9 +2,10 @@
 //   Sent = installed (billed / measured) + returned + still at site (last count) + allowed wastage → else Unaccounted.
 // The site engineer confirms challans on arrival and counts the high-value items weekly; the store weighs scrap in;
 // the Projects head enters installed quantities, approves material above the BOQ and signs the closure before handover.
-import { h, api, toast, fail, modal, money, fmtDate, badge, today, busy, hashParams, setHashParam, setHashQuery } from '../ui.js';
+import { h, api, state, toast, fail, modal, money, fmtDate, badge, today, busy, hashParams, setHashParam, setHashQuery } from '../ui.js';
 import { round2 } from '../calc.js';
 import { SCRAP_MATERIALS } from '../schema.js';
+import { workCard } from './mywork.js';
 
 const n = v => (v == null || v === '' ? '' : round2(v));
 const nz = v => (Number(v) ? round2(v) : '');
@@ -24,16 +25,18 @@ export async function siteMaterialView(root, idArg) {
   const pid = Number(idArg) || null;
   if (pid) return projectPage(root, pid);
   const tab = ['supervisors', 'scrap'].includes(hashParams().get('tab')) ? hashParams().get('tab') : 'sites';
-  const head = h('div.page-head', h('h1', '🧾 Site Material'));
+  const head = h('div.page-head', h('h1', '🧾 Site Material'), h('div.actions', h('a.btn.primary', { href: '#/my-work' }, '🗓️ My work')));
   const intro = h('p.muted', 'Every item sent to a site must be accounted for: sent = installed (as billed / measured) + returned to the store + still at site + allowed wastage. Anything else is unaccounted.');
   const body = h('div');
   root.replaceChildren(head, intro, tabs([['sites', '🏗️ Sites'], ['supervisors', '👷 Wastage per site engineer'], ['scrap', '♻️ Scrap yard']], tab, k => { setHashParam('tab', k === 'sites' ? '' : k); siteMaterialView(root); }), body);
   if (tab === 'sites') {
     const d = await api('/site-material');
+    const mine = r => r.engineer && r.engineer === state.user.name;
+    d.rows.sort((a, b) => mine(b) - mine(a)); // my own sites first
     body.replaceChildren(d.rows.length ? h('div.card.flush', h('div.table-wrap', h('table.data',
       h('thead', h('tr', ['Project', 'Site engineer', 'Distance', 'BOQ', 'Items', 'Challans to confirm', 'Last count', 'Flags', d.prices ? 'Unaccounted' : null, 'Closed'].filter(Boolean).map(x => h(/Items|Flags|Unaccounted|confirm/.test(x) ? 'th.num' : 'th', x)))),
       h('tbody', d.rows.map(r => h('tr', { style: { cursor: 'pointer' }, onclick: e => { if (e.target.tagName !== 'A') location.hash = `#/site-material/${r.id}`; } },
-        h('td', { style: { minWidth: '220px' } }, h('a', { href: `#/site-material/${r.id}` }, [r.no, r.name].filter(Boolean).join(' · '))),
+        h('td', { style: { minWidth: '220px' } }, mine(r) ? '👷 ' : null, h('a', { href: `#/site-material/${r.id}` }, [r.no, r.name].filter(Boolean).join(' · '))),
         h('td', r.engineer || h('span', { style: { color: 'var(--bad)' } }, 'not set')), h('td', r.distance || ''),
         h('td', r.has_boq ? 'Yes' : h('span', { style: { color: 'var(--bad)' } }, 'No BOQ')), h('td.num', r.items),
         h('td.num', r.pending_receipt ? h('b', { style: { color: 'var(--warn, #b45309)' } }, r.pending_receipt) : ''),
@@ -58,7 +61,7 @@ export async function siteMaterialView(root, idArg) {
 
 async function projectPage(root, pid) {
   let d = await api(`/site-material/${pid}`);
-  let tab = hashParams().get('tab') || 'reco';
+  let tab = hashParams().get('tab') || (d.can_use && !d.head ? 'store' : 'reco'); // the site engineer opens the site store
   let editing = false, onlyFlags = false;
   const p = d.project;
   const out = h('div');
@@ -83,8 +86,64 @@ async function projectPage(root, pid) {
         d.prices && d.totals.unaccounted_value ? h('b', { style: { color: 'var(--bad)' } }, `Unaccounted ${money(d.totals.unaccounted_value)}`) : null,
         p.recon_head_sign ? h('b', { style: { color: 'var(--good, #15803d)' } }, '✓ Closed') : null),
       w.length ? h('div.card', { style: { borderLeft: '4px solid var(--warn, #d97706)' } }, w.map(([t, link, go]) => h('div', { style: { margin: '2px 0' } }, '⚠️ ', link ? h('a', { href: link }, t) : go ? h('a', { href: '#', onclick: e => { e.preventDefault(); tab = go; setHashParam('tab', go); draw(); } }, t) : t))) : null,
-      tabs([['reco', `🧾 Reconciliation (${d.rows.length})`], ['challans', `🚚 Challans${d.pending_receipt ? ` (${d.pending_receipt} to confirm)` : ''}`], ['counts', `🔢 Counts at site (${d.checks.length})`], ['scrap', '♻️ Scrap back'], ['closure', p.recon_head_sign ? '✅ Closure' : '🔒 Closure']], tab, k => { tab = k; setHashParam('tab', k === 'reco' ? '' : k); draw(); }),
-      ...({ reco, challans, counts, scrap, closure }[tab] || reco)());
+      tabs([['store', '📦 Site store'], ['progress', '🗓️ Daily progress'], ['reco', `🧾 Reconciliation (${d.rows.length})`], ['challans', `🚚 Challans${d.pending_receipt ? ` (${d.pending_receipt} to confirm)` : ''}`], ['counts', `🔢 Counts at site (${d.checks.length})`], ['scrap', '♻️ Scrap back'], ['closure', p.recon_head_sign ? '✅ Closure' : '🔒 Closure']], tab, k => { tab = k; setHashParam('tab', k); draw(); }),
+      ...({ store, progress, reco, challans, counts, scrap, closure }[tab] || reco)());
+  }
+
+  // ---- the site store: what is at the site now, and what was used today (one block per item, fits a phone)
+  const typed = new Map(); // item → { used, note }, kept while searching
+  let find = '', useDate = today();
+  function store() {
+    const sent = d.rows.filter(r => r.sent), box = h('div'), count = h('span.muted');
+    const tell = () => { const k = [...typed.values()].filter(x => Number(x.used)).length; count.textContent = k ? `${k} material(s) to save` : ''; };
+    const fill = () => {
+      const words = find.toLowerCase().split(/\s+/).filter(Boolean);
+      const list = sent.filter(r => { const t = `${r.code || ''} ${r.name}`.toLowerCase(); return words.every(w => t.includes(w)); }).sort((a, b) => (b.now > 0) - (a.now > 0) || String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
+      box.replaceChildren(list.length ? list.map(r => {
+        const t = typed.get(r.item_id) || {}, put = k => e => { typed.set(r.item_id, { ...typed.get(r.item_id), [k]: e.target.value }); tell(); };
+        return h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'end', borderBottom: '1px solid var(--border)', padding: '9px 2px' } },
+          h('div', { style: { flex: '3 1 230px' } }, h('div', { style: { fontWeight: 600 } }, r.watch ? '💎 ' : '', [r.code, r.name].filter(Boolean).join(' · ')),
+            h('div.muted', { style: { fontSize: '12px' } }, `sent ${round2(r.sent)}${r.returned ? ` · returned ${round2(r.returned)}` : ''}${r.used ? ` · used ${round2(r.used)}` : ''}${r.counted_on ? ` · last update ${fmtDate(r.counted_on)}` : ''}`)),
+          h('div', { style: { flex: '0 0 110px' } }, h('div.muted', { style: { fontSize: '12px' } }, 'At site now'), h('b', { style: { color: r.now > 0 ? '' : 'var(--muted)' } }, `${round2(r.now)} ${r.uom || ''}`)),
+          d.can_use ? h('label', { style: { flex: '0 0 100px' } }, 'Used', h('input', { type: 'number', step: 'any', inputMode: 'decimal', value: t.used ?? '', oninput: put('used') })) : null,
+          d.can_use ? h('label', { style: { flex: '1 1 130px' } }, 'Note', h('input', { value: t.note ?? '', oninput: put('note') })) : null);
+      }) : h('div.empty', sent.length ? 'No material matches' : 'No material has been sent to this site in the CRM yet.'));
+      tell();
+    };
+    const date = h('input', { type: 'date', value: useDate, max: today(), style: { width: 'auto' }, onchange: () => { useDate = date.value || today(); } });
+    const search = h('input.grow', { type: 'search', placeholder: 'Search material…', value: find, oninput: () => { find = search.value; fill(); } });
+    const rem = h('textarea', { rows: 2, placeholder: 'e.g. 2 tins of sealant bought locally' }), pic = photoInput();
+    const save = busy(async () => {
+      const r = await api(`/site-material/${pid}/use`, { method: 'POST', body: { date: date.value, remarks: rem.value, lines: [...typed].map(([item_id, x]) => ({ item_id, ...x })) } });
+      await upload('site_checks', r.id, pic.files[0], 'Material used').catch(fail);
+      typed.clear(); toast('Site store updated'); await reload();
+    });
+    fill();
+    return [h('p.muted', d.can_use ? 'Enter what was used at the site; it comes off the site store at once. Entered too much before? Enter the difference with a minus and a note.' : 'What is at the site now. The site engineers enter what is used each day.'),
+      h('div.toolbar', { style: { flexWrap: 'wrap' } }, d.can_use ? [h('span.muted', 'Used on'), date] : null, search,
+        d.can_act && d.pending_receipt ? h('button.btn', { onclick: () => { tab = 'challans'; setHashParam('tab', tab); draw(); } }, `🚚 ${d.pending_receipt} challan(s) to confirm`) : null,
+        h('a.btn', { href: `#/my-work?project=${pid}` }, '🗓️ Enter work done')),
+      h('div.card', box, d.can_use && sent.length ? h('div', { style: { marginTop: '12px', display: 'grid', gap: '10px' } }, field('Other material used or bought at site', rem), field('Photo', pic)) : null,
+        d.can_use && sent.length ? h('div', { style: { position: 'sticky', bottom: 0, background: 'var(--surface)', padding: '10px 0', display: 'flex', gap: '10px', alignItems: 'center' } }, h('button.btn.primary', { onclick: save }, '💾 Save material used'), count) : null)];
+  }
+
+  // ---- day by day: the work entered for this project and the material used
+  function progress() {
+    const out = h('div', h('p.muted', 'Loading…')), from = h('input', { type: 'date', value: new Date(Date.now() - 30 * 864e5).toLocaleString('sv-SE').slice(0, 10), style: { width: 'auto' } }), to = h('input', { type: 'date', value: today(), style: { width: 'auto' } });
+    const name = new Map(d.rows.map(r => [r.item_id, r]));
+    const load = async () => {
+      try {
+        const w = await api(`/my-work/all?project=${pid}&from=${from.value}&to=${to.value}`), days = new Map(), day = k => days.get(k) || days.set(k, { work: [], use: [] }).get(k);
+        for (const r of w.rows) day(r.date).work.push(r);
+        for (const c of d.checks) if (c.kind === 'Daily use' && c.date >= from.value && c.date <= to.value) day(c.date).use.push(c);
+        out.replaceChildren(days.size ? [...days].sort((a, b) => b[0].localeCompare(a[0])).map(([k, x]) => h('div.card', h('h2', fmtDate(k)), x.work.map(r => workCard(r, { project: false })),
+          x.use.map(c => h('div', { style: { padding: '8px 2px' } }, h('b', '📦 Material used'), h('span.muted', ` by ${c.checked_by || ''} `), h('a', { href: `#/view/site_checks/${c.id}` }, 'Open'),
+            h('ul', { style: { margin: '4px 0', paddingLeft: '20px' } }, c.lines.map(l => h('li', `${name.get(Number(l.item_id))?.name || `Item ${l.item_id}`}: ${l.used} ${l.uom || ''}${l.note ? ` (${l.note})` : ''}`))), c.remarks ? h('div', c.remarks) : null)))) : h('div.empty', 'Nothing entered for these days.'));
+      } catch (e) { fail(e); }
+    };
+    from.onchange = to.onchange = load;
+    load();
+    return [h('div.toolbar', h('span.muted', 'From'), from, h('span.muted', 'to'), to, h('a.btn.primary', { href: `#/my-work?project=${pid}` }, '🗓️ Enter work done'), h('button.btn', { onclick: () => window.print() }, '🖨 Print')), out];
   }
 
   // ---- reconciliation
@@ -101,7 +160,7 @@ async function projectPage(root, pid) {
       d.head ? h('button.btn', { onclick: allowanceDialog }, '⚙️ Wastage allowance') : null,
       h('a.btn', { href: `#/stock-entry?type=RETURN&project=${pid}` }, '↩️ Return leftovers to the store'),
       h('label', { style: { display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 400 } }, h('input', { type: 'checkbox', checked: onlyFlags, style: { width: 'auto' }, onchange: e => { onlyFlags = e.target.checked; draw(); } }), 'Only flagged'));
-    const cols = ['Item', 'BOQ', 'Sent', 'Spare', 'Short / damaged on arrival', 'Returned', 'Installed / billed', 'At site (last count)', 'Allowed wastage', 'Unaccounted', d.prices ? 'Value' : null, 'Flags'].filter(Boolean);
+    const cols = ['Item', 'BOQ', 'Sent', 'Spare', 'Short / damaged on arrival', 'Returned', 'Installed / billed', 'At site now', 'Allowed wastage', 'Unaccounted', d.prices ? 'Value' : null, 'Flags'].filter(Boolean);
     return [bar,
       rows.length ? h('div.card.flush', h('div.table-wrap', h('table.data', h('thead', h('tr', cols.map(x => h(['Item', 'Flags'].includes(x) ? 'th' : 'th.num', x)))),
         h('tbody', rows.map(r => {
@@ -113,13 +172,13 @@ async function projectPage(root, pid) {
           }
           return h('tr', h('td', { style: { minWidth: '220px' } }, r.watch ? h('span', { title: 'High-value: counted weekly' }, '💎 ') : null, h('a', { href: `#/view/items/${r.item_id}` }, [r.code, r.name].filter(Boolean).join(' · ')), h('div.muted', { style: { fontSize: '11px' } }, [r.category, r.uom].filter(Boolean).join(' · '))),
             h('td.num', nz(r.required)), h('td.num', h('b', nz(r.sent))), h('td.num', nz(r.spare)), h('td.num', nz(r.short + r.damaged)), h('td.num', nz(r.returned)),
-            h('td.num', inst), h('td.num', r.at_site == null ? h('span.muted', 'not counted') : h('span', { title: `Counted ${fmtDate(r.counted_on)}` }, n(r.at_site))),
+            h('td.num', inst), h('td.num', r.at_site == null ? h('span.muted', 'not counted') : h('span', { title: `Last count or daily use ${fmtDate(r.counted_on)}, with what came and went after it` }, n(r.now))),
             h('td.num', r.allowed ? h('span', { title: `${r.allowance_pct}% of ${r.category}` }, n(r.allowed)) : ''),
             h('td.num', r.unaccounted == null ? '' : h('b', { style: { color: r.unaccounted > 0.0005 ? 'var(--bad)' : 'var(--good, #15803d)' } }, r.unaccounted > 0.0005 ? round2(r.unaccounted) : '0')),
             d.prices ? h('td.num', r.unaccounted_value ? money(r.unaccounted_value) : '') : null,
             h('td', r.flags.map(flag)));
         }))))) : h('div.card', h('div.empty', onlyFlags ? 'Nothing flagged.' : 'Nothing has been sent to this site yet.')),
-      h('p.muted', { style: { fontSize: '12px' } }, 'Unaccounted = (sent − short / damaged on arrival) − returned − installed / billed − at site (last count) − allowed wastage. Installed / billed comes from the client\'s measurement sheet, entered by the Projects head, not by the site. Short / damaged on arrival is the transport\'s, not the site\'s. 💎 = high-value item (counted weekly).')];
+      h('p.muted', { style: { fontSize: '12px' } }, 'Unaccounted = (sent − short / damaged on arrival) − returned − installed / billed − at site now − allowed wastage. Installed / billed comes from the client\'s measurement sheet, entered by the Projects head, not by the site. Short / damaged on arrival is the transport\'s, not the site\'s. 💎 = high-value item (counted weekly).')];
   }
   async function allowanceDialog() {
     const cats = [...new Set([...Object.keys(d.allowances), ...d.rows.map(r => r.category).filter(Boolean)])].sort();
@@ -187,7 +246,7 @@ async function projectPage(root, pid) {
       // one block per item (fits a phone: the site engineer counts on site)
       box.replaceChildren(list.length ? h('div', { style: { maxHeight: '55vh', overflowY: 'auto' } }, ins.map(x => h('div', { style: { borderBottom: '1px solid var(--border)', padding: '8px 0' } },
         h('div', { style: { fontWeight: 600 } }, x.r.watch ? '💎 ' : '', [x.r.code, x.r.name].filter(Boolean).join(' · ')),
-        h('div.muted', { style: { fontSize: '12px', margin: '2px 0 4px' } }, `At site: ${round2(x.r.sent - x.r.returned)} ${x.r.uom || ''} sent · last count ${x.r.at_site == null ? '—' : n(x.r.at_site)}`),
+        h('div.muted', { style: { fontSize: '12px', margin: '2px 0 4px' } }, `Sent ${round2(x.r.sent - x.r.returned)} ${x.r.uom || ''} · site store says ${n(x.r.now)}`),
         h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, h('label', { style: { flex: '1 1 90px' } }, 'Used since last count', x.used), h('label', { style: { flex: '1 1 90px' } }, 'Left at site', x.at), h('label', { style: { flex: '2 1 140px' } }, 'Note', x.note)))))
         : h('div.empty', all ? 'Nothing sent to this site yet.' : 'No high-value item (💎) at this site. Tick “All items”, or mark the items as high-value in the item master.'));
     };

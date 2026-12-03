@@ -543,21 +543,28 @@ function actionsFor(entity, row, reload, ctx = {}) {
           window.dispatchEvent(new Event('approvals-changed'));
           reload();
         });
-        A.push(h('button.btn.good', { onclick: decide('Approved') }, '✔ Approve'), h('button.btn.danger.solid', { onclick: decide('Rejected') }, '✖ Reject'));
-        // The GM (last PO step) may approve and ask one more person, with remarks; that person gives the last approval.
-        const flow = APPROVAL_FLOWS['Purchase Order'];
-        if (row.doc_type === 'Purchase Order' && row.stage === flow[flow.length - 1].stage) A.push(h('button.btn', { title: 'Approve, and ask one more person to approve this PO too (with your remarks)', onclick: go(async () => {
-          const who = h('select', h('option', { value: '' }, '— choose the person —'), (state.people || []).filter(p => p.name !== state.user.name && !p.no_login).map(p => h('option', { value: p.name }, p.name)));
-          const rem = h('textarea', { placeholder: 'What should they check? (required)' });
-          const ok = await modal(`Approve ${row.doc_ref} and ask one more person`, h('div', h('label', 'Who else approves *', who), h('label', 'Remarks *', rem)),
-            [{ label: 'Cancel', value: false }, { label: 'Approve & ask', cls: 'good', value: true }]);
+        // The GM (last PO step) decides every time whether one more person approves the PO, and who.
+        const flow = APPROVAL_FLOWS['Purchase Order'], gmStep = row.doc_type === 'Purchase Order' && row.stage === flow[flow.length - 1].stage;
+        const gmApprove = go(async () => {
+          const who = h('select', h('option', { value: '' }, '— choose the person —'), (state.people || []).filter(p => p.name !== state.user.name && !p.no_login && canView('approvals', p.role)).map(p => h('option', { value: p.name }, `${p.name} · ${ROLE_INFO[p.role]?.label || p.role}`)));
+          const rem = h('textarea', { placeholder: 'What should they check?' }), c = h('textarea', { placeholder: 'Comments (optional)' });
+          const more = h('div', { style: { display: 'none', margin: '4px 0 0 26px' } }, h('label', 'Who *', who), h('label', 'Remarks for them *', rem));
+          const plain = h('label', { style: { display: 'none' } }, 'Comments', c);
+          let choice = '';
+          const radio = (v, text) => h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center', fontWeight: 500, margin: '8px 0' } }, h('input', { type: 'radio', name: 'gm-more', value: v, style: { width: 'auto' }, onchange: () => { choice = v; more.style.display = v === 'yes' ? '' : 'none'; plain.style.display = v === 'no' ? '' : 'none'; } }), text);
+          const ok = await modal(`Approve ${row.doc_ref}`, h('div', h('b', 'Does this PO need one more approval?'), radio('no', 'No, my approval is the last one'), plain, radio('yes', 'Yes, one more person must approve it'), more),
+            [{ label: 'Cancel', value: false }, { label: '✔ Approve', cls: 'good', action: async () => {
+              if (!choice) throw new Error('Choose whether one more approval is needed');
+              if (choice === 'yes' && (!who.value || !rem.value.trim())) throw new Error('Choose the person and write the remarks');
+              await post(`/approvals/${id}/decide`, choice === 'yes' ? { decision: 'Approved', comments: rem.value, extra: { name: who.value, remarks: rem.value } } : { decision: 'Approved', comments: c.value });
+              return true;
+            } }]);
           if (!ok) return;
-          if (!who.value || !rem.value.trim()) throw new Error('Choose the person and write the remarks');
-          await post(`/approvals/${id}/decide`, { decision: 'Approved', comments: rem.value, extra: { name: who.value, remarks: rem.value } });
-          toast(`Sent to ${who.value}`);
+          toast(choice === 'yes' ? `Approved by you, sent to ${who.value}` : 'Approved');
           window.dispatchEvent(new Event('approvals-changed'));
           reload();
-        }) }, '➕ Approve & ask one more'));
+        });
+        A.push(h('button.btn.good', { onclick: gmStep ? gmApprove : decide('Approved') }, '✔ Approve'), h('button.btn.danger.solid', { onclick: decide('Rejected') }, '✖ Reject'));
       } else if (row.status === 'Pending' && row.stage === EXTRA_STAGE) {
         A.push(h('span.muted', `Waiting for: ${row.also_by || 'the person the GM asked'}`));
       } else if (row.status === 'Pending') {
@@ -1660,7 +1667,8 @@ function approvalDoc(ap, reload) {
   const entity = APPROVAL_DOCS[ap.doc_type];
   const ent = ENTITIES[entity];
   const box = h('div.card', h('p.muted', `Loading ${ap.doc_type} …`));
-  api(`/${entity}/${ap.doc_id}`).then(doc => {
+  const lent = entity === 'purchase_orders' && ap.stage === EXTRA_STAGE && !canView(entity, state.user.role); // asked by the GM, without the right to open POs
+  api(lent ? `/approvals/${ap.id}/po` : `/${entity}/${ap.doc_id}`).then(doc => {
     const skip = new Set(['status', 'approval_stage', 'notes_internal']);
     const info = ent.fields.filter(f => !f.hidden && f.type !== 'lines' && f.type !== 'json' && !skip.has(f.key)).map(f => [f.label, shown(f, doc[f.key], doc), f]).filter(x => x[1]);
     const long = info.filter(([, v, f]) => f.type === 'textarea' || String(v).length > 60);
@@ -1681,6 +1689,7 @@ function approvalDoc(ap, reload) {
         short.map(([k, v]) => h('div', h('div.muted', { style: { fontSize: '11px' } }, k), h('div', { style: { fontWeight: 500 } }, v)))),
       long.length ? h('div', { style: { marginTop: '8px' } }, long.map(([k, v]) => h('div', { style: { marginTop: '4px' } }, h('span.muted', { style: { fontSize: '11px' } }, k + ': '), h('span', { style: { whiteSpace: 'pre-wrap' } }, v)))) : null,
       linesFields.map(table));
+    if (lent) return;
     const extra = [];
     if (entity === 'purchase_orders') {
       extra.push(approvalStrip('Purchase Order', doc));
