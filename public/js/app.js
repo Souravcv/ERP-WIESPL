@@ -29,7 +29,7 @@ if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWor
 // Screens that are not a single module list, shown at the top of their menu group (visible with access to the module).
 const EXTRA_LINKS = {
   CRM: [['#/panels', '🖥️', 'Control Panels & OR App', 'enquiries'], ['#/design-desk', '📐', 'Design Desk (client drawings → design → quotation)', 'fn:design_desk']],
-  Purchase: [['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock'], ['#/materials', '📦', 'Material Tracker (needed by / promised)', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO Tracker', 'purchase_orders'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/vendor-performance', '🏅', 'Vendor Performance & Approved List', 'vendors'], ['#/project-analysis', '📈', 'Project Analysis', 'projects'],
+  Purchase: [['#/req-track', '🔎', 'Requisitions: what happened (approved, ordered, received)', 'requisitions'], ['#/project-store', '🏗️', 'Project Store (material per project)', 'fn:see_store_stock'], ['#/materials', '📦', 'Material Tracker (needed by / promised)', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO Tracker', 'purchase_orders'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/vendor-performance', '🏅', 'Vendor Performance & Approved List', 'vendors'], ['#/project-analysis', '📈', 'Project Analysis', 'projects'],
   ],
   Accounts: [['#/accounts', '🧮', 'Accounts Desk (dispatch, invoices, bills to finish)', 'invoices'], ['#/project-cost', '💹', 'Project Budget & Profit (all projects)', 'cost'], ['#/receivables', '📒', 'Receivables & Customer Statement', 'invoices'],
     ['#/payables', '💼', 'Payables & Vendor Ledger', 'vendor_payments'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'payments'], ['#/bank-reco', '🏦', 'Bank Reconciliation', 'vendor_payments'], ['#/po-links', '🔗', 'Link POs to Projects', 'fn:po_commercial']],
@@ -62,7 +62,7 @@ const FAMILY = {
 const DAILY = {
   store: [['#/stock-entry', '🔁', 'Stock in / out', 'stock_moves'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'], ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'],
     ['#/list/items', '🗃️', 'Items', 'items'], ['#/item-families', '🧩', 'Item families', 'items'], ['#/min-levels', '📉', 'Minimum stock', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock summary', 'fn:see_store_stock']],
-  purchase: [['#/list/requisitions', '📝', 'Requisitions', 'requisitions'], ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO tracker', 'purchase_orders'],
+  purchase: [['#/list/requisitions', '📝', 'Requisitions', 'requisitions'], ['#/req-track', '🔎', 'Requisitions: what happened', 'requisitions'], ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO tracker', 'purchase_orders'],
     ['#/materials', '📦', 'Material tracker', 'purchase_orders'], ['#/list/vendors', '🏭', 'Vendors', 'vendors'], ['#/item-links', '🔗', 'Store item links', 'boms']],
   site: [['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/site-material', '📦', 'Site store & material', 'projects'], ['#/site-expense', '💵', 'Site expense', 'set:project_cost_on'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'],
     ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'], ['#/planner', '📅', 'Project planner', 'schedule_activities'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
@@ -72,12 +72,12 @@ const DAILY = {
     ['#/list/sales_orders', '🤝', 'Sales orders', 'sales_orders'], ['#/list/followups', '📞', 'Follow-ups', 'followups'], ['#/journey', '🧭', 'Order journey', 'fn:screen_journey']],
   accounts: [['#/accounts', '🧮', 'Accounts desk', 'invoices'], ['#/list/invoices', '🧾', 'Invoices', 'invoices'], ['#/list/payments', '💰', 'Payments received', 'payments'], ['#/receivables', '📒', 'Receivables', 'invoices'],
     ['#/payables', '💼', 'Payables', 'vendor_payments'], ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/list/sales_orders', '🤝', 'Sales orders', 'sales_orders']],
-  production: [['#/production/orders', '🏭', 'Production dashboard', 'production_orders'], ['#/production/daily', '📅', 'Finished goods output', 'production_entries'],
+  production: [['#/production/orders', '🏭', 'Production dashboard', 'production_orders'], ['#/production/daily', '📅', 'Finished goods output', 'production_entries'], ['#/production/stock', '📦', 'Production stock (send to store)', 'production_entries'],
     ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'], ['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
   quality: [['#/lots?tab=iqc', '🔍', 'Incoming inspection (IQC)', 'fn:iqc_inspect'], ['#/list/qc_inspections', '🔍', 'QC inspections', 'qc_inspections'], ['#/list/ncrs', '🚩', 'NCR / CAPA', 'ncrs'],
     ['#/project-qc', '✅', 'Project QC', 'project_qc'], ['#/list/vendor_complaints', '⚠️', 'Vendor complaints', 'vendor_complaints']],
   hr: [['#/hr', '👥', 'HR & attendance', 'attendance'], ['#/list/employees', '🧑‍💼', 'Employees', 'employees'], ['#/list/leave_requests', '🌴', 'Leave requests', 'leave_requests'], ['#/list/holidays', '📅', 'Holidays', 'holidays']],
-  management: [['#/journey', '🧭', 'Order journey', 'fn:screen_journey'], ['#/meetings', '🗣️', 'Meetings', 'projects'], ['#/list/projects', '🏗️', 'Projects', 'projects'],
+  management: [['#/journey', '🧭', 'Order journey', 'fn:screen_journey'], ['#/meetings', '🗣️', 'Meetings', 'projects'], ['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/req-track', '🔎', 'Requisitions: what happened', 'requisitions'],
     ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/receivables', '📒', 'Receivables', 'invoices'], ['#/list/sales_orders', '🤝', 'Sales orders', 'sales_orders']],
 };
 const familyOf = role => Object.keys(FAMILY).find(k => FAMILY[k].includes(role)) || null;
@@ -227,6 +227,7 @@ async function route() {
       case 'business': { if (a === 'weekly') { const m = await import('./views/mdweekly.js'); await m.weeklyView(view, b); break; } const { businessView } = await import('./views/business.js'); await businessView(view, a); break; }
       case 'materials': { const { materialsView } = await import('./views/materials.js'); await materialsView(view, a); break; }
       case 'project-store': { const { projectStoreView } = await import('./views/projectstore.js'); await projectStoreView(view, a); break; }
+      case 'req-track': { const { reqTrackView } = await import('./views/reqtrack.js'); await reqTrackView(view); break; }
       case 'dept-stores': { const { deptStoresView } = await import('./views/deptstores.js'); await deptStoresView(view); break; }
       case 'service-report': { const { serviceReportView } = await import('./views/servicereport.js'); await serviceReportView(view, a); break; }
       case 'site-material': { const { siteMaterialView } = await import('./views/sitematerial.js'); await siteMaterialView(view, a); break; }

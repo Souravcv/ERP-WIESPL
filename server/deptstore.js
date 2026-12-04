@@ -6,6 +6,7 @@ import { db, tx } from './db.js';
 import { stockEntry } from './stock.js';
 import { HttpError } from './crud.js';
 import { canView, canWrite, hasFunction, COMPANY_DEPARTMENTS } from '../public/js/schema.js';
+import { notify } from './notify.js';
 
 const r3 = n => Math.round((Number(n) || 0) * 1000) / 1000;
 const norm = s => String(s || '').trim().toLowerCase();
@@ -109,13 +110,19 @@ export function placeDetail(place, user) {
 // to another department or place it is a department transfer (the main store's stock does not change). A department
 // can send only what it holds.
 export function deptMove(body, user) {
-  if (!canWrite('stock_moves', user.role)) throw new HttpError(403, 'Only the store can move material between departments');
   const from = placeOf(body?.from), toText = String(body?.to || '').trim();
+  // Production itself sends the finished goods it made to the store (owner, 4 Dec 2026); everything else is moved by the store.
+  const byProduction = !canWrite('stock_moves', user.role);
+  if (byProduction && !(hasFunction(user.role, 'production_post') && from === 'Production' && !placeOf(toText))) throw new HttpError(403, 'Only the store can move material between departments');
   if (!from) throw new HttpError(400, 'Choose the department / place the material comes from');
   const to = placeOf(toText);
   if (to === from) throw new HttpError(400, 'From and To are the same');
   const lines = (body.lines || []).filter(l => l.item_id && Number(l.qty) > 0);
   if (!lines.length) throw new HttpError(400, 'Add at least one item with a quantity');
+  if (byProduction) {
+    const raw = lines.map(l => db.prepare('SELECT code, name, category FROM items WHERE id = ?').get(Number(l.item_id))).filter(i => i?.category !== 'Finished Goods');
+    if (raw.length) throw new HttpError(403, `Production sends finished goods to the store. Ask the store to take back: ${raw.map(i => `${i?.code || ''} ${i?.name || ''}`.trim()).join(', ')}`);
+  }
   const held = new Map(placeDetail(from, user).rows.map(r => [r.item_id, r.balance]));
   const want = new Map();
   for (const l of lines) want.set(Number(l.item_id), r3((want.get(Number(l.item_id)) || 0) + Number(l.qty)));
@@ -126,7 +133,11 @@ export function deptMove(body, user) {
   if (short.length) throw new HttpError(409, `More than ${from} holds:\n${short.join('\n')}`);
   const common = { date: body.date, project_id: body.project_id || null, requested_by: body.requested_by || null, remarks: body.remarks || null,
     lines: lines.map(l => ({ item_id: Number(l.item_id), qty: Number(l.qty), uom: l.uom || null, remark: l.remark || null, project_id: l.project_id || null })) };
-  return tx(() => (!to
+  const out = tx(() => (!to
     ? stockEntry({ ...common, type: 'RETURN', issued_to: from, reason: `Transferred back to store from ${from}`, purpose: `From ${from} to the main store` }, user)
     : stockEntry({ ...common, type: 'MOVE', from_location: from, to_location: toText, purpose: body.purpose || `${from} → ${toText}` }, user)));
+  if (byProduction) notify({ fn: 'stock_post', kind: 'stock', title: `Production sent finished goods to the store: ${out.doc_no || ''}`,
+    body: lines.map(l => { const it = db.prepare('SELECT code, name, uom FROM items WHERE id = ?').get(Number(l.item_id)); return `${it?.code || ''} ${it?.name || ''} × ${l.qty}`; }).join(', '),
+    link: `#/stock-movements?type=RETURN&q=${encodeURIComponent(out.doc_no || '')}` }, user);
+  return out;
 }

@@ -65,6 +65,7 @@ export async function bomView(root, bomId) {
   // Final BOQs are locked; during design review only reviewers change components.
   const canEdit = canWrite('boms', role) && !locked && (bom.status !== 'Design Review' || hasFunction(role, 'boq_review'));
   const canSend = canWrite('challans', role);
+  const maySize = ['production_post', 'boq_final'].some(f => hasFunction(role, f)) || canWrite('boms', role);
   const sections = [...new Set(rows.map(r => r.section || '—'))];
   const depts = [...new Set(rows.map(r => r.department || 'Design'))];
   const picks = new Map(); // component id → { qty, item_id }
@@ -116,7 +117,11 @@ export async function bomView(root, bomId) {
               h('td.nowrap', r.sr_no || ''),
               h('td.nowrap.muted', { style: { fontSize: '12px' } }, r.department || 'Design'),
               h('td', { style: { minWidth: '160px' } }, r.component ? h('b', r.component) : h('span.muted', `↳ ${r.component_name}`),
-                r.in_house === 'Yes' ? h('div.muted', { style: { fontSize: '11px' }, title: 'Built from the parts in its BUILD section; the store requisitions those parts' }, '🏭 made in-house') : null),
+                r.in_house === 'Yes' ? h('div.muted', { style: { fontSize: '11px' }, title: 'Built from the parts in its BUILD section; the store requisitions those parts' }, '🏭 made in-house') : null,
+                r.item_family ? h('div', { style: { fontSize: '12px', marginTop: '3px' } }, `🧩 ${r.item_family}`,
+                  h('div.muted', r.item_id || r.size_by ? `Size: ${[r.item_id_label, !r.item_id && r.dimensions].filter(Boolean).join(' ')}${r.size_by ? ` · ${r.size_by}` : ''}` : 'Production chooses the size'),
+                  maySize && r.qty > 0 && bom.status !== 'Completed' && !(Number(r.requested) > 0 || Number(r.on_po) > 0 || Number(r.dispatched) > 0)
+                    ? h(r.item_id || r.size_by ? 'button.btn.small' : 'button.btn.small.primary', { type: 'button', onclick: busy(async () => { if (await sizeDialog(bomId, r.id)) await bomView(root, bomId); }) }, r.item_id || r.size_by ? 'Change size' : 'Choose size') : null) : null),
               showBoq ? [h('td', { style: { maxWidth: '280px', whiteSpace: 'pre-wrap', fontSize: '12px' } }, r.spec || ''), h('td', r.dimensions || '')] : null,
               h('td.num', r.qty_text ? `${r.qty ?? ''} (${r.qty_text})` : r.qty ?? ''), h('td', r.uom || ''),
               showBoq ? [h('td', r.moc || ''), h('td', r.drawing_no || ''), h('td', r.remark || ''), h('td', r.make || '')] : null,
@@ -287,7 +292,7 @@ export async function bomView(root, bomId) {
     }) }, `📝 Requisition shortage (${toReq.length})`) : null;
     return h('details.card', { open: locked && (s.to_requisition_lines > 0 || s.late_lines > 0) },
       h('summary', { style: { cursor: 'pointer' } }, h('b', '📦 Store check '),
-        h('span.muted', `${locked ? `${s.reserved_lines} reserved` : `${s.in_stock_lines} available in free stock`} · ${s.short_lines} short · ${s.to_requisition_lines} still to requisition${s.late_lines ? ` · ${s.late_lines} late` : ''}${s.no_item_lines ? ` · ${s.no_item_lines} without store item` : ''}`)),
+        h('span.muted', `${locked ? `${s.reserved_lines} reserved` : `${s.in_stock_lines} available in free stock`} · ${s.short_lines} short · ${s.to_requisition_lines} still to requisition${s.late_lines ? ` · ${s.late_lines} late` : ''}${s.no_item_lines ? ` · ${s.no_item_lines} without store item` : ''}${s.no_size_lines ? ` · ${s.no_size_lines} wait for production to choose the size` : ''}`)),
       h('p.muted', { style: { fontSize: '12px' } }, locked
         ? 'Stock is reserved for Final BOQs in order of their required-by date. Short = still needed − reserved; “to requisition” leaves out what is already on requisitions or POs.'
         : 'Preview against FREE stock (stock not reserved for other Final BOQs). Nothing is reserved until this BOQ is Final.'),
@@ -295,7 +300,7 @@ export async function bomView(root, bomId) {
       h('div.table-wrap', h('table.data', h('thead', h('tr', ['Dept', 'Component', 'Store item', 'Still needed', 'Free stock', locked ? 'Reserved' : 'Can take', 'Short', 'On order', 'To requisition', 'Lead', 'Order by', ''].map(x => h('th' + (['Still needed', 'Free stock', 'Reserved', 'Can take', 'Short', 'On order', 'To requisition', 'Lead'].includes(x) ? '.num' : ''), x)))),
         h('tbody', open.map(r => h('tr',
           h('td.muted', { style: { fontSize: '12px' } }, r.department), h('td', [r.component, r.dimensions].filter(Boolean).join(' ')),
-          h('td', { style: { fontSize: '12px' } }, r.item_label || h('span.muted', 'not linked')),
+          h('td', { style: { fontSize: '12px' } }, r.item_label || h('span.muted', r.no_size ? `🧩 ${r.item_family}` : 'not linked')),
           h('td.num', `${n(r.still_needed)} ${r.uom || ''}`), h('td.num', n(r.free_stock)), h('td.num', n(r.reserved)),
           h('td.num', { style: { color: r.shortage > 0 ? 'var(--bad)' : '' } }, n(r.shortage) || ''), h('td.num', n(r.on_order) || ''),
           h('td.num', { style: { fontWeight: 600, color: r.to_requisition > 0 ? 'var(--warn)' : '' } }, n(r.to_requisition) || ''),
@@ -347,6 +352,37 @@ export async function bomView(root, bomId) {
   draw();
 }
 
+// The BOQ names only the item family (hinges …): production says which sizes are made, and how many of each.
+async function sizeDialog(bomId, lineId) {
+  const d = await api(`/boms/${bomId}/sizes/${lineId}`), total = Number(d.line.qty) || 0, uom = d.line.uom || '';
+  const left = h('b');
+  const inputs = [];
+  const recount = () => {
+    const s = Math.round(inputs.reduce((a, x) => a + (Number(x.q.value) || 0), 0) * 1000) / 1000;
+    left.textContent = s > total ? `${s} chosen, but the BOQ has ${total} ${uom}` : `${s} of ${total} ${uom} chosen${s < total && s > 0 ? `; ${Math.round((total - s) * 1000) / 1000} stay open` : ''}`;
+    left.style.color = s > total ? 'var(--bad)' : '';
+  };
+  const qty = (x, v) => { x.q = h('input', { type: 'number', step: 'any', min: 0, value: v || '', style: { width: '90px' }, 'aria-label': 'Quantity', oninput: recount }); inputs.push(x); return x.q; };
+  const cur = d.line.item_id, typed = d.line.size_by && !cur ? d.line.dimensions : '';
+  const rows = d.items.map(i => h('tr', h('td', h('b', i.name), i.code ? h('div.muted', { style: { fontSize: '11px' } }, i.code) : null), h('td.num', i.stock ? `${i.stock} ${i.uom || ''}` : '–'), h('td.num', i.free ? i.free : '–'),
+    h('td', qty({ item_id: i.id }, i.id === cur ? total : ''))));
+  const other = h('input', { value: typed || '', placeholder: 'e.g. 5 x 3 inch, SS 304', style: { width: '100%', minWidth: '140px' } });
+  rows.push(h('tr', h('td', { colspan: 3 }, h('div.muted', { style: { fontSize: '12px' } }, 'Another size, not in the store'), other), h('td', qty({ other: true }, typed ? total : ''))));
+  recount();
+  const save = async () => {
+    const picks = inputs.filter(x => Number(x.q.value) > 0).map(x => (x.other ? { size: other.value.trim(), qty: Number(x.q.value) } : { item_id: x.item_id, qty: Number(x.q.value) }));
+    if (picks.some(p => !p.item_id && !p.size)) throw new Error('Write the other size beside its quantity');
+    const r = await api(`/boms/${bomId}/sizes/${lineId}`, { method: 'POST', body: { picks } });
+    toast(r.open ? `Saved; ${r.open} ${uom} still open` : 'Sizes saved');
+    return true;
+  };
+  return modal(`🧩 ${d.line.component || d.line.item_family}: which size?`, h('div',
+    h('p', `The BOQ has ${total} ${uom} of the family “${d.line.item_family}”. Write the quantity beside each size to make or use.`),
+    [d.line.spec, d.line.remark].filter(Boolean).length ? h('p.muted', { style: { whiteSpace: 'pre-wrap' } }, [d.line.spec, d.line.remark].filter(Boolean).join('\n')) : null,
+    h('div.table-wrap', { style: { maxHeight: '50vh' } }, h('table.data', h('thead', h('tr', h('th', 'Size'), h('th.num', 'In store'), h('th.num', 'Free'), h('th', 'Quantity'))), h('tbody', rows))), h('p', left)),
+  [{ label: 'Cancel', value: false }, { label: 'Save the sizes', cls: 'primary', action: save }]);
+}
+
 // Printed exactly like the engineers' sheet.
 export function bomDoc(bom, rows, s) {
   const td = (c, a) => h('td', a || {}, c ?? '');
@@ -354,7 +390,7 @@ export function bomDoc(bom, rows, s) {
   const body = [];
   for (const r of rows) {
     if ((r.section || '') !== sec) { sec = r.section || ''; if (sec) body.push(h('tr', h('td', { colspan: 10, style: { fontWeight: 700, background: '#eef2f8' } }, sec))); }
-    body.push(h('tr', td(r.sr_no), td(r.component), td(h('div', { style: { whiteSpace: 'pre-wrap' } }, r.spec || '')), td(r.dimensions), td(r.qty_text || r.qty, { class: 'num' }), td(r.uom), td(r.moc), td(r.drawing_no), td(r.remark), td(r.make)));
+    body.push(h('tr', td(r.sr_no), td(r.component), td(h('div', { style: { whiteSpace: 'pre-wrap' } }, r.spec || '')), td(r.dimensions || (r.item_family && !r.item_id && !r.size_by ? 'Size by production' : r.item_family && r.item_id ? r.item_id_label : '')), td(r.qty_text || r.qty, { class: 'num' }), td(r.uom), td(r.moc), td(r.drawing_no), td(r.remark), td(r.make)));
   }
   return h('div.doc', h('div.page', { style: { fontSize: '11px' } },
     h('div', { style: { textAlign: 'center', marginBottom: '6px' } }, h('div', { style: { fontSize: '16px', fontWeight: 700 } }, s.company_name),

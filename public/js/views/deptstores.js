@@ -1,6 +1,8 @@
 // 🏬 Department Stores: material the main store transferred to each department (or job-work vendor / place), what came
 // back, what was used, and what each still holds — choose a department to see its inventory and the slips (server/deptstore.js).
-import { h, api, money, fmtDate, hashParams, setHashParam } from '../ui.js';
+import { h, api, state, money, fmtDate, hashParams, setHashParam, busy } from '../ui.js';
+import { canWrite } from '../schema.js';
+import { maySendFg, sendFgToStore } from './fgtostore.js';
 import { round2 } from '../calc.js';
 
 const n = v => (Number(v) ? round2(v) : '');
@@ -29,12 +31,13 @@ export async function deptStoresView(root) {
       const held = h('label', { style: { display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 400 } }, h('input', { type: 'checkbox', checked: onlyHeld, style: { width: 'auto' }, onchange: e => { onlyHeld = e.target.checked; load(); } }), 'Only what it still holds');
       body = [h('div.toolbar', search, held),
         rows.length ? h('div.card.flush', h('div.table-wrap', h('table.data',
-          h('thead', h('tr', ['Item', 'Category', 'UOM', 'Received from store', 'Returned', p.place === 'Production' ? 'Used in production' : null, 'Holds now', d.prices ? 'Value' : null, 'Issued to it (used)', 'Last'].filter(Boolean)
+          h('thead', h('tr', ['Item', 'Category', 'UOM', 'Received from store', 'Returned', p.place === 'Production' ? 'Used in production' : null, 'Holds now', d.prices ? 'Value' : null, 'Issued to it (used)', 'Last', p.place === 'Production' && maySendFg() ? ' ' : null].filter(Boolean)
             .map(x => h(/Received|Returned|Used|Holds|Value|Issued/.test(x) ? 'th.num' : 'th', x)))),
           h('tbody', rows.map(r => h('tr', h('td', { style: { minWidth: '220px' } }, h('a', { href: `#/view/items/${r.item_id}` }, [r.code, r.name].filter(Boolean).join(' · '))), h('td', r.category || ''), h('td', r.uom || ''),
             h('td.num', n(r.in)), h('td.num', n(r.back)), p.place === 'Production' ? h('td.num', n(r.used)) : null,
             h('td.num', h('b', { style: { color: r.balance < 0 ? 'var(--bad)' : '' } }, r.balance ? round2(r.balance) : '0')), d.prices ? h('td.num', r.value ? money(r.value) : '') : null,
-            h('td.num.muted', n(r.issued)), h('td.nowrap', fmtDate(r.last)))))))) : h('div.card', h('div.empty', onlyHeld ? `${p.place} holds nothing now. Untick “Only what it still holds” to see everything it received.` : `Nothing has gone to ${p.place} yet.`)),
+            h('td.num.muted', n(r.issued)), h('td.nowrap', fmtDate(r.last)),
+            p.place === 'Production' && maySendFg() ? h('td', r.category === 'Finished Goods' && r.balance > 0 ? h('button.btn.small', { onclick: busy(async () => { if (await sendFgToStore([r.item_id])) await load(); }) }, '📦 To store') : null) : null)))))) : h('div.card', h('div.empty', onlyHeld ? `${p.place} holds nothing now. Untick “Only what it still holds” to see everything it received.` : `Nothing has gone to ${p.place} yet.`)),
         h('p.muted', { style: { fontSize: '12px' } }, `Holds now = received (from the store or another department) − returned to the store − sent to another department / place${p.place === 'Production' ? ' − used in posted production entries' : ''}. “Issued to it” = issue slips to the department: handed over for use, not counted as held.`)];
     } else {
       body = [p.trail.length ? h('div.card.flush', h('div.table-wrap', h('table.data',
@@ -45,7 +48,8 @@ export async function deptStoresView(root) {
         : h('div.card', h('div.empty', 'No movements yet.'))];
     }
     out.replaceChildren(h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', margin: '6px 0' } },
-      h('a.btn.small.primary', { href: `#/stock-entry?type=TRANSFER&from=${encodeURIComponent(p.place)}` }, `🔀 Send from ${p.place} (to store or anywhere)`)),
+      place === 'Production' && maySendFg() ? h('button.btn.good', { onclick: busy(async () => { if (await sendFgToStore()) await load(); }) }, '📦 Transfer finished goods to store') : null,
+      !canWrite('stock_moves', state.user.role) ? null : h('a.btn.small.primary', { href: `#/stock-entry?type=TRANSFER&from=${encodeURIComponent(p.place)}` }, `🔀 Send from ${p.place} (to store or anywhere)`)),
       h('h2', { style: { margin: '6px 0' } }, `${p.department ? '🏬' : '🚚'} ${p.place}`, d.prices && p.totals.value ? h('span.muted', { style: { fontSize: '13px', fontWeight: 400, marginLeft: '8px' } }, `holds ${money(p.totals.value)}`) : null), tabs, ...body);
   }
   drawCards();

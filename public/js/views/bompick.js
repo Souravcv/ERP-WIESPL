@@ -10,11 +10,11 @@ export async function pickBomComponents(bomId, { ids = null, qtys = null, forOrd
   const [m, items0] = await Promise.all([api(`/boms/${bomId}/item-matches${ids ? `?ids=${ids.join(',')}` : ''}`), refOptions('items')]);
   let items = items0;
   if (!m.rows.length) { toast('No components with a quantity'); return null; }
-  const state = new Map(m.rows.map(r => [r.id, { on: true, qty: qtys?.[r.id] ?? r.qty, item: r.item_id || (r.confident ? r.candidates[0]?.id : null) || null }]));
+  const state = new Map(m.rows.map(r => [r.id, { on: true, qty: qtys?.[r.id] ?? r.qty, item: r.item_id || (r.confident && !r.item_family ? r.candidates[0]?.id : null) || null, fam: r.item_family || '' }]));
   const count = h('b');
   const recount = () => {
     const s = [...state.values()];
-    count.textContent = `${forOrder ? `${s.filter(x => x.on).length} of ${s.length} ticked · ` : ''}${s.filter(x => x.item).length} of ${s.length} with a store item`;
+    count.textContent = `${forOrder ? `${s.filter(x => x.on).length} of ${s.length} ticked · ` : ''}${s.filter(x => x.item).length} of ${s.length} with a store item${s.some(x => !x.item && x.fam) ? ` · ${s.filter(x => !x.item && x.fam).length} only the family, production chooses the size` : ''}`;
   };
   const itemCell = r => {
     const st = state.get(r.id);
@@ -29,7 +29,9 @@ export async function pickBomComponents(bomId, { ids = null, qtys = null, forOrd
         clearRefCache('items'); items = await refOptions('items');
         st.item = it.id; recount(); draw();
       } }, '＋ New item');
-      box.replaceChildren(h('div.bp-pick', picker, st.item ? null : add), auto, chips);
+      const fam = !forOrder && !st.item && m.families?.length ? h('label.muted', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginTop: '4px', fontSize: '12px' }, title: 'For items without a standard size, like hinges: production chooses the size later' }, 'or only the family',
+        h('select', { style: { width: 'auto', maxWidth: '220px' }, onchange: e => { st.fam = e.target.value; recount(); } }, h('option', { value: '' }, '—'), m.families.map(f => h('option', { value: f, selected: f === st.fam }, f)))) : null;
+      box.replaceChildren(h('div.bp-pick', picker, st.item ? null : add), auto, chips, fam);
     };
     draw();
     return box;
@@ -53,8 +55,9 @@ export async function pickBomComponents(bomId, { ids = null, qtys = null, forOrd
   [{ label: 'Cancel', value: false }, { label: forOrder ? 'Add the ticked materials' : 'Save the links', cls: 'primary', value: true }], { wide: true });
   if (!ok) return null;
   const links = Object.fromEntries(m.rows.filter(r => (state.get(r.id).item || null) !== (r.item_id || null)).map(r => [r.id, state.get(r.id).item || null]));
-  if (Object.keys(links).length) {
-    try { const r = await api(`/boms/${bomId}/link-items`, { method: 'POST', body: { links } }); toast(`${r.linked} component(s) linked to store items`); }
+  const families = forOrder ? {} : Object.fromEntries(m.rows.filter(r => !state.get(r.id).item && state.get(r.id).fam !== (r.item_family || '')).map(r => [r.id, state.get(r.id).fam || null]));
+  if (Object.keys(links).length || Object.keys(families).length) {
+    try { const r = await api(`/boms/${bomId}/link-items`, { method: 'POST', body: { links, ...(Object.keys(families).length ? { families } : {}) } }); toast([Object.keys(links).length && `${r.linked} component(s) linked to store items`, Object.keys(families).length && `${Object.keys(families).length} with only the family`].filter(Boolean).join(' · ')); }
     catch (e) { if (!forOrder) throw e; toast(`The links were not saved on the BOQ (${e.message}); they are used on this document`, true); }
   }
   return m.rows.filter(r => !forOrder || state.get(r.id).on).map(r => ({ id: r.id, item_id: state.get(r.id).item || null, qty: state.get(r.id).qty }));

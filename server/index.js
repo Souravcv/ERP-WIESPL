@@ -78,7 +78,8 @@ import { ENTITIES, canWrite, canView, canDelete, hasFunction, STOCK_SQL, WORKER_
 import * as roles from './roles.js';
 import { planFile, planReady, isCad, preparePlan, prepareMissingPlans } from './plans.js';
 import { fyOf } from '../public/js/calc.js';
-import { fillFamilies, setFamily } from './families.js';
+import { fillFamilies, setFamily, hingeFamily, familyList } from './families.js';
+import * as reqTrack from './reqtrack.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -117,6 +118,7 @@ if (!db.prepare("SELECT 1 FROM settings WHERE key = 'company_email_v1'").get()) 
 }
 stock.repairPoReceipts();
 fillFamilies();
+hingeFamily();
 sf.backfillLeadTimes();
 purgeExpiredSessions();
 notify.purgeOld();
@@ -567,6 +569,10 @@ api.get('/purchase_orders/last-terms', wrap(req => {
   }
   return out;
 }));
+// what happened to every requisition (server/reqtrack.js)
+api.get('/req-track', wrap(req => reqTrack.track(req.user)));
+api.get('/req-track/:id', wrap(req => reqTrack.trackOne(req.params.id, req.user)));
+api.post('/req-track/:id/settle', wrap(req => reqTrack.settle(req.params.id, req.body, req.user)));
 api.post('/requisitions/:id/submit', need('requisitions'), wrap(req => wf.submitForApproval('Requisition', req.params.id, req.user)));
 api.post('/requisitions/:id/convert', need('purchase_orders'), wrap(req => wf.requisitionToPO(req.params.id, req.body, req.user)));
 
@@ -763,9 +769,13 @@ api.post('/boqs/:id/reimport', need('boqs'), wrap(req => dispatch.reimportBoq(re
 // BOQ components ↔ store items: what each looks like in the store, and linking them (design, purchase, store)
 const mayLinkItems = user => ['boms', 'purchase_orders', 'requisitions'].some(e => canWrite(e, user.role));
 api.get('/boms/:id/item-matches', wrap(req => { if (!canView('boms', req.user.role)) throw new HttpError(403, 'No access to BOQs'); return flow.itemMatches(req.params.id, req.query.ids ? String(req.query.ids).split(',').map(Number) : null); }));
-api.post('/boms/:id/link-items', wrap(req => { if (!mayLinkItems(req.user)) throw new HttpError(403, 'You cannot link BOQ components to store items'); return flow.linkItems(req.params.id, req.body?.links, req.user); }));
+api.post('/boms/:id/link-items', wrap(req => { if (!mayLinkItems(req.user)) throw new HttpError(403, 'You cannot link BOQ components to store items'); if (req.body?.families && Object.keys(req.body.families).length) { if (!canWrite('boms', req.user.role)) throw new HttpError(403, 'You cannot change the components of this BOQ'); bomEditable(req.params.id, req.user); } return flow.linkItems(req.params.id, req.body?.links, req.user, req.body?.families); }));
+// components with only an item family: production chooses the size
+api.get('/boms/:id/sizes/:line', wrap(req => { if (!canView('boms', req.user.role)) throw new HttpError(403, 'No access to BOQs'); return flow.sizesOf(req.params.id, req.params.line, req.user); }));
+api.post('/boms/:id/sizes/:line', wrap(req => { if (!canView('boms', req.user.role)) throw new HttpError(403, 'No access to BOQs'); return flow.chooseSizes(req.params.id, req.params.line, req.body, req.user); }));
 // all BOQs and work orders at once: lines grouped by what they say, one store item per group
 api.get('/item-links', wrap(req => { if (!canView('boms', req.user.role) && !canView('boqs', req.user.role)) throw new HttpError(403, 'No access to BOQs or work orders'); return itemLinks.groups({ doc: req.query.doc || null }); }));
+api.get('/item-family-names', wrap(req => { if (!canView('boms', req.user.role) && !canView('items', req.user.role)) throw new HttpError(403, 'No access'); return familyList(); }));
 api.post('/item-families', need('items'), wrap(req => setFamily(req.body, req.user)));
 api.post('/item-links', wrap(req => { if (!mayLinkItems(req.user) && !canWrite('boqs', req.user.role)) throw new HttpError(403, 'You cannot link BOQ lines to store items'); return itemLinks.link(req.body?.links, req.user); }));
 api.post('/boms/:id/copy-from', need('boms'), wrap(req => { bomEditable(req.params.id, req.user); return flow.copyFromBom(req.params.id, req.body, req.user); }));
@@ -1026,6 +1036,8 @@ api.post('/my-visits/start', wrap(req => plan.startReport(req.body, req.user)));
 const REPORT_EDIT = ['date', 'time_in', 'hospital', 'call_type', 'complaint_from', 'contact_name', 'mobile', 'email', 'ot_no', 'ahu_capacity', 'ac_tr', 'odu_count', 'plc_sr', 'gsm_sr', 'problem', 'work_done', 'end_date', 'end_time', 'checklist', 'vfd_hz', 'hepa_pa', 'positive_pa',
   'ambient_c', 'readings', 'reading_start', 'reading_every', 'dampers', 'tests_done', 'particle_count', 'particle_result', 'result', 'next_action', 'revisit_date', 'material_used', 'balance', 'instrument'];
 const ownOpen = req => { const r = plan.ownReport(req.params.id, req.user, true); if (r.status === 'Completed') throw new HttpError(409, 'This service report is signed: it cannot change'); return r; };
+// what is printed at the top of a service report: a technician has no access to the settings
+api.get('/my-visits/letterhead', wrap(() => { const s = getSettings(); return Object.fromEntries(['company_name', 'company_short', 'reg_address', 'works_address', 'phone', 'email', 'website', 'cin'].map(k => [k, s[k] || ''])); }));
 api.get('/my-visits/report/:id', wrap(req => { const r = plan.ownReport(req.params.id, req.user); return { ...r, ots: r.amc_id ? getRow('amc_contracts', r.amc_id).ot_systems || [] : [], last: plan.lastBalance(r) }; }));
 api.put('/my-visits/report/:id', wrap(req => { ownOpen(req); return updateRow('service_reports', req.params.id, Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => REPORT_EDIT.includes(k))), req.user); }));
 api.post('/my-visits/report/:id/complete', wrap(req => svc.completeReport(req.params.id, req.body, req.user)));

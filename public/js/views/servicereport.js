@@ -40,20 +40,21 @@ function css() {
   if (document.getElementById('srv-css')) return;
   document.head.append(h('style', { id: 'srv-css' }, `
 .srv { max-width: 900px; margin: 0 auto; padding-bottom: 90px; }
-.srv-nav { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0 10px; position: sticky; top: 0; z-index: 5; background: var(--bg, #f6f7f9); }
+.srv-nav { display: flex; gap: 6px; overflow-x: auto; padding: 8px 0; position: sticky; top: var(--srv-top, 54px); z-index: 4; background: var(--bg, #f6f7f9); scrollbar-width: none; }
+.srv-nav::-webkit-scrollbar { display: none; }
 .srv-nav a { white-space: nowrap; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--card, #fff); font-size: 13px; text-decoration: none; color: inherit; }
-.srv-nav a.done { border-color: #16a34a; color: #166534; background: #f0fdf4; }
-.srv-sec { background: var(--card, #fff); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 0 0 12px; scroll-margin-top: 54px; }
+.srv-nav a.done { border-color: var(--good); color: var(--good); background: var(--good-bg); }
+.srv-sec { background: var(--card, #fff); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 0 0 12px; scroll-margin-top: calc(var(--srv-top, 54px) + 54px); }
 .srv-sec > h2 { font-size: 17px; margin: 0 0 10px; display: flex; gap: 8px; align-items: center; }
 .srv-sec > h2 .n { display: inline-flex; width: 26px; height: 26px; border-radius: 50%; background: var(--primary, #2563eb); color: #fff; font-size: 14px; align-items: center; justify-content: center; flex: none; }
-.srv-sec > h2 .ok { margin-left: auto; font-size: 12px; font-weight: 600; color: #166534; }
+.srv-sec > h2 .ok { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--good); }
 .srv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px 10px; }
 .srv-grid.wide { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .srv label { display: block; font-size: 13px; font-weight: 600; }
 .srv label input, .srv label select, .srv label textarea { width: 100%; margin-top: 3px; font-size: 16px; }
 .srv .unit { color: var(--muted, #64748b); font-weight: 400; }
 .srv-seg { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
-.srv-seg button { min-height: 40px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card, #fff); font-size: 14px; cursor: pointer; }
+.srv-seg button { min-height: 40px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card, #fff); color: var(--text); font-size: 14px; cursor: pointer; }
 .srv-seg button.on { background: var(--primary, #2563eb); color: #fff; border-color: var(--primary, #2563eb); }
 .srv-seg button.on.no { background: #dc2626; border-color: #dc2626; }
 .srv-seg button.on.na { background: #64748b; border-color: #64748b; }
@@ -66,17 +67,17 @@ function css() {
 .srv-pager { display: flex; align-items: center; gap: 8px; justify-content: space-between; margin-bottom: 8px; }
 .srv-pager b { font-size: 16px; }
 .srv-times { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
-.srv-times button { min-width: 64px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--card, #fff); cursor: pointer; font-size: 13px; }
+.srv-times button { min-width: 64px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--card, #fff); color: var(--text); cursor: pointer; font-size: 13px; }
 .srv-times button.cur { outline: 2px solid var(--primary, #2563eb); }
-.srv-times button.full { background: #f0fdf4; border-color: #16a34a; }
+.srv-times button.full { background: var(--good-bg); border-color: var(--good); }
 .bal input { font-size: 16px; } .bal-read { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 8px 0 4px; } .srv .bal-read label { font-size: 11px; font-weight: 400; }
 @media (max-width: 600px) { .bal-read { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .srv-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: 8px; justify-content: center; align-items: center; padding: 10px 12px; background: var(--card, #fff); border-top: 1px solid var(--border); box-shadow: 0 -2px 10px rgba(0,0,0,.06); }
 .srv-bar .btn { min-height: 42px; }
 .srv-bar .st { font-size: 12px; color: var(--muted, #64748b); }
 body:has(.srv-bar) .ai-fab { bottom: 96px !important; }
-@media (max-width: 600px) { body:has(.srv-bar) .ai-fab { bottom: 128px !important; } }
-@media (max-width: 600px) { .srv { padding-bottom: 120px; } .srv-bar { flex-wrap: wrap; gap: 6px; padding: 6px 8px 8px; } .srv-bar .st { width: 100%; text-align: center; } .srv-bar .btn { flex: 1 1 auto; padding: 6px 10px; font-size: 14px; } .srv-sec { padding: 12px 10px; } .srv-grid { grid-template-columns: repeat(2, 1fr); } .srv-grid.wide { grid-template-columns: 1fr; } .srv-check { flex-direction: column; align-items: stretch; } }
+@media (max-width: 600px) { body:has(.srv-bar) .ai-fab { display: none; } .srv-bar .long { display: none; } }
+@media (max-width: 600px) { .srv { padding-bottom: 110px; } .srv-bar { flex-wrap: wrap; gap: 6px; padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px)); } .srv-bar .st { width: 100%; text-align: center; } .srv-bar .btn { flex: 1 1 0; min-width: 0; padding: 6px 4px; font-size: 14px; white-space: nowrap; justify-content: center; } .srv-sec { padding: 12px 10px; } .srv-grid { grid-template-columns: repeat(2, 1fr); } .srv-grid.wide { grid-template-columns: 1fr; } .srv-check { flex-direction: column; align-items: stretch; } }
 `));
 }
 
@@ -293,8 +294,10 @@ export async function serviceReportView(root, idArg) {
       await save({ quiet: true });
       const { completeServiceDialog } = await import('./form.js');
       if (await completeServiceDialog(await api(reportApi(r.id)))) { await serviceReportView(root, r.id); await sendReportDialog(await api(reportApi(r.id))); }
-    }) }, '✍️ Complete – client signs') : null,
+    }) }, '✍️ ', h('span.long', 'Complete – '), 'Client signs') : null,
     !isNew && r.id ? h(done ? 'button.btn.good' : 'button.btn', { type: 'button', onclick: busy(async () => { if (writable && dirty) await save({ quiet: true }); await sendReportDialog(await api(reportApi(r.id))); }) }, done ? '📤 Send PDF to client' : '📄 PDF') : null);
+  // the section bar stands under the top bar, whatever its height
+  out.style.setProperty('--srv-top', `${document.querySelector('.topbar')?.offsetHeight || 0}px`);
   out.replaceChildren(nav, ...sections.map(s => s.el), bar);
   root.replaceChildren(h('div.page-head', h('h1', `📋 ${r.report_no || 'New service report'}`, r.hospital ? h('span.muted', { style: { fontSize: '15px', fontWeight: 400, marginLeft: '8px' } }, r.hospital) : null),
     h('div.actions', own ? h('a.btn', { href: '#/my-visits' }, '‹ My visits') : r.ticket_id ? h('a.btn', { href: `#/view/service_tickets/${r.ticket_id}` }, '‹ Complaint') : h('a.btn', { href: '#/list/service_reports' }, '‹ Service reports'),

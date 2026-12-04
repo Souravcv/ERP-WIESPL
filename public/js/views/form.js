@@ -972,6 +972,10 @@ function actionsFor(entity, row, reload, ctx = {}) {
         }
         toast('Posted: finished goods in stock'); reload();
       }) }, '✔ Post (finished goods into stock)'));
+      if (row.status === 'Posted' && (can('stock_moves') || hasFunction(state.user.role, 'production_post'))) A.push(h('button.btn.good', { title: 'Production holds these finished goods: send them to the main store', onclick: go(async () => {
+        const { sendFgToStore } = await import('./fgtostore.js');
+        await sendFgToStore((row.fg_lines || []).map(l => l.item_id).filter(Boolean).concat(row.fg_item_id || []));
+      }) }, '📦 Transfer to store'));
       if (row.status === 'Posted') A.push(h('a.btn', { href: `#/print/stockdoc/PRODUCED?doc=${encodeURIComponent(row.entry_no)}`, target: '_blank' }, '🖨 Production note'));
       A.push(h('a.btn', { href: '#/production' }, '🏭 Daily output & production stock'));
       break;
@@ -1471,6 +1475,11 @@ export async function recordView(root, entity, id) {
     });
     sections().catch(() => {});
   }
+  if (entity === 'bom_items' && writable && inputs.item_family) {
+    const dl = h('datalist', { id: 'item-family-names' }), inp = inputs.item_family.el;
+    inp.setAttribute('list', 'item-family-names'); inp.autocomplete = 'off'; inp.placeholder = 'e.g. Hinges'; inp.after(dl);
+    api('/item-family-names').then(all => dl.replaceChildren(...all.map(f => h('option', { value: f.name }, `${f.items} item(s)`)))).catch(() => {});
+  }
   if (entity === 'employees' && writable && inputs.login) {
     // Pick the person's existing CRM user: their details come along and no new login is needed.
     const inp = inputs.login.el, roleField = inputs.login_role?.el.closest('label');
@@ -1638,6 +1647,7 @@ export async function recordView(root, entity, id) {
         !isNew && mayDelete(entity, r) ? h('button.btn.danger', { onclick: busy(remove) }, '🗑 Delete') : null)),
     keep.el,
     !isNew && entity === 'approvals' && APPROVAL_DOCS[r.doc_type] ? approvalDoc(r, () => recordView(root, entity, id)) : null,
+    !isNew && entity === 'requisitions' ? (() => { const slot = h('div'); import('./reqtrack.js').then(m => slot.replaceWith(m.reqCard(r.id, () => recordView(root, entity, id)))).catch(fail); return slot; })() : null,
     !isNew && entity === 'purchase_orders' ? approvalStrip('Purchase Order', r) : null,
     !isNew && entity === 'purchase_orders' && r.requisition_id ? requisitionCard(r.requisition_id) : null,
     !isNew && entity === 'purchase_orders' ? commercialPanel(r, () => recordView(root, entity, id)) : null,
@@ -1711,6 +1721,7 @@ function approvalDoc(ap, reload) {
       if (doc.requisition_id) extra.push(requisitionCard(doc.requisition_id));
       extra.push(commercialPanel(doc, reload));
     }
+    if (entity === 'requisitions') { const slot = h('div'); extra.push(slot); import('./reqtrack.js').then(m => slot.replaceWith(m.reqCard(doc.id, reload, false))).catch(() => slot.remove()); }
     if (entity === 'invoices' && doc.ticket_id) { const slot = h('div'); extra.push(slot); import('./serviceticket.js').then(m => slot.replaceWith(m.billApproval(doc.id, doc.ticket_id))); }
     box.after(...extra.filter(Boolean), attachments(entity, doc.id, false));
   }).catch(e => box.replaceChildren(h('p', ap.title || ''), h('p.muted', `(The ${ap.doc_type} itself is not open to your role: ${e.message})`)));

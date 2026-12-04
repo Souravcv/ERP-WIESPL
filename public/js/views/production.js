@@ -1,10 +1,11 @@
 // Production: the orders board (released against drawing + BOM + material), the monthly plan vs actual per week, the
 // daily review of the supervisors' reports, the delay analysis; and the finished goods made per day and the
 // production stock (raw material received from the store on MTNs, less what was returned and what the entries used).
-import { h, api, fmtDate, today, state, badge, fail, toast } from '../ui.js';
+import { h, api, fmtDate, today, state, badge, fail, toast, busy } from '../ui.js';
 import { canWrite, canView } from '../schema.js';
 import { inr } from '../calc.js';
 import { newRecord } from './list.js';
+import { maySendFg, sendFgToStore } from './fgtostore.js';
 
 const TABS = [['orders', '🧾 Orders', 'production_orders'], ['plan', '🗓️ Plan vs actual', 'production_orders'], ['day', '📋 Daily review', 'production_orders'], ['delays', '⏱ Delay analysis', 'production_orders'],
   ['quality', '🔍 Quality', 'qc_inspections'], ['daily', '📅 Finished goods output', 'production_entries'], ['stock', '📦 Production stock', 'production_entries']];
@@ -260,17 +261,20 @@ async function daily(box) {
           h('tbody', d.rows.map(r => h('tr', h('td.nowrap', fmtDate(r.date)), h('td', `${r.code || ''} ${r.name || ''}`), h('td.num', `${inr(r.qty, 0)} ${r.uom || ''}`), h('td.num', r.entries), h('td.num', `₹ ${inr(r.value, 0)}`))))))));
   };
   from.onchange = load; to.onchange = load;
-  box.replaceChildren(h('div.toolbar', h('span.muted', 'From'), from, h('span.muted', 'to'), to, h('a.btn', { href: '#/list/production_entries' }, '📋 All entries'), h('button.btn', { onclick: () => window.print() }, '🖨 Print')), out);
+  box.replaceChildren(h('div.toolbar', h('span.muted', 'From'), from, h('span.muted', 'to'), to, maySendFg() ? h('button.btn.good', { onclick: busy(() => sendFgToStore()) }, '📦 Transfer to store') : null, h('a.btn', { href: '#/list/production_entries' }, '📋 All entries'), h('button.btn', { onclick: () => window.print() }, '🖨 Print')), out);
   await load();
 }
 
 async function stock(box) {
   const rows = await api('/production/stock');
   const value = rows.reduce((s, r) => s + Math.max(0, r.balance) * (r.rate || 0), 0);
+  const send = ids => busy(async () => { if (await sendFgToStore(ids)) await stock(box); });
   box.replaceChildren(
-    h('p.muted', 'Raw material in production = received from the store on Material Transfer Notes (to “Production”) − returned to the store − used in posted production entries. Ask the store for more with a material request.'),
+    maySendFg() ? h('div.toolbar', h('button.btn.good', { onclick: send() }, '📦 Transfer finished goods to store')) : null,
+    h('p.muted', 'Raw material in production = received from the store on Material Transfer Notes (to “Production”) − returned to the store − used in posted production entries. Finished goods stay here until they are transferred to the store. Ask the store for more with a material request.'),
     h('div.kpis', kpi('Items in production', rows.filter(r => r.balance > 0).length), kpi('Value', `₹ ${inr(value, 0)}`, 'at item price'), kpi('Short / negative', rows.filter(r => r.balance < 0).length, 'used more than received')),
-    h('div.card.flush', h('div.table-wrap', h('table.data', h('thead', h('tr', ['Item', 'Received (MTN)', 'Returned', 'Used', 'In production', 'Value'].map(x => h('th', x)))),
+    h('div.card.flush', h('div.table-wrap', h('table.data', h('thead', h('tr', ['Item', 'Received (MTN)', 'Returned', 'Used', 'In production', 'Value', ' '].map(x => h('th', x)))),
       h('tbody', rows.map(r => h('tr', h('td', `${r.code || ''} ${r.name}`), h('td.num', inr(r.received, 2)), h('td.num', r.returned ? inr(r.returned, 2) : ''), h('td.num', r.used ? inr(r.used, 2) : ''),
-        h('td.num', { style: { fontWeight: 600, color: r.balance < 0 ? 'var(--bad)' : '' } }, `${inr(r.balance, 2)} ${r.uom || ''}`), h('td.num', `₹ ${inr(Math.max(0, r.balance) * (r.rate || 0), 0)}`))))))));
+        h('td.num', { style: { fontWeight: 600, color: r.balance < 0 ? 'var(--bad)' : '' } }, `${inr(r.balance, 2)} ${r.uom || ''}`), h('td.num', `₹ ${inr(Math.max(0, r.balance) * (r.rate || 0), 0)}`),
+        h('td', maySendFg() && r.category === 'Finished Goods' && r.balance > 0 ? h('button.btn.small', { onclick: send([r.item_id]) }, '📦 To store') : null))))))));
 }

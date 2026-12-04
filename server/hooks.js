@@ -3,7 +3,7 @@ import { taskSaved as journeyTaskSaved } from './journey.js';
 import { checkBillHead } from './projectcost.js';
 import { checkChallan } from './accountsgate.js';
 import { afterFollowup } from './pofollow.js';
-import { familyOf } from './families.js';
+import { familyOf, familyNamed } from './families.js';
 import { db, nextSeq, getSettings } from './db.js';
 import { quoteTotals, linesTotals, gstTotals, poTotals } from '../public/js/calc.js';
 import { GST_STATE_CODES, MOVE_TYPES, TDS_SECTIONS, ENTITIES } from '../public/js/schema.js';
@@ -380,6 +380,13 @@ export function beforeSave(name, row, existing, user) {
     case 'bom_items':
       // "22+22" in the Qty column counts as 44.
       if ('qty_text' in row && row.qty == null && (existing?.qty == null || 'qty' in row)) row.qty = qtyFromText(row.qty_text);
+      // only the family is given: spelt as in the store; another family starts without a size
+      if (String(row.item_family || '').trim()) {
+        const f = familyNamed(row.item_family);
+        if (!f) throw new HttpError(400, `The store has no item family “${row.item_family}”. Choose one from the list, or add it in Store → Item Families.`);
+        row.item_family = f;
+        if (existing && !('size_by' in row) && f !== existing.item_family) row.size_by = null;
+      }
       break;
     case 'challans': {
       markToCheck(row, existing); // a challan just posted waits for its material check

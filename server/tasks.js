@@ -5,7 +5,7 @@ import { listRows } from './crud.js';
 import { taskGroups } from './worktasks.js';
 import { canWrite, canView, hasFunction } from '../public/js/schema.js';
 import { canApprove } from './workflows.js';
-import { reviewsOf, storeOverview } from './boqflow.js';
+import { reviewsOf, storeOverview, sizesWaiting } from './boqflow.js';
 import { myJourneyItems } from './journey.js';
 import { myFollowItems } from './pofollow.js';
 import { myIqcItems } from './iqc.js';
@@ -118,6 +118,9 @@ export function myTasks(user) {
 
   // Purchase: POs to chase today (follow-up due, overdue, due in 3 days, no date from the vendor)
   try { group('pofollow', '📞', 'POs to follow up with the vendor', myFollowItems(user)); } catch (e) { console.error('PO follow-ups', e.message); }
+
+  // BOQ components with only an item family: production chooses the size
+  if (hasFunction(role, 'production_release')) group('sizes', '🧩', 'Sizes to choose on BOQs', sizesWaiting().map(b => ({ title: `${b.bom_no}: ${b.n} component${b.n === 1 ? '' : 's'} without a size`, sub: [b.client, b.what].filter(Boolean).join(' · '), link: `#/bom/${b.id}`, due: b.required_by })));
 
   // Approvals this person may give
   const aps = db.prepare("SELECT id, doc_type, doc_ref, stage, title, requested_by, requested_at, also_by, approver_role FROM approvals WHERE status = 'Pending' ORDER BY id").all()

@@ -154,8 +154,8 @@ export function productionStock() {
   for (const m of db.prepare("SELECT item_id, SUM(qty) q FROM stock_moves WHERE type = 'RETURN' AND lower(COALESCE(issued_to, '')) LIKE 'production%' GROUP BY item_id").all()) add(m.item_id, 'returned', m.q);
   for (const m of db.prepare(`SELECT CAST(json_extract(j.value, '$.item_id') AS INTEGER) item_id, SUM(CAST(json_extract(j.value, '$.qty') AS REAL)) q
       FROM production_entries p, json_each(p.lines) j WHERE p.status = 'Posted' AND json_extract(j.value, '$.item_id') IS NOT NULL GROUP BY 1`).all()) add(m.item_id, 'used', m.q);
-  const it = db.prepare('SELECT code, name, uom, rate FROM items WHERE id = ?');
-  return [...rows.values()].map(r => { const x = it.get(r.item_id) || {}; return { ...r, code: x.code, name: x.name, uom: x.uom, rate: x.rate || 0, balance: r3(r.received - r.returned - r.used) }; })
+  const it = db.prepare('SELECT code, name, uom, rate, category FROM items WHERE id = ?');
+  return [...rows.values()].map(r => { const x = it.get(r.item_id) || {}; return { ...r, code: x.code, name: x.name, uom: x.uom, category: x.category, rate: x.rate || 0, balance: r3(r.received - r.returned - r.used) }; })
     .filter(r => r.name).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
 export const productionBalance = itemId => productionStock().find(r => r.item_id === Number(itemId))?.balance || 0;

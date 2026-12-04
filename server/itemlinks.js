@@ -21,7 +21,7 @@ function allLines({ onlyUnlinked = false } = {}) {
     if (r.bom_id !== bomId) { comp = ''; bomId = r.bom_id; }
     if (r.component) comp = r.component;
     if (!(Number(r.qty) > 0) || /cancel/i.test(r.bom_status || '')) continue;
-    if (onlyUnlinked && r.item_id) continue;
+    if (onlyUnlinked && (r.item_id || r.item_family)) continue; // only the family is given: production chooses the size on the BOQ
     const name = r.component || comp;
     out.push({ t: 'b', id: r.id, doc_id: r.bom_id, doc: `${r.bom_no}${r.client ? ' · ' + r.client : ''}`, name, detail: r.dimensions || '',
       spec: [r.dimensions, r.spec, r.make].filter(Boolean).join(' '), uom: r.uom, qty: Number(r.qty), item_id: r.item_id });

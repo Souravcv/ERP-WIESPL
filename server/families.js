@@ -12,6 +12,7 @@ const RULES = [
   ['Packing material', /^packing/],
   ['C sections & C channels', /^glass support.*c section/],
   ['Cable trays, ties & casing', /cable tray|coupler plate|cover pre/],
+  ['Hinges', /\bhinges?\b(?!.*screw)/],
   ['Door hardware', /^control panel.*hinge|^door (hinges|frame screw)|magneti.* lock|door lock/],
   ['Doors', /^aluminium construction/],
   ['Puf panels', /^smart p.. panel/],
@@ -121,6 +122,26 @@ export function fillFamilies() {
     db.prepare("INSERT INTO settings (key, value) VALUES ('item_families_v1', '\"1\"')").run();
     return rows.length;
   });
+}
+
+// Once (4 Dec 2026): hinges are a family of their own, so a BOQ can ask for "Hinges" and production chooses the size.
+export function hingeFamily() {
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'item_family_hinges_v1'").get()) return 0;
+  return tx(() => {
+    const rows = db.prepare("SELECT id, name, category FROM items WHERE name LIKE '%hinge%' AND family IN ('Door hardware', 'AHU units & parts')").all().filter(r => familyOf(r.name, r.category) === 'Hinges');
+    for (const r of rows) db.prepare("UPDATE items SET family = 'Hinges' WHERE id = ?").run(r.id);
+    if (rows.length) audit('System', 'items', null, 'family', `${rows.length} item(s) → Hinges`);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('item_family_hinges_v1', '\"1\"')").run();
+    return rows.length;
+  });
+}
+export const familyList = () => db.prepare("SELECT family name, COUNT(*) items FROM items WHERE COALESCE(family, '') <> '' GROUP BY family COLLATE NOCASE ORDER BY family COLLATE NOCASE").all();
+// The family as the store spells it ("hinge" → "Hinges"); null when the store has no such family.
+export function familyNamed(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!t) return null;
+  const all = familyList();
+  return (all.find(f => f.name.toLowerCase() === t) || all.find(f => f.name.toLowerCase().replace(/s$/, '') === t.replace(/s$/, '')))?.name || null;
 }
 
 // The chosen items go into one family: used to move items, and to rename or join whole families.

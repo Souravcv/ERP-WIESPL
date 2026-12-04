@@ -131,6 +131,7 @@ async function crmDashboard(root, views) {
       has(k.open_tickets) ? kpi('Open service tickets', k.open_tickets, null, '#/list/service_tickets') : null,
       has(d.stock_value) ? kpi('Stock value', money(d.stock_value).replace('.00', ''), `${d.low_stock.length} items below minimum`, '#/stock-summary') : null,
       has(d.pending_po) ? kpi('Purchase pipeline', d.pending_po, has(d.pending_req) ? `POs waiting for approval · ${d.pending_req} requisitions` : 'POs waiting for approval', '#/list/approvals?status=Pending') : null,
+      has(d.pending_req) ? kpi('Requisitions waiting', d.pending_req, 'see what happened to each one', '#/req-track') : null,
     ),
     h('div.grid.cols-2',
       h('div.card', h('h2', 'Enquiries per month'), monthly(d.monthly, d.fy)),

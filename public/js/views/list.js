@@ -222,6 +222,7 @@ export async function listView(root, entity) {
     h('div.page-head', h('h1', `${ent.icon} ${ent.label}`), h('div.actions',
       h('button.btn', { onclick: () => download(`/api/export/${entity}?${query()}`) }, '⬇ Export Excel'),
       delBtn,
+      entity === 'requisitions' ? h('a.btn', { href: '#/req-track' }, '🔎 What happened to each') : null,
       entity === 'enquiries' ? h('button.btn', { onclick: busy(shareForm) }, '🔗 Client enquiry form') : null,
       entity === 'products' && canWrite(entity, state.user.role) ? h('button.btn', { onclick: busy(importEstimate) }, '📥 Import estimate Excel') : null,
       entity === 'material_lists' && canWrite(entity, state.user.role) ? h('button.btn', { onclick: busy(() => import('./mlimport.js').then(m => m.importMaterialLists())) }, '📥 From bill of material Excel') : null,

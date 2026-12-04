@@ -28,10 +28,22 @@ export const page = (...c) => h('div.page', ...c);
 
 function bar(title) {
   return h('div.print-bar', h('b', title), h('span', { style: { flex: 1 } }),
-    h('span', { style: { fontSize: '12px', opacity: 0.8 } }, 'Use "Save as PDF" in the print dialog to create a PDF'),
+    h('span.print-hint', { style: { fontSize: '12px', opacity: 0.8 } }, 'Use "Save as PDF" in the print dialog to create a PDF'),
+    h('button.btn.small.print-zoom', { title: 'Whole page or full size', onclick: () => { document.getElementById('print-root').classList.toggle('full'); fitPhone(); } }, '🔍 Size'),
     h('button.btn.small', { onclick: () => window.print() }, '🖨 Print / Save PDF'),
     h('button.btn.small', { onclick: () => (navDepth() > 0 ? history.back() : window.close()) }, 'Close'));
 }
+
+// On a phone the A4 page is shown as a whole, made smaller to fit the width ("Size" shows it at full size). Only on the
+// screen: the printed page is not touched (app.css, @media screen).
+function fitPhone() {
+  const root = document.getElementById('print-root'), d = root.querySelector('.doc');
+  if (!d) return;
+  const wide = d.querySelector('.page.landscape, .page.gantt') ? 1123 : 794;
+  root.style.setProperty('--sheet', `${wide}px`);
+  root.style.setProperty('--fit', root.classList.contains('full') ? 1 : Math.min(1, root.clientWidth / wide).toFixed(3));
+}
+window.addEventListener('resize', fitPhone);
 
 // ---------------------------------------------------------------- quotation
 // Rooms printed side by side: at most 8 on a landscape A4 page (18 OTs → 8 + 8 + 2).
@@ -626,7 +638,8 @@ function stockSlipNoPrice(type, docNo, moves, s, lotsOf = {}) {
 export async function printView(root, kind, id) {
   root.classList.remove('hidden');
   root.replaceChildren(h('div.empty', 'Preparing document…'));
-  const s = await api('/settings');
+  // who may not open the settings (a technician) gets only the letterhead
+  const s = await api('/settings').catch(async () => ({ ...state.settings, ...await api('/my-visits/letterhead') }));
   state.settings = s;
   await loadSigns();
   let doc, title;
@@ -671,14 +684,12 @@ export async function printView(root, kind, id) {
     const w = await api(`/service_work_orders/${id}`);
     title = w.swo_no; doc = swoDoc(w, s);
   } else if (kind === 'servicereport') {
-    const [r, files] = await Promise.all([api(`/service_reports/${id}`), api(`/attachments/service_reports/${id}`).catch(() => [])]);
+    const { reportApi, reportPhotos, photoUrl } = await import('./servicereport.js');
+    const [r, pics] = await Promise.all([api(reportApi(id)), reportPhotos(id)]);
     title = `${r.report_no} ${r.hospital || ''}`; doc = serviceReportDoc(r, s);
-    const ORDER = { Before: 0, After: 1 }; // before-work photos first, then after, then the others
-    const pics = files.filter(a => /^image\//.test(a.mime || '') || /\.(jpe?g|png|webp|gif)$/i.test(a.filename))
-      .sort((x, y) => (ORDER[x.note] ?? 2) - (ORDER[y.note] ?? 2) || x.id - y.id);
     if (pics.length) doc.append(page(companyHead(s, 'PHOTOS'), grid([['Report No', r.report_no], ['Hospital', r.hospital], ['OT', r.ot_no], ['Date', fmtDate(r.date)]]),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '8px' } }, pics.map(p => h('figure', { style: { margin: 0, breakInside: 'avoid' } },
-        h('img', { src: `/api/files/${p.id}?inline=1`, style: { width: '100%', maxHeight: '300px', objectFit: 'contain', border: '1px solid #999' } }),
+        h('img', { src: photoUrl(p.id, id), style: { width: '100%', maxHeight: '300px', objectFit: 'contain', border: '1px solid #999' } }),
         h('figcaption', { style: { fontSize: '11px', textAlign: 'center' } }, [p.note === 'Before' ? 'Before work' : p.note === 'After' ? 'After work' : p.note, p.at ? fmtDate(String(p.at).slice(0, 10)) : ''].filter(Boolean).join(' · ')))))));
   } else if (kind === 'meeting') {
     const m = await api(`/meetings/${id}`);
@@ -731,7 +742,9 @@ export async function printView(root, kind, id) {
     ({ doc, title } = await prodDoc(kind, id, s));
   } else throw new Error('Unknown document');
   document.title = title;
+  root.classList.remove('full');
   root.replaceChildren(bar(title), doc);
+  fitPhone();
 }
 
 // ---------------------------------------------------------------- the tax invoice, in WIESPL's format

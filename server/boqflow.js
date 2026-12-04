@@ -6,11 +6,12 @@
 //  4. Store check: required − reserved stock − already on requisitions / POs = still to requisition, with order-by dates.
 import { db, tx, audit, getSettings } from './db.js';
 import { insertRow, updateRow, getRow, listRows, HttpError } from './crud.js';
-import { hasFunction, DEPARTMENTS } from '../public/js/schema.js';
+import { hasFunction, canWrite, DEPARTMENTS } from '../public/js/schema.js';
 import { notify, notifyNew } from './notify.js';
 import { stockOf } from './stock.js';
 import { matchItem, storeItems } from './itemmatch.js';
 import { learnedLinks, keyOf } from './itemlinks.js';
+import { familyList } from './families.js';
 import { readBomWorkbook } from './dispatch.js';
 import { quoteTotals, lineQty } from '../public/js/calc.js';
 
@@ -255,7 +256,9 @@ export function copyFromBom(bomId, body = {}, user) {
       insertRow('bom_items', {
         bom_id: bom.id, sort: ++sort, department: s.department || 'Design', section: s.section, sr_no: s.sr_no, component: s.component, spec: s.spec,
         dimensions: s.dimensions, qty: s.qty == null ? null : r3(s.qty * factor), qty_text: factor === 1 ? s.qty_text : null, uom: s.uom, moc: s.moc,
-        drawing_no: s.drawing_no, make: s.make, item_id: s.item_id, remark: [s.remark, `copied from ${from.bom_no}${factor !== 1 ? ' ×' + factor : ''}`].filter(Boolean).join(' · ').slice(0, 200),
+        drawing_no: s.drawing_no, make: s.make, item_family: s.item_family, in_house: s.in_house,
+        // the size of a family is chosen again for every project
+        ...(s.item_family ? { item_id: null, dimensions: s.size_by && !s.item_id ? null : s.dimensions, in_house: null } : { item_id: s.item_id }), remark: [s.remark, `copied from ${from.bom_no}${factor !== 1 ? ' ×' + factor : ''}`].filter(Boolean).join(' · ').slice(0, 200),
       }, user, { system: true });
     }
     audit(user.name, 'boms', bom.id, 'copy', `${src.length} components from ${from.bom_no} ×${factor}`);
@@ -329,6 +332,8 @@ export function makeFinal(bomId, body = {}, user) {
     audit(user.name, 'boms', bom.id, 'final', open.length ? `made Final without review of ${open.join(', ')}` : 'all departments reviewed');
     const r = requisitionShortage(bom.id, user, { auto: true });
     const short = r.check.rows.filter(x => x.shortage > 0).length;
+    const noSize = r.check.rows.filter(x => x.no_size);
+    if (noSize.length) notify({ fn: 'production_release', kind: 'boms', title: `Choose the sizes for ${bom.bom_no}`, body: `${bom.client || ''} · ${noSize.map(x => `${x.component} ${x.qty} ${x.uom || ''}`.trim()).join(', ')}`, link: `#/bom/${bom.id}` }, user);
     notify({ fn: 'notify_store_check', kind: 'boms', title: `BOQ Final: ${bom.bom_no} – store check`,
       body: [bom.client, `${r.check.summary.reserved_lines} item(s) reserved from stock`, short ? `${short} short` : 'all in stock',
         r.requisition ? `requisition ${r.requisition.req_no} (Draft) waiting for store` : null].filter(Boolean).join(' · '),
@@ -433,8 +438,9 @@ export function stockCheck(bomId) {
     const shortage = r3(still - reserved);
     const onOrder = r3((r.req_open || 0) + Math.max(0, (r.on_po || 0) - (r.received || 0)));
     const inHouse = r.in_house === 'Yes';
+    const noSize = needsSize(r); // only the item family is given: nothing is ordered before production has chosen the size
     // Made in-house: its parts (BUILD section) are requisitioned, never the finished item itself.
-    const toReq = inHouse ? 0 : Math.max(0, r3(shortage - onOrder));
+    const toReq = inHouse || noSize ? 0 : Math.max(0, r3(shortage - onOrder));
     const days = lead.get(r.item_id) ?? DEFAULT_LEAD_DAYS;
     let orderBy = null;
     if (bom.required_by && shortage > 0) { const d = new Date(bom.required_by + 'T00:00:00'); d.setDate(d.getDate() - days); orderBy = d.toLocaleString('sv-SE').slice(0, 10); }
@@ -443,15 +449,16 @@ export function stockCheck(bomId) {
       item_id: r.item_id, item_label: r.item_id_label, in_store: r.in_store ?? null, free_stock: freeNow, dispatched: r.dispatched || 0,
       still_needed: still, reserved, shortage, on_order: onOrder, to_requisition: toReq, lead_days: r.item_id ? days : null, order_by: orderBy,
       late: !!(orderBy && toReq > 0 && orderBy < t),
-      in_house: inHouse, po_open: r3(Math.max(0, (r.on_po || 0) - (r.received || 0))),
-      state: still <= 0 ? 'Sent' : shortage <= 0 ? (active ? 'Reserved' : 'In stock') : inHouse ? 'Make in-house' : toReq <= 0 ? 'On order' : r.item_id ? 'Short' : 'Short (no store item)',
+      in_house: inHouse, no_size: noSize, item_family: r.item_family || null, po_open: r3(Math.max(0, (r.on_po || 0) - (r.received || 0))),
+      state: still <= 0 ? 'Sent' : shortage <= 0 ? (active ? 'Reserved' : 'In stock') : inHouse ? 'Make in-house' : noSize ? 'Production chooses the size' : toReq <= 0 ? 'On order' : r.item_id ? 'Short' : 'Short (no store item)',
     };
   }).filter(r => (r.qty || 0) > 0);
   const summary = {
     bom_no: bom.bom_no, status: bom.status, active, required_by: bom.required_by, lines: rows.length,
     reserved_lines: rows.filter(r => r.reserved > 0).length, in_stock_lines: rows.filter(r => r.still_needed > 0 && r.shortage <= 0).length,
     short_lines: rows.filter(r => r.shortage > 0).length, to_requisition_lines: rows.filter(r => r.to_requisition > 0).length,
-    late_lines: rows.filter(r => r.late).length, no_item_lines: rows.filter(r => !r.item_id).length,
+    late_lines: rows.filter(r => r.late).length, no_item_lines: rows.filter(r => !r.item_id && !r.no_size).length,
+    no_size_lines: rows.filter(r => r.no_size).length,
   };
   return { summary, rows };
 }
@@ -520,7 +527,7 @@ export function dailyCheck() {
       notify({ fn: 'notify_store_check', kind: 'boms', title: `New shortage in ${bom.bom_no}: requisition ${r.requisition.req_no} (Draft)`,
         body: `${bom.client || ''} · ${r.requisition.lines.length} material(s) · daily store check`, link: `#/view/requisitions/${r.requisition.id}` }, SYSTEM);
     }
-    const due = r.check.rows.filter(x => x.shortage > 0 && !x.in_house && x.order_by && x.order_by <= soon && x.shortage - x.po_open > 1e-9);
+    const due = r.check.rows.filter(x => x.shortage > 0 && !x.in_house && !x.no_size && x.order_by && x.order_by <= soon && x.shortage - x.po_open > 1e-9);
     if (due.length) {
       reminders++;
       const late = due.filter(x => x.order_by < t).length;
@@ -621,10 +628,10 @@ export function itemMatches(bomId, ids = null) {
   return { bom: { id: bom.id, bom_no: bom.bom_no, locked: isLocked(bom) }, rows: rows.map(r => {
     const m = r.item_id ? null : matchItem(r.component_name, [r.dimensions, r.spec, r.make].filter(Boolean).join(' '), items);
     return { id: r.id, section: r.section, sr_no: r.sr_no, component: r.component_name, dimensions: r.dimensions, spec: r.spec, make: r.make, uom: r.uom, qty: r.qty,
-      item_id: r.item_id || null, item_label: r.item_id ? label.get(r.item_id) || null : null, candidates: m?.candidates || [], confident: !!m?.confident };
-  }) };
+      item_family: r.item_family || null, item_id: r.item_id || null, item_label: r.item_id ? label.get(r.item_id) || null : null, candidates: m?.candidates || [], confident: !!m?.confident && !r.item_family };
+  }), families: familyList().map(f => f.name) };
 }
-export function linkItems(bomId, links, user) {
+export function linkItems(bomId, links, user, families = null) {
   const bom = getRow('boms', bomId);
   const up = db.prepare('UPDATE bom_items SET item_id = ? WHERE id = ? AND bom_id = ?');
   const ok = db.prepare('SELECT 1 FROM items WHERE id = ?');
@@ -635,6 +642,66 @@ export function linkItems(bomId, links, user) {
       n += up.run(itemId ? Number(itemId) : null, Number(id), bom.id).changes;
     }
   });
-  audit(user.name, 'boms', bom.id, 'update', `${n} component(s) linked to store items`);
-  return { linked: n };
+  if (n) audit(user.name, 'boms', bom.id, 'update', `${n} component(s) linked to store items`);
+  let f = 0;
+  for (const [id, name] of Object.entries(families || {})) {
+    const r = db.prepare('SELECT * FROM bom_items WHERE id = ? AND bom_id = ?').get(Number(id), bom.id);
+    if (r && (r.item_family || '') !== (name || '')) { updateRow('bom_items', r.id, { item_family: name || null, size_by: null }, user, { system: true }); f++; }
+  }
+  return { linked: n + f };
 }
+
+// ---------------------------------------------------------------- only the item family on the BOQ (owner, 4 Dec 2026)
+// Hinges and the like have no standard size: the BOQ names the family and the quantity, production chooses the size (one
+// or several) when it makes the door. Until then nothing is reserved or ordered for the line.
+export const needsSize = r => !!r.item_family && !r.item_id && !r.size_by && Number(r.qty) > 0;
+const maySize = user => hasFunction(user.role, 'production_post') || hasFunction(user.role, 'boq_final') || canWrite('boms', user.role);
+function sizeLine(bomId, lineId) {
+  const r = listRows('bom_items', { bom_id: Number(bomId), limit: 20000 }).find(x => x.id === Number(lineId));
+  if (!r) throw new HttpError(404, 'This component is not on the BOQ any more');
+  if (!r.item_family) throw new HttpError(400, 'This component has no item family');
+  return r;
+}
+export function sizesOf(bomId, lineId, user) {
+  const r = sizeLine(bomId, lineId);
+  const a = allocate();
+  return { line: { id: r.id, component: r.component, qty: r.qty, uom: r.uom, spec: r.spec, remark: r.remark, dimensions: r.dimensions, item_id: r.item_id, item_family: r.item_family, size_by: r.size_by }, may: maySize(user),
+    items: db.prepare('SELECT id, code, name, uom, category FROM items WHERE family = ? COLLATE NOCASE ORDER BY name').all(r.item_family).map(i => ({ ...i, stock: r3(stockOf(i.id)), free: r3(freeStock(i.id, a)) })) };
+}
+// picks: [{ item_id, qty }] and / or [{ size: 'typed size', qty }] for a size the store does not have yet
+export function chooseSizes(bomId, lineId, body, user) {
+  if (!maySize(user)) throw new HttpError(403, 'Only Production or the BOQ engineers choose the size');
+  const bom = getRow('boms', bomId), r = sizeLine(bomId, lineId);
+  if (bom.status === 'Completed') throw new HttpError(409, `${bom.bom_no} is completed`);
+  if (Number(r.requested) > 0 || Number(r.on_po) > 0 || Number(r.dispatched) > 0) throw new HttpError(409, 'This size is already on a requisition, PO or challan and cannot be changed here');
+  const picks = (body?.picks || []).map(p => ({ item_id: Number(p.item_id) || null, size: String(p.size || '').trim().slice(0, 120), qty: r3(p.qty) })).filter(p => p.qty > 0 && (p.item_id || p.size));
+  if (!picks.length) throw new HttpError(400, 'Choose at least one size with a quantity');
+  const sum = r3(picks.reduce((s, p) => s + p.qty, 0)), total = r3(r.qty);
+  if (sum > total + 1e-9) throw new HttpError(400, `The BOQ has ${total} ${r.uom || ''}; you chose ${sum}`);
+  for (const p of picks.filter(x => x.item_id)) {
+    const it = db.prepare('SELECT name, family, category FROM items WHERE id = ?').get(p.item_id);
+    if (!it) throw new HttpError(400, 'Store item not found');
+    if (String(it.family || '').toLowerCase() !== r.item_family.toLowerCase()) throw new HttpError(400, `${it.name} is not in the family ${r.item_family}`);
+    p.name = it.name; p.made = it.category === 'Finished Goods';
+  }
+  const by = `${user.name} (${stamp()})`, rest = r3(total - sum);
+  // a free size typed earlier goes when another size is chosen
+  const dims = p => (p.item_id ? (r.size_by && !r.item_id ? null : r.dimensions) : p.size);
+  const set = p => ({ qty: p.qty, qty_text: p.qty === total ? r.qty_text : null, item_id: p.item_id, dimensions: dims(p), size_by: by, in_house: p.made ? 'Yes' : null });
+  return tx(() => {
+    const src = db.prepare('SELECT * FROM bom_items WHERE id = ?').get(r.id);
+    const copy = (p, i) => insertRow('bom_items', { bom_id: bom.id, department: src.department, section: src.section, sr_no: src.sr_no, component: r.component, spec: src.spec, uom: src.uom, moc: src.moc, drawing_no: src.drawing_no,
+      remark: src.remark, make: src.make, wo_line_id: src.wo_line_id, item_family: src.item_family, sort: (Number(src.sort) || 0) + (i + 1) / 100, ...set(p) }, user, { system: true });
+    const extra = rest > 0 ? picks : picks.slice(1);
+    if (rest > 0) updateRow('bom_items', r.id, { qty: rest, qty_text: null, item_id: null, size_by: null, in_house: null, ...(r.size_by && !r.item_id ? { dimensions: null } : {}) }, user, { system: true });
+    else updateRow('bom_items', r.id, set(picks[0]), user, { system: true });
+    extra.forEach(copy);
+    const what = picks.map(p => `${p.name || p.size} × ${p.qty}`).join(', ');
+    audit(user.name, 'boms', bom.id, 'size', `${r.component || r.item_family}: ${what}${rest > 0 ? `, ${rest} still open` : ''}`);
+    if (isLocked(bom)) notify({ fn: 'notify_store_check', userNames: [bom.prepared_by].filter(Boolean), kind: 'boms', title: `Size chosen for ${bom.bom_no}: ${r.component || r.item_family}`, body: `${what} · by ${user.name}`, link: `#/bom/${bom.id}` }, user);
+    return { chosen: picks.length, open: rest };
+  });
+}
+// BOQs that wait for production to choose sizes
+export const sizesWaiting = () => db.prepare(`SELECT b.id, b.bom_no, b.client, b.required_by, COUNT(*) n, GROUP_CONCAT(COALESCE(i.component, i.item_family) || ' ' || i.qty, ', ') what FROM bom_items i JOIN boms b ON b.id = i.bom_id
+  WHERE COALESCE(i.item_family, '') <> '' AND i.item_id IS NULL AND COALESCE(i.size_by, '') = '' AND COALESCE(i.qty, 0) > 0 AND COALESCE(b.status, '') NOT IN ('Completed', 'On Hold', 'Cancelled') GROUP BY b.id ORDER BY COALESCE(b.required_by, '9999'), b.id`).all();
