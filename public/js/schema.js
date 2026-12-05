@@ -2153,7 +2153,7 @@ export const ENTITIES = {
     list: ['po_no', 'date', 'vendor_id', 'project_id', 'total', 'paid', 'balance', 'approval_stage', 'status'],
     statusField: 'status', print: 'po',
     related: [['po_followups', 'po_id'], ['vendor_bills', 'po_id'], ['vendor_payments', 'po_id'], ['debit_notes', 'po_id']],
-    more: ['requisition_id', 'bom_id', 'quotation_ref', 'quotation_date', 'vendor_contact', 'vendor_phone', 'delivery_address', 'contact_person', 'contact_phone', 'contact_emails', 'freight_charges', 'packing_charges', 'installation_charges', 'transport_charges', 'other_charges', 'other_charges_label', 'charges_gst', 'term_advance', 'term_balance', 'term_delivery', 'term_warranty', 'term_freight', 'term_validity', 'term_invoice', 'term_jurisdiction', 'terms', 'prepared_by', 'remarks'],
+    more: ['requisition_id', 'bom_id', 'quotation_ref', 'quotation_date', 'vendor_contact', 'vendor_phone', 'billing_address', 'delivery_address', 'contact_person', 'contact_phone', 'contact_emails', 'freight_charges', 'packing_charges', 'installation_charges', 'transport_charges', 'other_charges', 'other_charges_label', 'charges_gst', 'term_advance', 'term_balance', 'term_delivery', 'term_warranty', 'term_freight', 'term_validity', 'term_invoice', 'term_jurisdiction', 'terms', 'prepared_by', 'remarks'],
     fields: [
       { key: 'po_no', label: 'PO No', type: 'text', readonly: true, hint: 'Auto: 008/2026-27, restarts every April' },
       { key: 'revision', label: 'Revision', type: 'number', readonly: true, hint: 'Rev. 1, 2 … each time an approved PO is revised' },
@@ -2170,7 +2170,8 @@ export const ENTITIES = {
       { key: 'first_promised', label: 'First Date Given by the Vendor', type: 'date', readonly: true, hint: 'Kept when the vendor moves the date (follow-ups): the vendor is measured against it' },
       { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Pending Approval', 'Approved', 'Rejected', 'Sent', 'Partially Received', 'Closed', 'Received', 'Cancelled', 'Archived (old)'], default: 'Draft', readonly: true },
       { key: 'approval_stage', label: 'Waiting For', type: 'text', readonly: true },
-      { key: 'delivery_address', label: 'Delivery & Billing Address', type: 'textarea', default: 'setting:po_delivery_address' },
+      { key: 'billing_address', label: 'Billing Address', type: 'textarea', default: 'setting:po_billing_address', hint: 'Where the vendor sends the invoice (our name, address and GST no.)' },
+      { key: 'delivery_address', label: 'Shipping (Delivery) Address', type: 'textarea', default: 'setting:po_delivery_address', hint: 'Where the material is delivered: our works or the site' },
       { key: 'contact_person', label: 'Our Contact Person', type: 'text', default: 'setting:po_contact_person' },
       { key: 'contact_phone', label: 'Our Contact No', type: 'text', default: 'setting:po_contact_phone' },
       { key: 'contact_emails', label: 'Our Email(s)', type: 'text', default: 'setting:po_contact_emails' },

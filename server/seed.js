@@ -117,6 +117,8 @@ c. Payment terms : If there is delay in payments, the work schedule will also ge
   pan: 'AAACW3993K',
   // Purchase order defaults (from the WIESPL PO format, WIESPL/PUR./02/R0)
   po_doc_no: 'WIESPL/PUR./02/R0',
+  // billing and shipping apart (5 Dec 2026): both start as the works address, as printed before
+  po_billing_address: 'Western India Electromedical Systems Pvt. Ltd.\nPlot No.14, Narsimha Industrial Estate, Near Balaji Law College, Aundh-Rawet BRTS Road,\nTathawade, PUNE - 411 057. (Maharashtra)',
   po_delivery_address: 'Western India Electromedical Systems Pvt. Ltd.\nPlot No.14, Narsimha Industrial Estate, Near Balaji Law College, Aundh-Rawet BRTS Road,\nTathawade, PUNE - 411 057. (Maharashtra)',
   po_contact_person: 'Mrs. Vaishnavi',
   po_contact_phone: '8805008236',

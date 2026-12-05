@@ -140,7 +140,7 @@ const SETTINGS_FORM = [
   ['Payments', [['payment_approval_limit', 'Accounts may approve payments up to (₹); above this the GM approves too'], ['expense_po_limit', 'Expense vouchers without a PO allowed up to (₹) (salary, rent, utilities, fees: any amount)'],
     ['bill_tolerance_pct', 'Bills may exceed the value received by up to (%) before payment is blocked'],
     ['overdue_interest_pct', 'Interest a year (%) shown on overdue customer money and retention (blank = not shown; nothing is billed)']]],
-  ['Purchase order defaults (printed on every PO)', [['pan', 'Company PAN'], ['po_doc_no', 'Document No (footer)'], ['po_delivery_address', 'Delivery & billing address', 'ta'], ['po_contact_person', 'Our contact person'],
+  ['Purchase order defaults (printed on every PO)', [['pan', 'Company PAN'], ['po_doc_no', 'Document No (footer)'], ['po_billing_address', 'Billing address (where the vendor sends the invoice)', 'ta'], ['po_delivery_address', 'Shipping (delivery) address', 'ta'], ['po_contact_person', 'Our contact person'],
     ['po_contact_phone', 'Contact number'], ['po_contact_emails', 'Purchase email(s)'], ['po_greeting', 'Opening line', 'ta'], ['po_term_advance', 'Payment – Advance'], ['po_term_balance', 'Payment – Balance'],
     ['po_term_delivery', 'Delivery'], ['po_term_warranty', 'Warranty'], ['po_term_freight', 'Freight'], ['po_term_validity', 'Validity', 'ta'], ['po_term_invoice', 'Invoice copies'],
     ['po_term_jurisdiction', 'Jurisdiction', 'ta'], ['po_term_extra', 'Additional terms', 'ta']]],

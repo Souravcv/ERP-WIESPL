@@ -387,7 +387,9 @@ function poDoc(po, v, s, internal = false) {
     h('table', { style: { marginTop: '-1px' } }, h('tbody', h('tr',
       td([h('b', 'To'), h('br'), h('b', v.name), h('br'), ...multiline(v.address || ''), [v.city, v.state, v.pincode].filter(Boolean).length ? [h('br'), [v.city, v.state, v.pincode].filter(Boolean).join(', ')] : null,
         v.gstin ? [h('br'), `GST No. : ${v.gstin}`] : null, v.emails ? [h('br'), `Email :- ${String(v.emails).split('\n').join(' ')}`] : null], { style: { width: '38%' } }),
-      td([h('b', 'Delivery & Billing Address'), h('br'), ...multiline(po.delivery_address || s.po_delivery_address || '')], { style: { width: '32%' } }),
+      // billing and shipping apart (owner, 5 Dec 2026); an older PO without a billing address bills to the shipping address
+      td([h('b', 'Billing Address'), h('br'), ...multiline(po.billing_address || s.po_billing_address || po.delivery_address || s.po_delivery_address || ''),
+        h('div', { style: { borderTop: '1px solid #555', margin: '4px -5px', height: 0 } }), h('b', 'Shipping Address'), h('br'), ...multiline(po.delivery_address || s.po_delivery_address || '')], { style: { width: '32%' } }),
       td([h('b', 'Contact person :'), ' ', h('span', { style: { whiteSpace: 'nowrap' } }, [po.contact_person, po.contact_phone].filter(Boolean).join(' – ')), h('br'), ...String(po.contact_emails || '').split(/[,;]\s*/).filter(Boolean).flatMap(e => [`Email : ${e}`, h('br')])])),
       // Contact person, and the contact number on the row below, for the vendor and for us.
       h('tr', td(`Contact Person : ${po.vendor_contact || v.contact_person || ''}`), td(`Contact Person : ${po.contact_person || ''}`, { colspan: 2 })),
