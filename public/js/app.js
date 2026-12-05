@@ -98,11 +98,11 @@ function buildNav(pending = 0) {
     ['#/dashboard', '#/tasks', '#/attend', '#/list/approvals'].forEach(once);
     const daily = (DAILY[family] || []).filter(l => may(l[3]) && once(l[0])).map(([href, icon, label]) => h('a', { href }, `${icon} ${label}`));
     nav.replaceChildren(h('a', { href: '#/dashboard' }, '📊 Dashboard'), hasFunction(role, 'see_business') ? h('a', { href: '#/business' }, '💹 Business results') : null,
-      h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null),
+      h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null), state.remindersOn ? h('a', { href: '#/reminders' }, '⏰ My reminders') : null,
       canView('approvals', role) ? h('a', { href: '#/list/approvals' }, '✅ Approvals', pending ? h('span.count', pending) : null) : null,
       h('a', { href: '#/attend' }, '🕘 My attendance'), h('a', { href: '#/my-work' }, '🗓️ My work'), ...daily, h('div.nav-divider', 'All screens'));
   } else {
-    nav.replaceChildren(h('a', { href: '#/dashboard' }, '📊 Dashboard'), hasFunction(role, 'see_business') ? h('a', { href: '#/business' }, '💹 Business results') : null, h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null),
+    nav.replaceChildren(h('a', { href: '#/dashboard' }, '📊 Dashboard'), hasFunction(role, 'see_business') ? h('a', { href: '#/business' }, '💹 Business results') : null, h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null), state.remindersOn ? h('a', { href: '#/reminders' }, '⏰ My reminders') : null,
       h('a', { href: '#/attend' }, '🕘 My attendance'), h('a', { href: '#/my-work' }, '🗓️ My work'), ...personal);
   }
   const short = label => { const m = String(label).match(/^(.*?)\s*\((.+)\)\s*$/); return m ? m[1] : label; };
@@ -219,6 +219,7 @@ async function route() {
       case 'bom': await bomView(view, a); break;
       case 'store-check': await storeCheckView(view); break;
       case 'tasks': await tasksView(view); refreshPending(); break;
+      case 'reminders': { const { remindersView } = await import('./views/reminders.js'); await remindersView(view); break; }
       case 'project-analysis': await projectAnalysisView(view, a); break;
       case 'project-cost': { if (a) { const { projectCostView } = await import('./views/projectcost.js'); await projectCostView(view, a); } else { const { costReportsView } = await import('./views/costreports.js'); await costReportsView(view); } break; }
       case 'po-links': { const { poLinksView } = await import('./views/costreports.js'); await poLinksView(view); break; }
@@ -341,12 +342,13 @@ async function start() {
   $('login').classList.add('hidden');
   $('app').classList.remove('hidden');
   $('user-name').textContent = `${state.user.name} · ${state.user.role_label || state.user.role}`;
+  // reminders on for me? Known before the first screen is drawn (its ⏰ buttons, the menu link); at most 1.5 s
+  await Promise.race([import('./views/reminders.js').then(m => m.startReminders()).catch(() => {}), new Promise(r => setTimeout(r, 1500))]);
   buildNav();
   navKey = ''; // a fresh sign-in: the counts are filled in again
   initAssistant();
   refreshPending();
   startNotifications();
-  import('./views/reminders.js').then(m => m.startReminders()).catch(() => {});
   // location checks on every screen while clocked in (web only; the Android app has its own)
   import('./views/attend.js').then(m => m.backgroundChecks()).catch(() => {});
   if (state.user.must_change) await changePassword(true);

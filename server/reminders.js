@@ -42,7 +42,7 @@ const own = (id, user) => {
 export function list(user) {
   if (!enabledFor(user)) return { on: false, rows: [] };
   const rows = db.prepare(`SELECT id, title, link, due_at, fired_at, done_at, snoozes FROM reminders
-    WHERE user_id = ? AND (done_at IS NULL OR done_at >= date('now','localtime')) ORDER BY done_at IS NOT NULL, due_at`).all(user.id);
+    WHERE user_id = ? AND (done_at IS NULL OR done_at >= date('now','localtime','-7 days')) ORDER BY done_at IS NOT NULL, due_at, done_at DESC`).all(user.id);
   return { on: true, now: now(), rows };
 }
 
