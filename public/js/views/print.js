@@ -402,7 +402,7 @@ function poDoc(po, v, s, internal = false) {
       h('thead', h('tr', ['Sr. No.', 'Item No.', 'HSN', 'ITEM NAME & SPECIFICATION', 'Qty.', 'UOM', 'Rate (₹)', 'GST', 'Amount (₹)'].map((x, i) => h('th' + (i >= 6 ? '.num' : ''), x)))),
       h('tbody', lines.map(l => h('tr',
         td(l.description ? ++sr : '', { style: { width: '4%' } }),
-        td([l.item_code || poCodes(l).code, l.item_code && poCodes(l).code && poCodes(l).code !== l.item_code ? h('div', { style: { fontSize: '9.5px', color: '#444' } }, `Vendor: ${poCodes(l).code}`) : null], { style: { overflowWrap: 'break-word' } }), td(poCodes(l).hsn),
+        td(l.item_code || '', { style: { overflowWrap: 'break-word' } }), td(poCodes(l).hsn),
         td([...descSpec(l.description, l.spec, true), internal && (l.site || l.site_label) ? h('div', { style: { fontSize: '10px', fontWeight: 600, overflowWrap: 'anywhere' } }, `${l.split?.length > 1 ? 'For' : 'Site'}: ${l.site || l.site_label}`) : null], { style: { width: '52%' } }),
         td(l.qty ?? '', { style: { textAlign: 'center' } }), td(l.uom || '', { style: { textAlign: 'center' } }), td(l.rate != null && Number(l.qty) ? inr(l.rate) : '', { class: 'num' }),
         td(Number(l.qty) ? `${l.gst ?? 0}%` : '', { class: 'num' }), td(Number(l.qty) ? inr((Number(l.qty) || 0) * (Number(l.rate) || 0)) : '', { class: 'num' })))),
@@ -667,7 +667,7 @@ export async function printView(root, kind, id) {
     const po = await api(`/purchase_orders/${id}`);
     await siteLabels(po.lines);
     const v = await api(`/purchase_orders/${id}/vendor`);
-    // our store item code of each line (owner, 5 Dec 2026: Item No. is our item code, not the vendor's)
+    // Item No. = our store item code only (owner, 5 Dec 2026); the vendor's code is not printed
     const ids = [...new Set((po.lines || []).map(l => l.item_id).filter(Boolean))];
     const codes = new Map(await Promise.all(ids.map(i => api(`/items/${i}`).then(it => [Number(i), it.code || ''], () => [Number(i), '']))));
     for (const l of po.lines || []) l.item_code = codes.get(Number(l.item_id)) || '';
