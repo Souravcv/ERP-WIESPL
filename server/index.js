@@ -80,6 +80,7 @@ import { planFile, planReady, isCad, preparePlan, prepareMissingPlans } from './
 import { fyOf } from '../public/js/calc.js';
 import { fillFamilies, setFamily, hingeFamily, familyList } from './families.js';
 import * as reqTrack from './reqtrack.js';
+import * as reminders from './reminders.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -167,7 +168,7 @@ api.use(authenticate);
 
 // Least-access roles (shop floor, site): only what is listed here and the modules their role is given; every other route
 // is refused, also routes added later. /:entity/options: only for fields of the modules they see (their forms need the lists).
-const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'performance', 'hr', 'logout', 'ai', 'version', 'my-visits', 'my-work']);
+const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'reminders', 'performance', 'hr', 'logout', 'ai', 'version', 'my-visits', 'my-work']);
 // The pick lists a role's forms need: the modules it sees and every module their fields point to (labels only).
 const pickable = (entity, role) => canView(entity, role) || Object.entries(ENTITIES).some(([k, e]) => canView(k, role)
   && e.fields.some(f => f.ref === entity || (f.itemRef && entity === 'items') || (f.columns || []).some(c => c.ref === entity)));
@@ -637,6 +638,11 @@ function bomEditable(bomId, user) {
   if (bom.status === 'Design Review' && !hasFunction(user.role, 'boq_review')) throw new HttpError(403, `${bom.bom_no} is in design review; only reviewers can change its components`);
 }
 api.get('/my-tasks', wrap(req => myTasks(req.user)));
+// ⏰ personal reminders: each person only their own (server/reminders.js checks the owner and the setting reminders_on)
+api.get('/reminders', wrap(req => reminders.list(req.user)));
+api.post('/reminders', wrap(req => reminders.add(req.body, req.user)));
+api.put('/reminders/:id', wrap(req => reminders.change(req.params.id, req.body, req.user)));
+api.delete('/reminders/:id', wrap(req => reminders.remove(req.params.id, req.user)));
 // ---------------------------------------------------------------- payables: payments, expenses, bills, reports
 const PAY_DOC = { vendor_payments: 'Payment', expenses: 'Expense' };
 for (const entity of Object.keys(PAY_DOC)) {
@@ -1681,6 +1687,9 @@ iqc.seedRouting();
 iqc.seedChecks();
 perf.migrateDepartments();
 meetings.migrate();
+reminders.migrate();
+// ⏰ reminders whose time has come: one pop-up each (marked as sent first, so a restart never repeats one)
+setInterval(() => { try { reminders.tick(); } catch (e) { console.error('reminders', e.message); } }, 60 * 1000);
 hr.repairLeaveApprovals();
 sf.migrateProductionLines();
 loginlog.migrateLoginLog();

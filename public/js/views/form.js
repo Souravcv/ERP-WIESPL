@@ -1308,6 +1308,11 @@ function actionsFor(entity, row, reload, ctx = {}) {
       if (row.doc_no) A.push(h('a.btn', { href: `#/print/stockdoc/${row.type}?doc=${encodeURIComponent(row.doc_no)}`, target: '_blank' }, '🖨 Print Slip'));
       break;
   }
+  // ⏰ on every record: a personal reminder that opens this record
+  if (state.remindersOn && row?.id) A.push(h('button.btn', { title: 'A reminder for you only, at the time you choose', onclick: go(async () => {
+    const { remindDialog, recordName } = await import('./reminders.js');
+    await remindDialog({ title: recordName(entity, row), link: location.hash.split('?')[0] });
+  }) }, '⏰ Remind me'));
   return A;
 }
 

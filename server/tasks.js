@@ -11,6 +11,7 @@ import { myFollowItems } from './pofollow.js';
 import { myIqcItems } from './iqc.js';
 import { myChallanChecks } from './challancheck.js';
 import { ageing } from './receivables.js';
+import { dueItems } from './reminders.js';
 
 const today = () => new Date().toLocaleString('sv-SE').slice(0, 10);
 const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return x.toLocaleString('sv-SE').slice(0, 10); };
@@ -20,6 +21,8 @@ export function myTasks(user) {
   const role = user.role, t = today(), soon = addDays(t, 7);
   const groups = [];
   const group = (key, icon, title, items) => { if (items.length) groups.push({ key, icon, title, items }); };
+  // ⏰ My own reminders whose time has come, at the very top.
+  try { group('remind', '⏰', 'Your reminders', dueItems(user)); } catch (e) { console.error('reminders', e.message); }
   // Task scheduler first: what is given to me, and what I gave that is late.
   for (const [k, icon, title, items] of taskGroups(user, t, soon)) group(k, icon, title, items);
   // Order journey: steps of my role that are late, due or next and not given as a task yet

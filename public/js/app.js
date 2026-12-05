@@ -346,6 +346,7 @@ async function start() {
   initAssistant();
   refreshPending();
   startNotifications();
+  import('./views/reminders.js').then(m => m.startReminders()).catch(() => {});
   // location checks on every screen while clocked in (web only; the Android app has its own)
   import('./views/attend.js').then(m => m.backgroundChecks()).catch(() => {});
   if (state.user.must_change) await changePassword(true);
