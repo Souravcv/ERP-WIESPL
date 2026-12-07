@@ -17,16 +17,24 @@ export function quickTimes(now = new Date()) {
     ['Tomorrow 9 am', at(tomorrow)], now.getDay() !== 0 ? ['Monday 9 am', at(monday)] : null].filter(Boolean);
 }
 
-// Chips + a date-time box; returns { el, value() }.
-function whenPicker(initial) {
+// "When": quick chips, then a date box and a time box of their own. Not inside one <label>: a tap beside the boxes
+// would click the first chip and reset the time (owner, 7 Dec 2026: "time of reminder is not settable").
+// Returns { el, value(), repeating(on) }.
+function whenPicker(initial, title = 'When') {
   const times = quickTimes();
   let value = initial || times.find(t => t[0].startsWith('Tomorrow'))[1];
-  const box = h('input', { type: 'datetime-local', value: value.replace(' ', 'T'), 'aria-label': 'Date and time', style: { maxWidth: '230px' } });
-  const chips = times.map(([label, v]) => h('button.btn.small', { type: 'button', 'aria-pressed': String(v === value), onclick: () => { value = v; box.value = v.replace(' ', 'T'); mark(); } }, label));
+  const date = h('input', { type: 'date', value: value.slice(0, 10), style: { width: '160px' } });
+  const time = h('input', { type: 'time', value: value.slice(11, 16), step: 300, style: { width: '120px' } });
+  const timeLabel = h('span', 'Time');
+  const chips = times.map(([label, v]) => h('button.btn.small', { type: 'button', 'aria-pressed': String(v === value), onclick: () => { value = v; date.value = v.slice(0, 10); time.value = v.slice(11, 16); mark(); } }, label));
   const mark = () => chips.forEach((c, i) => { c.classList.toggle('primary', times[i][1] === value); c.setAttribute('aria-pressed', String(times[i][1] === value)); });
-  box.oninput = () => { value = box.value.replace('T', ' ').slice(0, 16); mark(); };
+  const read = () => { if (date.value && time.value) value = `${date.value} ${time.value.slice(0, 5)}`; mark(); };
+  for (const box of [date, time]) { box.oninput = read; box.onchange = read; }
   mark();
-  return { el: h('div', h('div.toolbar', { style: { flexWrap: 'wrap', gap: '6px', margin: '0 0 6px' } }, chips), box), value: () => value };
+  const el = h('div', { style: { display: 'grid', gap: '6px' } }, h('div', { style: { fontSize: '12px', fontWeight: 600, color: 'var(--text-2)' } }, title),
+    h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } }, chips),
+    h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'end' } }, h('label', h('span', 'Date'), date), h('label', timeLabel, time)));
+  return { el, value: () => { read(); return value; }, repeating: on => { timeLabel.textContent = on ? 'Time (every day)' : 'Time'; } };
 }
 
 // A short name of the open record, for the reminder text: "PO 012/2026-27", "Enquiry ENQ-014" …
@@ -50,21 +58,21 @@ export function remindDialog({ title = '', link = null } = {}) {
   const what = h('input', { value: title ? `Follow up ${title}` : '', placeholder: 'e.g. Call the AHU vendor about the delivery date', maxLength: 200 });
   const when = whenPicker();
   const repeat = repeatPicker(), hint = h('p.muted', { style: { fontSize: '12px', margin: 0, display: 'none' } }, repeatHint);
-  repeat.onchange = () => { hint.style.display = repeat.value ? '' : 'none'; };
+  repeat.onchange = () => { hint.style.display = repeat.value ? '' : 'none'; when.repeating(!!repeat.value); };
   const save = async () => {
     await api('/reminders', { method: 'POST', body: { title: what.value, due_at: when.value(), link, repeat: repeat.value || null } });
     toast(repeat.value ? `🔁 Daily reminder from ${show(when.value())}, until done` : `⏰ Reminder set for ${show(when.value())}`);
     return true;
   };
   setTimeout(() => { what.focus(); what.select(); }, 30);
-  return modal('⏰ Remind me', h('div.grid', h('label', 'What', what), h('label', 'When', when.el), h('label', 'Repeat', repeat), hint,
+  return modal('⏰ Remind me', h('div.grid', h('label', 'What', what), h('label', 'Repeat', repeat), hint, when.el,
     link ? h('p.muted', { style: { fontSize: '12px', margin: 0 } }, 'It opens this screen.') : null),
   [{ label: 'Cancel', value: false }, { label: '⏰ Set reminder', cls: 'primary', action: save }]);
 }
 
 // Snooze: the same quick choices. Resolves true when moved.
 export function snoozeDialog(id) {
-  const when = whenPicker(quickTimes()[0][1]);
+  const when = whenPicker(quickTimes()[0][1], 'Until');
   return modal('💤 Snooze until', when.el, [{ label: 'Cancel', value: false },
     { label: 'Snooze', cls: 'primary', action: async () => { await api(`/reminders/${id}`, { method: 'PUT', body: { action: 'snooze', due_at: when.value() } }); toast(`💤 Until ${show(when.value())}`); return true; } }]);
 }
@@ -98,7 +106,8 @@ export async function startReminders() {
 function editDialog(r) {
   const what = h('input', { value: r.title, maxLength: 200 });
   const when = whenPicker(r.due_at), repeat = repeatPicker(r.repeat);
-  return modal('✏️ Change reminder', h('div.grid', h('label', 'What', what), h('label', 'When', when.el), h('label', 'Repeat', repeat)), [{ label: 'Cancel', value: false },
+  when.repeating(!!r.repeat); repeat.onchange = () => when.repeating(!!repeat.value);
+  return modal('✏️ Change reminder', h('div.grid', h('label', 'What', what), h('label', 'Repeat', repeat), when.el), [{ label: 'Cancel', value: false },
     { label: 'Save', cls: 'primary', action: async () => { await api(`/reminders/${r.id}`, { method: 'PUT', body: { action: 'edit', title: what.value, due_at: when.value(), repeat: repeat.value || null } }); toast('⏰ Saved'); return true; } }]);
 }
 
