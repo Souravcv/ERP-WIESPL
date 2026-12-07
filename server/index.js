@@ -643,6 +643,7 @@ api.get('/reminders', wrap(req => reminders.list(req.user)));
 api.post('/reminders', wrap(req => reminders.add(req.body, req.user)));
 api.put('/reminders/:id', wrap(req => reminders.change(req.params.id, req.body, req.user)));
 api.delete('/reminders/:id', wrap(req => reminders.remove(req.params.id, req.user)));
+api.post('/reminders/:id/notes', wrap(req => reminders.note(req.params.id, req.body, req.user)));
 // ---------------------------------------------------------------- payables: payments, expenses, bills, reports
 const PAY_DOC = { vendor_payments: 'Payment', expenses: 'Expense' };
 for (const entity of Object.keys(PAY_DOC)) {

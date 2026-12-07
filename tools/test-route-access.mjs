@@ -18,7 +18,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process
 
 // ---------------------------------------------------------------- every route has a rule on purpose
 // A route line must show its check, or be listed here with where the rule is. A new route fails this test until decided.
-const SELF = ['GET /reminders', 'POST /reminders', 'PUT /reminders/:id', 'DELETE /reminders/:id', 'GET /me', 'POST /me/password', 'GET /notifications', 'POST /notifications/read', 'GET /my-tasks', 'GET /my-drafts', 'GET /performance', 'GET /performance/team', 'POST /performance/team',
+const SELF = ['GET /reminders', 'POST /reminders', 'PUT /reminders/:id', 'DELETE /reminders/:id', 'POST /reminders/:id/notes', 'GET /me', 'POST /me/password', 'GET /notifications', 'POST /notifications/read', 'GET /my-tasks', 'GET /my-drafts', 'GET /performance', 'GET /performance/team', 'POST /performance/team',
   'GET /hr/me', 'POST /hr/clock-in', 'POST /hr/clock-problem', 'POST /hr/check', 'POST /hr/going-out', 'POST /hr/back', 'POST /hr/clock-out', 'POST /hr/leave',
   'GET /my-visits', 'GET /my-visits/stock', 'POST /my-visits/start', 'GET /my-visits/report/:id', 'PUT /my-visits/report/:id', 'POST /my-visits/report/:id/complete', 'GET /my-visits/report/:id/photos', 'POST /my-visits/report/:id/photos', 'GET /my-visits/report/:id/photos/:photo', 'DELETE /my-visits/report/:id/photos/:photo', 'GET /my-visits/report/:id/pdf', 'POST /my-visits/report/:id/send-mail', 'POST /my-visits/report/:id/sent']; // own data, or scope worked out for the person
 const ALL_OFFICE = ['GET /people', 'GET /brand/stamp', 'GET /signatures', 'GET /signatures/:id', 'GET /settings']; // name pickers; printing any document (/settings is filtered per role)

@@ -87,6 +87,43 @@ try {
   ok('missed while off: comes once after the restart', pops(c.id) === 1, pops(c.id));
   ok('the earlier ones are not repeated', pops(a.id) === 2);
 
+  // ------------------------------------------------ every day until done, updates, the time taken (owner, 7 Dec 2026)
+  const next = (n, hm) => { const x = new Date(Date.now() + n * 864e5); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())} ${hm}`; };
+  const d = (await admin('POST', '/reminders', { title: 'Daily: AHU drawing approval', due_at: at(-1), repeat: 'daily' })).j;
+  ok('a daily reminder keeps its time', d?.repeat === 'daily' && d.repeat_at === at(-1).slice(11), d);
+  ok('repeat must be a known one', (await admin('POST', '/reminders', { title: 'x y', due_at: at(5), repeat: 'hourly' })).s === 400);
+  rem.tick(); rem.tick();
+  ok('daily: today once', pops(d.id) === 1, pops(d.id));
+  if (d.repeat_at > '00:00') { rem.tick(next(1, '00:00')); ok('daily: not before its time the next day', pops(d.id) === 1); }
+  rem.tick(next(1, d.repeat_at)); rem.tick(next(1, d.repeat_at));
+  ok('daily: the next day once more, at its time', pops(d.id) === 2 && db.prepare('SELECT due_at FROM reminders WHERE id = ?').get(d.id).due_at === next(1, d.repeat_at), pops(d.id));
+  ok('an update: only the owner, and not empty', (await other('POST', `/reminders/${d.id}/notes`, { note: 'x y z' })).s === 404 && (await admin('POST', `/reminders/${d.id}/notes`, { note: ' ' })).s === 400);
+  r = await admin('POST', `/reminders/${d.id}/notes`, { note: 'Sent the drawing; waiting for the consultant' });
+  ok('an update is saved, dated', r.s === 200 && r.j.note.startsWith('Sent') && r.j.created_at, r);
+  ok('updated today: out of My tasks until tomorrow', !(await admin('GET', '/my-tasks')).j.groups.some(g => g.items.some(x => x.reminder_id === d.id)));
+  db.prepare('INSERT INTO reminder_notes (reminder_id, note, created_at) VALUES (?, ?, ?)').run(d.id, 'Consultant asked for changes', next(2, '08:00'));
+  rem.tick(next(2, d.repeat_at));
+  ok('a day with an update: no pop-up that day', pops(d.id) === 2, pops(d.id));
+  rem.tick(next(3, d.repeat_at));
+  ok('the next day without one: it comes again', pops(d.id) === 3, pops(d.id));
+  r = (await admin('GET', '/reminders')).j.rows.find(x => x.id === d.id);
+  ok('the list carries the updates and the days so far', r?.notes.length === 2 && r.days === 0, r);
+  db.prepare("UPDATE reminders SET created_at = datetime('now','localtime','-4 days') WHERE id = ?").run(d.id); // started 4 days ago
+  await admin('PUT', `/reminders/${d.id}`, { action: 'done', note: 'Approved after the second revision' });
+  r = (await admin('GET', '/reminders')).j.rows.find(x => x.id === d.id);
+  ok('done: in the work log with the days taken and the last note', r?.done_at && r.days === 4 && r.notes.some(n => n.note.startsWith('Approved')), r);
+  rem.tick(next(4, d.repeat_at)); rem.tick(next(5, d.repeat_at));
+  ok('done: a daily one stops for good', pops(d.id) === 3, pops(d.id));
+  const w = (await admin('POST', '/reminders', { title: 'Mon-Sat: site follow-up', due_at: at(-1), repeat: 'workdays' })).j;
+  rem.tick();
+  ok('a repeating one in My tasks carries its repeat (📝 Update there)', (await admin('GET', '/my-tasks')).j.groups[0].items.some(x => x.reminder_id === w.id && x.repeat === 'workdays'));
+  let k = 1; while (new Date(next(k, '12:00').replace(' ', 'T')).getDay() !== 0) k++;
+  rem.tick(next(k, w.repeat_at));
+  ok('Monday to Saturday: not on a Sunday', pops(w.id) === 1, pops(w.id));
+  rem.tick(next(k + 1, w.repeat_at));
+  ok('… and again on the Monday', pops(w.id) === 2, pops(w.id));
+  ok('deleting a reminder deletes its updates', (await admin('DELETE', `/reminders/${d.id}`)).s === 200 && !db.prepare('SELECT 1 FROM reminder_notes WHERE reminder_id = ?').get(d.id));
+
   // ------------------------------------------------ everyone, the phone roles, the flag off again
   await setFlag('Everyone');
   r = await tech('POST', '/reminders', { title: 'Bring the anemometer back', due_at: at(-1) });
