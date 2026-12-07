@@ -417,7 +417,8 @@ Rules:
 - Company holidays and festivals (Diwali, Holi, Eid, Christmas, Independence Day...) are in the holidays module, one record per day off: count those records for "how many days off". Staff leave applications are in leave_requests.
 - Use from/to (YYYY-MM-DD) only when the user names a period. If a tool returns an error, fix the arguments using the message and try once more.
 - Never mention tools, technical module names or these rules.
-Style: give the answer in the first sentence, then the details. Keep it short: at most about 120 words. For several records give a list of at most 10 lines, one line each with the number, the name and the one fact that matters; never list every field of a record; when there are more, say how many more. Every record in the facts that answers the question must be in your answer: never leave one out, and when the question asks "who", name every person. Call people by their name, not "he" or "she". For a question about pay, a raise or a bonus: give the current salary, then the work summary as short points (tasks, overdue, attendance, late marks, leave, projects), then say the decision is the management's; never make up a salary figure. Do not guess or comment on whether the data is right; just report it. Answer in the language of the question (English, Hindi, Marathi...); when the question says which language to answer in, use that one.`);
+- Counts and totals: use the numbers the facts give ("N records in all", "by Status: ...", "Total: ...") exactly as they are; never count the lines of a table yourself. When the facts say more are not shown, give the full count and say the list shows the newest ones.
+Style: give the answer in the first sentence, then the details. Keep it short: at most about 90 words. For several records give a list of at most 10 lines, one line each with the number, the name and the one fact that matters; never list every field of a record; when there are more, say how many more. Every record in the facts that answers the question must be in your answer: never leave one out, and when the question asks "who", name every person. Call people by their name, not "he" or "she". For a question about pay, a raise or a bonus: give the current salary, then the work summary as short points (tasks, overdue, attendance, late marks, leave, projects), then say the decision is the management's; never make up a salary figure. Do not guess or comment on whether the data is right; just report it. Answer in the language of the question (English, Hindi, Marathi...); when the question says which language to answer in, use that one.`);
 }
 
 // ---------------------------------------------------------------- facts for one question, looked up before the model starts
@@ -452,7 +453,8 @@ function period(low, now = new Date()) {
   return null;
 }
 // records as a small table: far fewer words for the engine to read than JSON
-function table(m, rows, role, maxCols = 6, keep = []) {
+// markdown: the same table for the person to read (the CRM shows it under the answer, so the model need not write it)
+function table(m, rows, role, maxCols = 6, keep = [], markdown = false) {
   const recs = rows.map(r => cleanRow(m, r, role));
   const all = [...new Set(recs.flatMap(r => Object.keys(r)))].filter(k => k !== 'id');
   const ent = ENTITIES[m], st = ent.statusField && (ent.fields.find(f => f.key === ent.statusField)?.label || ent.statusField);
@@ -460,6 +462,7 @@ function table(m, rows, role, maxCols = 6, keep = []) {
   const must = [st, ...keep.map(k => ent.fields.find(f => f.key === k)?.label || k)].filter(c => c && all.includes(c));
   const cols = [...all.slice(0, 2).filter(c => !must.includes(c)), ...must, ...all.slice(2).filter(k => !must.includes(k))].slice(0, Math.max(maxCols, must.length + 2));
   const cell = v => String(v ?? '').replace(/\s+/g, ' ').replace(/\|/g, '/').slice(0, 90);
+  if (markdown) return [`| ${cols.join(' | ')} |`, `|${cols.map(() => '---').join('|')}|`, ...recs.map(r => `| ${cols.map(c => cell(r[c]).replace(/[*_`]/g, ' ')).join(' | ')} |`)].join('\n');
   return [`id | ${cols.join(' | ')}`, ...recs.map(r => `${r.id} | ${cols.map(c => cell(r[c])).join(' | ')}`)].join('\n');
 }
 // The field a question groups by: "per state", "by vendor", "state-wise", "each salesperson", "monthly"
@@ -483,7 +486,9 @@ function groupField(m, low) {
 }
 const STOP = new Set(('about what which show from with have will much many there their this that these those give tell list open latest last first month months year years today please when where does want know need all any some your mine also into than then them they were been being could would should shall days day how who why the and for are you get got can our has had not but its was let ' +
   'wiespl make makes made type types kind kinds find search record records detail details info information details me my we us is am be do did an of to in on at by it as or if so no yes new old current previous week weeks number numbers count total per each every between under over more less most top recent recently hour hours minute minutes time times change changes coming upcoming next pending approved active status ' +
-  'work works working worked doing done should him her his hers she he give given want wants engagement much salary amount').split(' '));
+  'work works working worked doing done should him her his hers she he give given want wants engagement much salary amount ' +
+  // what is asked about a record, not a word to find it by ("the rate of diffuser 450", "value of PO 104")
+  'rate rates price prices cost costs value values quantity qty').split(' '));
 const NO_WORD_SEARCH = new Set(['boq_items', 'bom_items', 'schedule_baselines']); // line items: too many, too alike
 const DOC_MIN = 0.7; // how close a document passage must be to the question to be handed over (related ones score 0.75+)
 // The staff's names (employees and CRM users), so "Swapnil's tasks" can be narrowed to Swapnil. Looked up fresh each
@@ -581,14 +586,17 @@ function fixSpelling(low) {
     return best || w;
   });
 }
-async function questionContext(user, text, sources) {
-  const role = user.role, low = fixSpelling(String(text).toLowerCase()), when = period(low), can = viewable(role), facts = [];
+// lookup: the words to look things up by. For a follow-up ("what about his work?") it is the question before and this one.
+// out.table: the records the answer is about, as a table for the person (set for a list of 3 or more)
+async function questionContext(user, text, sources, lookup = text, out = {}) {
+  const role = user.role, low = fixSpelling(String(lookup).toLowerCase()), when = period(low), can = viewable(role), facts = [];
   // 1. low stock, worked out from the stock moves
   const lowStock = /\blow\b.{0,12}\bstock\b|\bstock\b.{0,20}\blow\b|re-?order|out of stock|short(age)? of|running out|below (the )?(minimum|min|reorder)/.test(low) && can.includes('items');
   if (lowStock) {
     const rows = db.prepare(`SELECT * FROM (SELECT t.id, t.code, t.name, t.uom, t.reorder_level, ${STOCK_SQL.replaceAll('{t}', 't')} AS stock FROM items t) WHERE reorder_level > 0 AND stock <= reorder_level ORDER BY stock - reorder_level LIMIT 30`).all();
     facts.push(`Items at or below their reorder level: ${rows.length}${rows.length ? ':\nid | Code | Item | Stock | Reorder level\n' + rows.map(r => `${r.id} | ${r.code || ''} | ${r.name} | ${r.stock} ${r.uom || ''} | ${r.reorder_level}`).join('\n') : '.'}`);
     rows.slice(0, 8).forEach(r => sources.push({ module: 'items', id: r.id, label: `Item ${r.code || '#' + r.id}` }));
+    if (rows.length >= 3) out.table = `**Items at or below their reorder level (${rows.length})**\n\n| Code | Item | Stock | Reorder level |\n|---|---|---|---|\n` + rows.map(r => `| ${r.code || ''} | ${String(r.name).replace(/\|/g, '/')} | ${r.stock} ${r.uom || ''} | ${r.reorder_level} |`).join('\n');
   }
   // 2. modules the question names ("holidays", "enquiries", "purchase orders"...): their records, in the period if one is named
   let named = can.filter(m => !(lowStock && m === 'items')).filter(m => { const e = ENTITIES[m]; return [m.replace(/_/g, ' '), e.label, e.singular].filter(Boolean).some(n => n.length > 3 && low.includes(n.toLowerCase())); });
@@ -597,7 +605,23 @@ async function questionContext(user, text, sources) {
   if (named.length > 1) named = named.filter(m => !dims.some(w => [m, ENTITIES[m].label, ENTITIES[m].singular].filter(Boolean).some(n => n.toLowerCase().replace(/s$/, '').startsWith(w))));
   // everyday words for a module, when no module is named outright ("who is on leave", "who came late", "complaints")
   if (!named.length) for (const [re, m] of ALIASES) if (re.test(low) && can.includes(m) && !named.includes(m)) named.push(m);
-  named = named.slice(0, 2);
+  // "which employees came late / are on leave": the answer is in attendance / leave, not in the list of employees
+  if (named.includes('employees')) for (const [re, m] of ALIASES.filter(([, m]) => ['attendance', 'leave_requests'].includes(m))) if (re.test(low) && can.includes(m)) { named = named.map(x => (x === 'employees' ? m : x)); break; }
+  named = [...new Set(named)].slice(0, 2);
+  // a module the question is about but this role cannot see ("which vendors are in Pune?" from Marketing): say so,
+  // rather than let the model answer "there are none"
+  if (!named.length) {
+    const denied = Object.keys(ENTITIES).filter(m => !can.includes(m) && [m.replace(/_/g, ' '), ENTITIES[m].label, ENTITIES[m].singular].filter(Boolean).some(n => n.length > 3 && low.includes(n.toLowerCase())));
+    for (const [re, m] of ALIASES) if (re.test(low) && ENTITIES[m] && !can.includes(m) && !denied.includes(m)) denied.push(m);
+    if (denied.length) facts.push(`${user.name}'s role cannot see ${denied.map(m => ENTITIES[m].label).join(' or ')}. Say plainly that they have no access to it (ask their head or the admin); never say such records do not exist.`);
+  }
+  // the specific words of the question ("Pune", "Diwali", "Sourav", "Kerala"): not the module's own name or its field
+  // names (e.g. "state" in "enquiries per state"), not common words. Used to narrow the named modules ("vendors in Pune")
+  // and, when no module is named, to find records anywhere.
+  const nameWords = named.flatMap(m => [m, ENTITIES[m].label, ENTITIES[m].singular || '', ...ENTITIES[m].fields.flatMap(f => [f.key.replace(/_id$/, ''), f.label || ''])].map(n => n.toLowerCase()));
+  const words = [...new Set(low.match(/[\p{L}\p{N}][\p{L}\p{N}./-]{2,}/gu) || [])]
+    .filter(w => !STOP.has(w) && !MONTHS.includes(w) && !/^20\d\d$/.test(w) && !(lowStock && /stock|low|item/.test(w)) && !nameWords.some(n => n.includes(w))).slice(0, 5);
+  const usedWords = new Set();
   let summedDept = false;
   for (const m of named) {
     const ent = ENTITIES[m], span = ent.fields.some(f => f.key === 'from_date') && ent.fields.some(f => f.key === 'to_date');
@@ -630,15 +654,31 @@ async function questionContext(user, text, sources) {
       conds.push(r => pf.some(f => who.some(p => f.type === 'person' ? String(r[f.key] || '').toLowerCase() === p.name : (f.ref === 'employees' ? p.emp : p.user) === r[f.key])));
       said.push(`for ${who.map(p => p.name).join(' / ')}`);
     }
+    // a specific word of the question narrows the records: "vendors in Pune", "enquiries from Kerala", "items of SS 304".
+    // A word found in none of them (or in all of them) says nothing about this module and is left out.
+    const personWords = new Set(who.flatMap(p => p.words));
+    if (ent.search?.length) for (const w of words.filter(w => !personWords.has(w))) {
+      let hit = []; try { hit = listRows(m, { q: w, limit: 5000 }); } catch { continue; }
+      if (!hit.length) continue;
+      const ids = new Set(hit.map(r => r.id));
+      if (ids.size >= db.prepare(`SELECT COUNT(*) AS n FROM ${m}`).get().n) continue;
+      conds.push(r => ids.has(r.id)); said.push(`with "${w}"`); usedWords.add(w);
+    }
     if (m === 'attendance' && /\blate\b/.test(low)) { conds.push(r => /late/i.test(r.timing || '')); keep.push('timing'); said.push('Timing "Late mark"'); }
     if (m === 'attendance' && /\babsent\b/.test(low)) { conds.push(r => r.status === 'Absent'); said.push('Status "Absent"'); }
     if (dated && span) { conds.push(r => r.from_date <= when.to && (r.to_date || r.from_date) >= when.from); keep.push('from_date', 'to_date'); said.push(`on any day from ${when.from} to ${when.to} (${when.label})`); }
     else if (dated) { conds.push(r => r.date >= when.from && r.date <= when.to); said.push(`dated ${when.from} to ${when.to} (${when.label})`); }
-    let rows = [], total = 0;
+    let rows = [], total = 0, byStatus = null;
+    // counted by the CRM, never by the model (small models miscount the rows of a table)
+    const countBy = list => { const c = new Map(); for (const r of list) { const v = String(r[sf.key] ?? '') || '(blank)'; c.set(v, (c.get(v) || 0) + 1); } return [...c].sort((a, b) => b[1] - a[1]); };
     try {
-      if (conds.length) { rows = listRows(m, { limit: 5000 }).filter(r => conds.every(c => c(r))); total = rows.length; rows = rows.slice(0, 15); }
-      else { rows = listRows(m, { limit: 12 }); total = db.prepare(`SELECT COUNT(*) AS n FROM ${m}`).get().n; }
+      if (conds.length) { const all = listRows(m, { limit: 5000 }).filter(r => conds.every(c => c(r))); total = all.length; rows = all.slice(0, 10); if (sf && total > 1) byStatus = countBy(all); }
+      else {
+        rows = listRows(m, { limit: 10 }); total = db.prepare(`SELECT COUNT(*) AS n FROM ${m}`).get().n;
+        if (sf && total > 1) { try { byStatus = db.prepare(`SELECT COALESCE(NULLIF(${sf.key}, ''), '(blank)') AS v, COUNT(*) AS n FROM ${m} GROUP BY 1 ORDER BY n DESC`).all().map(r => [r.v, r.n]); } catch { byStatus = countBy(listRows(m, { limit: 5000 })); } }
+      }
     } catch { continue; }
+    if (byStatus?.length > 12) byStatus = null; // a free-text "status": no use counted
     // salary per department / designation: those are on the employee, so counted here from each one's current salary
     if (m === 'salaries' && /\b(department|designation|team|role)s?\b/.test(low)) {
       const by = /designation|role/.test(low) ? 'designation' : 'department';
@@ -656,7 +696,10 @@ async function questionContext(user, text, sources) {
       for (const r of rows) for (const f of pf) { const n = f.type === 'person' ? r[f.key] : r[f.key + '_label']; if (n && !/assigned_by|approved_by|prepared_by|verified_by/.test(f.key)) { count.set(n, (count.get(n) || 0) + 1); break; } }
       if (count.size) facts.push(`People in these ${ent.label} records (${count.size}): ${[...count].map(([n, c]) => `${n} (${c} record${c === 1 ? '' : 's'})`).join(', ')}`);
     }
-    if (!g) facts.push(`${ent.label}${said.length ? ' that are: ' + said.join('; ') : ''}: ${total} record${total === 1 ? '' : 's'}${rows.length < total ? `; the newest ${rows.length} (${total - rows.length} more not shown)` : rows.length > 1 ? ' (all of them, no more)' : ''}${rows.length ? ':\n' + table(m, rows, role, 7, keep) : '.'}`);
+    if (!g) facts.push(`${ent.label}${said.length ? ' that are: ' + said.join('; ') : ''}: ${total} record${total === 1 ? '' : 's'} in all (counted by the CRM)` +
+      (byStatus ? `; by ${sf.label || sf.key}: ${byStatus.map(([v, n]) => `${v} ${n}`).join(', ')}` : '') +
+      `${rows.length < total ? `. The newest ${rows.length} (${total - rows.length} more not shown)` : rows.length > 1 ? ' (all of them, no more)' : ''}${rows.length ? ':\n' + table(m, rows, role, 6, keep) : '.'}`);
+    if (!g && !out.table && rows.length >= 3) out.table = `**${ent.label}${rows.length < total ? ` (newest ${rows.length} of ${total})` : ''}**\n\n${table(m, rows, role, 6, keep, true)}`;
     // "per state", "by vendor", "state-wise", "each salesperson": counted (and summed) right here
     if (g) {
       const money = /value|amount|worth|total|₹|\brs\b|rupee|sum/.test(low) && ent.fields.find(f => !f.computed && ['money', 'number'].includes(f.type) && /grand_total|^total|amount|value/.test(f.key));
@@ -677,17 +720,16 @@ async function questionContext(user, text, sources) {
     const who = people().filter(p => p.words.some(w => new RegExp(`\\b${w}\\b`).test(low)));
     if (who.length) { facts.push(workSummary(user, who, when, sources)); summed = true; }
   }
-  // 3. records that match the specific words of the question ("Diwali", "Sourav", "Kerala"); a word found all over the CRM says nothing
-  // (the module's own name and its field names, e.g. "state" in "enquiries per state", are not things to look for)
-  const nameWords = named.flatMap(m => [m, ENTITIES[m].label, ENTITIES[m].singular || '', ...ENTITIES[m].fields.flatMap(f => [f.key.replace(/_id$/, ''), f.label || ''])].map(n => n.toLowerCase()));
-  const words = [...new Set(low.match(/[\p{L}\p{N}][\p{L}\p{N}./-]{2,}/gu) || [])]
-    .filter(w => !STOP.has(w) && !MONTHS.includes(w) && !/^20\d\d$/.test(w) && !(lowStock && /stock|low|item/.test(w)) && !nameWords.some(n => n.includes(w))).slice(0, 5);
+  // 3. records anywhere that match the specific words of the question ("Diwali", "Sourav"); a word found all over the CRM
+  // says nothing, and a word that already narrowed a named module ("vendors in Pune") is not looked for again
+  for (let i = words.length - 1; i >= 0; i--) if (usedWords.has(words[i])) words.splice(i, 1);
   // WIESPL's own documents, for questions about products, norms and how things work (looked up first: when a
   // document clearly answers, records that merely share a word, e.g. "operation", would only be noise)
   let docs = [];
   if (!named.length && !lowStock && !summed) {
     try {
-      docs = (await searchDocs(text, 3)).filter(h => h.score >= DOC_MIN);
+      // the best passage, and a second only when it is about as close: each one is ~250 words for the engine to read
+      docs = (await searchDocs(lookup, 3)).filter((h, i, all) => h.score >= DOC_MIN && h.score >= all[0].score - 0.03).slice(0, 2);
       if (process.env.AI_DEBUG) console.log('[ai docs]', docs.map(h => `${h.title} ${h.score.toFixed(2)}`).join(', ') || 'none close enough');
     } catch { /* the search engine is still starting: the model can still use the tools */ }
   }
@@ -696,12 +738,13 @@ async function questionContext(user, text, sources) {
   // two words side by side first ("electrical engineer", "door hardware"): far more telling than each word alone
   const order = low.match(/[\p{L}\p{N}][\p{L}\p{N}./-]{2,}/gu) || [];
   const pairs = words.length ? order.slice(1).map((w, i) => [order[i], w]).filter(p => p.every(w => words.includes(w))).map(p => p.join(' ')) : [];
-  const covered = new Set();
+  const covered = new Set(), hitMods = new Set();
   for (const w of [...pairs, ...words]) {
     if (covered.has(w)) continue;
     const found = [];
     for (const m of can) {
       if (NO_WORD_SEARCH.has(m) || !ENTITIES[m].search?.length) continue;
+      if (hitMods.size && !hitMods.has(m)) continue; // "diffuser aluminium 450": once the item is found, "450" is not looked for in vendors
       let rows = []; try { rows = listRows(m, { q: w, limit: 4 }); } catch { continue; }
       rows = rows.filter(r => !seen.has(`${m}:${r.id}`));
       if (rows.length) found.push({ m, rows });
@@ -709,16 +752,18 @@ async function questionContext(user, text, sources) {
     const n = found.reduce((s, f) => s + f.rows.length, 0);
     if (!n || n > 10) continue;
     for (const { m, rows } of found) {
+      hitMods.add(m);
       rows.forEach(r => { seen.add(`${m}:${r.id}`); sources.push({ module: m, id: r.id, label: `${ENTITIES[m].singular || ENTITIES[m].label} #${r.id}` }); });
       facts.push(`${ENTITIES[m].label} with "${w}":\n${table(m, rows, role)}`);
     }
     if (w.includes(' ')) w.split(' ').forEach(x => covered.add(x)); // found as a pair: no need for each word alone
   }
-  for (const h of docs) { facts.push(`From WIESPL's document "${h.title}":\n${h.chunk.slice(0, 900)}`); sources.push({ doc: h.source, label: h.title }); }
+  for (const h of docs) { facts.push(`From WIESPL's document "${h.title}":\n${h.chunk.slice(0, 800)}`); sources.push({ doc: h.source, label: h.title }); }
   if (/\b(rate|rates|price|prices|cost|costs|value|valuation|worth)\b|किंमत|कीमत|दर\b/i.test(low) && !hasFunction(role, 'see_stock_value'))
     facts.unshift(`${user.name}'s role cannot see store prices, rates or stock value. If the question asks for one of those, say so plainly and give nothing else for it.`);
   let body = facts.join('\n\n');
-  if (body.length > 5000) body = body.slice(0, 5000) + '\n…';
+  // the engine on a PC's CPU reads ~45 tokens a second: every 1,000 characters here is ~6 s before the first word
+  if (body.length > 3800) body = body.slice(0, 3800) + '\n…';
   const now = new Date();
   return `Today: ${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} (${ymd(now)}). Asked by: ${user.name} (role ${role}).\n` +
     (body ? `Facts the CRM looked up for this question:\n${body}` : 'The CRM found no facts for this question by itself.') + `\n\nQuestion: ${text}`;
@@ -815,6 +860,21 @@ export function deleteConversation(user, id) {
   return { ok: true };
 }
 
+// a question that points back at the one before it
+const FOLLOW_UP = /\b(his|her|him|he|she|their|them|they|its|it|those|these|same|that one|this one)\b|^\s*(and|also|what about|how about)\b/i;
+// What a follow-up is looked up by. "what about his work?" after "about Sourav": the question before and this one.
+// "and in Pune?" after "vendors in Mumbai": this one's own words take the place of the old ones ("vendors in Pune").
+let MODULE_WORDS;
+function followUpLookup(prev, text) {
+  MODULE_WORDS ||= new Set(Object.entries(ENTITIES).flatMap(([m, e]) => [m, e.label, e.singular].filter(Boolean).join(' ').toLowerCase().split(/[^a-z]+/)));
+  const WORD = /[\p{L}\p{N}][\p{L}\p{N}./-]{2,}/gu;
+  const own = t => (String(t).toLowerCase().match(WORD) || []).filter(w => !STOP.has(w) && !MONTHS.includes(w) && !MODULE_WORDS.has(w) && !MODULE_WORDS.has(w.replace(/s$/, '')));
+  if (!own(text).length) return `${prev} ${text}`;
+  const drop = new Set(own(prev));
+  return `${String(prev).replace(WORD, w => (drop.has(w.toLowerCase()) ? '' : w))} ${text}`;
+}
+// models of 4B and less read Hindi and Marathi well but write them poorly (Qwen3 4B wrote "विज्ञापन", advertisement, for quotation)
+const SMALL_MODEL = /(^|[^\d.])(0\.5|1\.5|[1-4])b\b/i;
 // ---------------------------------------------------------------- one question, answered and streamed to the browser
 // The reply is newline-delimited JSON: {type:'conversation'|'status'|'token'|'reset'|'sources'|'done'|'error', ...}
 // The browser sends {text, conversation?}; the server keeps the conversation. (An older panel sends {messages}.)
@@ -844,6 +904,7 @@ export async function chat(req, res) {
   const t0 = Date.now(), sources = [];
   send({ type: 'status', text: 'Looking in the CRM…' });
   let quick = null, focus = null, question = '';
+  const extra = {}; // extra.table: records the CRM shows under the answer
   try {
     // the day's work (My tasks, approvals, POs to chase, material, late steps): written by the CRM at once
     quick = await workAnswer(user, text, screen, sources);
@@ -851,11 +912,18 @@ export async function chat(req, res) {
     if (!quick) { focus = await focusContext(user, text, screen, sources); if (focus?.direct) quick = focus.direct; }
   } catch (e) { console.error('AI: quick answer failed', e.message); quick = null; focus = null; }
   if (!quick) {
-    question = focus?.prompt || await questionContext(user, text, sources);
+    // a follow-up ("what about his work status?", "and in Pune?") names little itself: look it up together with the
+    // question before it, so the CRM finds the person or records it is about. A short "and… / what about…" always is one.
+    const prev = [...past].reverse().find(m => m.role === 'user')?.content;
+    const leadOn = !focus && !!prev && /^\s*(and|also|what about|how about)\b/i.test(text) && text.trim().split(/\s+/).length <= 6;
+    question = focus?.prompt || await questionContext(user, text, sources, leadOn ? followUpLookup(prev, text) : text, extra);
+    if (!focus && !leadOn && prev && question.includes('The CRM found no facts') && FOLLOW_UP.test(text)) question = await questionContext(user, text, sources, followUpLookup(prev, text), extra);
+    // a list: the CRM shows it as a table at once, the model only says what it means (writing the rows took it 20-30 s)
+    if (extra.table) question += '\n(The CRM has already shown these records to the user as a table: do not list them or repeat their details. Answer in one or two sentences: the count, and what stands out.)';
     // The small model on the office PC reads Hindi and Marathi well but writes them poorly: it answers those questions in
     // simple English unless the person asks for the language in words ("in Marathi"), or the admin set a bigger model.
     const l = replyLang(text, lang), asked = /\b(?:in|into)\s+(hindi|marathi)\b|(हिंदी|हिन्दी|मराठी)\s*(में|मध्ये|त)/i.test(text);
-    if (l && l !== 'English' && (asked || !/3b|1\.5b|0\.5b/i.test(cfg.model))) question += `\n(Answer in ${l}${focus ? '' : '; keep record numbers and names as they are'}.)`;
+    if (l && l !== 'English' && (asked || !SMALL_MODEL.test(cfg.model))) question += `\n(Answer in ${l}${focus ? '' : '; keep record numbers and names as they are'}.)`;
     else if (l && l !== 'English') question += '\n(Answer in simple English.)';
   }
   if (process.env.AI_DEBUG) console.log('[ai question]', question.slice(0, 700).replace(/\n/g, ' | '));
@@ -863,17 +931,19 @@ export async function chat(req, res) {
   const tools = TOOLS.map(t => ({ type: 'function', function: t }));
   const LABEL = { search_everything: 'Searching the CRM', describe_module: 'Reading the module', find_records: 'Looking up records', get_record: 'Opening a record', summarize: 'Counting', search_documents: 'Searching WIESPL documents' };
   let answer = '', failed = '', items = [];
+  // a list found by the CRM is shown at once; the model's sentence about it follows underneath
+  const lead = !quick && extra.table ? extra.table + '\n\n' : '';
   try {
     if (quick) { answer = quick; send({ type: 'token', text: quick }); }
-    else send({ type: 'status', text: focus ? 'Writing…' : 'Thinking…' });
+    else { if (lead) { answer = lead; send({ type: 'token', text: lead }); } send({ type: 'status', text: focus ? 'Writing…' : 'Thinking…' }); }
     for (let round = 0; !quick && round < 5; round++) {
       const { content, calls } = await streamRound(cfg, messages, tools, abort.signal, t => send({ type: 'token', text: t }));
-      answer = content;
+      answer = lead + content;
       if (isOllama()) messages.push({ role: 'assistant', content, ...(calls.length ? { tool_calls: calls.map(c => ({ function: { name: c.name, arguments: c.args } })) } : {}) });
       else messages.push({ role: 'assistant', content, ...(calls.length ? { tool_calls: calls.map(c => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } })) } : {}) });
       if (!calls.length) break;
       answer = '';
-      if (content) send({ type: 'reset' }); // text written before a lookup was the model thinking aloud: clear it
+      if (content) { send({ type: 'reset' }); if (lead) send({ type: 'token', text: lead }); } // text written before a lookup was the model thinking aloud: clear it
       for (const c of calls) {
         const fn = c.name, args = normArgs(c.args); c.args = args;
         send({ type: 'status', text: `${LABEL[fn] || fn}${args?.module ? ': ' + (ENTITIES[args.module]?.label || args.module) : args?.query ? ': ' + args.query : args?.text ? ': ' + args.text : ''}…` });
