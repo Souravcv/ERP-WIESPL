@@ -44,10 +44,14 @@ const kindOfText = s => {
   if (/\bE\.?A\.?\b|EXHAUST/.test(u)) return 'EAD';
   return null;
 };
-export const isDuctLayer = name => /DUCT|\b(SAD|RAD|FAD|EAD)\b/i.test(name) && !/TEXT|ANNO|DIM|TAG|NOTE/i.test(name);
+// "WIESPL-HVAC-SUPPLY DUCT", "SA DUCT." — not "CRC-HVAC-PRODUCTS", nor the architect's reference drawing (XREF)
+export const isDuctLayer = name => /(^|[^A-Z])DUCT|\b(SAD|RAD|FAD|EAD)\b/i.test(name) && !/TEXT|ANNO|DIM|TAG|NOTE|XREF|ARCH/i.test(name);
+// a size written on something that is not a duct: diffusers, grilles, dampers, plenums, core cut-outs, doors …
+const NOT_DUCT = /DIFFUSER|GRILL|DAMPER|PLENUM|CUT\s*-?\s*OUT|DOOR|WINDOW|FILTER|LOUVE?R|COLUMN|BEAM|SHAFT|OPENING/i;
 // "2333.33 CFM\n600X350 SAD" → { w: 600, h: 350, kind: 'SAD', cfm: 2333 }; null when the text is not a duct size
 export function ductLabel(text, layer = '') {
   const s = String(text || '');
+  if (NOT_DUCT.test(s)) return null;
   const m = s.match(/(\d{2,4})\s*(?:MM)?\s*[xX×*]\s*(\d{2,4})(?!\d)/);
   if (!m) return null;
   const w = Number(m[1]), h = Number(m[2]);
@@ -118,24 +122,51 @@ export function takeoff(plan, area = null) {
   if (!chains.length) notes.push('No duct layers found (a layer name with "DUCT", "SAD" or "RAD").');
 
   // along each chain a size holds until the next label; lines before the first label take the first one (the trunk)
-  const sum = new Map(), unmarked = [];
   for (const c of chains) {
-    const segs = c.segs.filter(g => !g.twin); if (!segs.length) continue;
-    let cur = segs.find(g => g.label)?.label || null;
-    if (!cur) { unmarked.push({ layer: c.layer, kind: c.kind, m: segs.reduce((a, g) => a + g.len, 0) }); continue; }
-    for (const g of segs) {
-      if (g.label) cur = g.label;
-      const key = `${cur.kind}|${cur.w}|${cur.h}`;
-      const e = sum.get(key) || { kind: cur.kind, w: cur.w, h: cur.h, m: 0, cfm: cur.cfm };
-      e.m += g.len; sum.set(key, e);
+    c.live = c.segs.filter(g => !g.twin);
+    let cur = c.live.find(g => g.label)?.label || null;
+    for (const g of c.live) { if (g.label) cur = g.label; g.size = cur; }
+    c.sized = !!cur;
+  }
+  // a duct drawn in many short pieces (each piece its own line): a piece without a label takes the size of the sized
+  // piece it touches (repeated, so the size runs along the duct); then, once, of a sized piece within 2.5 m
+  const gap = (c, d) => { let m = Infinity; for (const g of c.live) for (const k of d.live) m = Math.min(m, distToSeg(g.x1, g.y1, k.x1, k.y1, k.x2, k.y2), distToSeg(g.x2, g.y2, k.x1, k.y1, k.x2, k.y2), distToSeg(k.x1, k.y1, g.x1, g.y1, g.x2, g.y2), distToSeg(k.x2, k.y2, g.x1, g.y1, g.x2, g.y2)); return m; };
+  const box = c => { const xs = c.live.flatMap(g => [g.x1, g.x2]), ys = c.live.flatMap(g => [g.y1, g.y2]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+  for (const c of chains) if (c.live.length) c.box = box(c);
+  const near = (a, b, r) => a.box[0] - r <= b.box[2] && b.box[0] - r <= a.box[2] && a.box[1] - r <= b.box[3] && b.box[1] - r <= a.box[3];
+  let filled = 0, stuck = false;
+  for (const reach of [...Array(30).fill(0.3), 2.5]) {
+    if (stuck && reach < 1) continue; // nothing more touches: go on to the 2.5 m pass
+    const sized = chains.filter(c => c.sized && c.live.length);
+    let changed = 0;
+    for (const c of chains) {
+      if (c.sized || !c.live.length) continue;
+      let best = null, bestD = reach;
+      for (const d of sized) {
+        if (c.kind && d.kind && c.kind !== d.kind) continue;
+        if (!near(c, d, reach)) continue;
+        const dd = gap(c, d); if (dd <= bestD) { bestD = dd; best = d; }
+      }
+      if (best) { const size = best.live.find(g => g.size).size; for (const g of c.live) g.size = size; c.taken = true; changed++; }
     }
+    for (const c of chains) if (c.taken) c.sized = true;
+    filled += changed; stuck = !changed;
+  }
+  if (filled) notes.push(`${filled} duct piece(s) without their own label took the size of the duct piece they join.`);
+  // a duct drawn with two lines: its two sides were taken as one above; the pieces' lengths are summed per size
+  const sum = new Map(), unmarked = new Map();
+  for (const c of chains) for (const g of c.live || []) {
+    if (!g.size) { const u = unmarked.get(c.layer) || { kind: c.kind, m: 0, n: 0 }; u.m += g.len; unmarked.set(c.layer, u); continue; }
+    const s = g.size, key = `${s.kind}|${s.w}|${s.h}`;
+    const e = sum.get(key) || { kind: s.kind, w: s.w, h: s.h, m: 0, cfm: s.cfm };
+    e.m += g.len; sum.set(key, e);
   }
   const order = Object.keys(KINDS);
   const ducts = [...sum.values()]
     .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.w * b.h - a.w * a.h)
     .map(e => ({ kind: e.kind, w: e.w, h: e.h, len: Math.round(e.m * 10) * 100, qty: 1, cfm: e.cfm, on: true, src: 'drawing' }));
-  for (const u of unmarked) ducts.push({ kind: u.kind || 'SAD', w: '', h: '', len: Math.round(u.m * 10) * 100, qty: 1, cfm: null, on: false, src: `no size marked (${u.layer})` });
-  if (unmarked.length) notes.push(`${unmarked.length} duct run(s) without a size label: fill in the size and tick them to count them.`);
+  for (const [layer, u] of unmarked) if (u.m >= 0.5) ducts.push({ kind: u.kind || 'SAD', w: '', h: '', len: Math.round(u.m * 10) * 100, qty: 1, cfm: null, on: false, src: `no size marked (${layer})` });
+  if (unmarked.size) notes.push(`Duct lines with no size near them are listed per layer, unticked: fill in the size and tick them to count them.`);
   notes.push('Risers and drops (vertical runs) are not drawn in a plan: add their length to the trunk or as a new row.');
 
   // other items the drawing shows: outdoor units of WIESPL's scope (the "WIESPL" layers when the drawing has them), pipes
@@ -148,6 +179,15 @@ export function takeoff(plan, area = null) {
     if (!m) continue;
     const name = `${/OUTDOOR|ODU/i.test(m[3]) ? 'Outdoor unit' : m[3].toUpperCase() === 'AHU' ? 'AHU' : m[3][0].toUpperCase() + m[3].slice(1).toLowerCase() + ' unit'} ${Number(m[1])} ${m[2].toUpperCase() === 'TON' ? 'TR' : m[2].toUpperCase()}`;
     units.set(name, (units.get(name) || 0) + 1);
+  }
+  // diffusers and grilles: "16#SA DIFFUSER\nNECK SIZE- 300X300\nOUTER SIZE- 450X450" → 16 Nos of "SA diffuser, neck 300x300"
+  for (const t of plan.texts || []) {
+    if (!inArea(area, t.x, t.y) || (ours && !/WIESPL/i.test(t.layer))) continue;
+    const s = String(t.t); if (!/DIFFUSER|GRILL/i.test(s)) continue;
+    const n = s.match(/(\d+)\s*(?:#|NOS\.?|NO\.)/i), neck = s.match(/NECK\s*(?:SIZE)?\s*[-:]?\s*(\d{2,4}\s*[xX×]\s*\d{2,4})/i);
+    const what = s.split('\n')[0].replace(/^\s*\d+\s*(?:#|NOS\.?|NO\.)\s*/i, '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/^./, c => c.toUpperCase()).replace(/\b(sa|ra|fa|ea|lsd)\b/gi, x => x.toUpperCase());
+    const name = `${what || 'Diffuser'}${neck ? `, neck ${neck[1].replace(/\s+/g, '').toLowerCase()}` : ''}`;
+    units.set(name, (units.get(name) || 0) + (n ? Number(n[1]) : 1));
   }
   for (const [name, n] of units) items.push({ name, unit: 'Nos', qty: n, src: 'drawing' });
   for (const [layer, L] of Object.entries(plan.layers || {})) {
