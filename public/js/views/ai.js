@@ -1,7 +1,7 @@
 // 🤖 WIESPL AI: the AI's own page. On the left this person's conversations (kept on the server, private to them),
 // on the right the chat: ideas to start with, answers that stream in with the records they came from, Stop, voice.
 import { h, api, state, toast, fail, confirmBox } from '../ui.js';
-import { ask, messageEl, liveAnswer, ideas, aiStatus, statusText, aiSettings, micButton, say, hush } from '../ai-core.js';
+import { ask, messageEl, liveAnswer, ideas, aiStatus, statusText, aiSettings, micButton, say, hush, fileAttacher } from '../ai-core.js';
 
 let abortCtl = null; // the answer being written, if any (stopped when the person leaves or starts another chat)
 
@@ -24,6 +24,7 @@ export async function aiView(view, id) {
   const sendBtn = h('button.btn.aip-send', { type: 'button', title: 'Send (Enter)', 'aria-label': 'Send', disabled: true, onclick: () => send(input.value) }, '➤');
   const stopBtn = h('button.btn.aip-stop.hidden', { type: 'button', title: 'Stop the answer (Esc)', onclick: () => stop() }, '■ Stop');
   const mic = micButton(text => send(text)); mic.classList.add('hidden');
+  const att = fileAttacher(); // 📎 a PDF / Excel file to ask about
   const main = h('section.aip-main',
     h('header.aip-head',
       h('button.btn.small.aip-menu', { type: 'button', title: 'Your chats', onclick: () => side.classList.toggle('open') }, '☰'),
@@ -32,7 +33,7 @@ export async function aiView(view, id) {
       speakBtn,
       admin ? h('button.btn.small', { type: 'button', title: 'AI settings and documents', onclick: () => aiSettings().then(refreshStatus).catch(fail) }, '⚙') : null),
     log,
-    h('div.aip-compose', h('div.aip-box', mic, input, stopBtn, sendBtn)),
+    h('div.aip-compose', att.chip, h('div.aip-box', mic, att.btn, input, stopBtn, sendBtn)),
     h('div.aip-fine', 'WIESPL AI can make mistakes. Check important numbers in the records it links to.'));
   view.replaceChildren(h('div.aip', side, main));
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 200) + 'px'; sendBtn.disabled = !input.value.trim(); };
@@ -59,6 +60,7 @@ export async function aiView(view, id) {
     conv = null;
     if (cid) { try { conv = await api('/ai/conversations/' + cid); } catch (e) { fail(e); history.replaceState(history.state, '', '#/ai'); } }
     title.textContent = conv?.title || 'New chat';
+    att.set(conv?.file);
     showList(); render(); input.focus();
   }
   function render() {
@@ -83,13 +85,16 @@ export async function aiView(view, id) {
   // ---- asking
   async function send(text) {
     text = String(text || '').trim(); if (!text || busyNow) return;
+    if (att.busy()) return toast('Wait until the file is read', true);
+    const file = att.forSend(), fileName = att.newName();
     busyNow = true; input.value = ''; grow(); sendBtn.classList.add('hidden'); stopBtn.classList.remove('hidden'); headOrb.classList.add('busy');
     if (!conv) { conv = { id: null, title: text.slice(0, 80), messages: [] }; title.textContent = conv.title; }
-    conv.messages.push({ role: 'user', content: text }); render();
+    conv.messages.push({ role: 'user', content: text, ...(fileName ? { file: fileName } : {}) }); render();
     const live = liveAnswer(); log.append(live.el); log.scrollTop = log.scrollHeight;
     const ctl = abortCtl = new AbortController();
     try {
-      await ask({ text, conversation: conv.id, signal: ctl.signal, onEvent: ev => {
+      await ask({ text, conversation: conv.id, file, signal: ctl.signal, onEvent: ev => {
+        if (ev.type === 'conversation') att.sent();
         if (ev.type === 'conversation' && !conv.id) { conv.id = ev.id; history.replaceState(history.state, '', `#/ai/${ev.id}`); loadList(); }
         live.on(ev); log.scrollTop = log.scrollHeight;
       } });

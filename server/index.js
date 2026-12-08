@@ -384,6 +384,8 @@ api.get('/ai/conversations/:id', wrap(req => ai.getConversation(req.user, req.pa
 api.patch('/ai/conversations/:id', wrap(req => ai.renameConversation(req.user, req.params.id, req.body?.title)));
 api.delete('/ai/conversations/:id', wrap(req => ai.deleteConversation(req.user, req.params.id)));
 api.post('/ai/voice', express.raw({ type: () => true, limit: '25mb' }), wrap(req => ai.transcribe(req.body)));
+// a PDF / Excel / CSV attached to one's own chat: any logged-in person, kept with their own user id only
+api.post('/ai/attach', express.raw({ type: () => true, limit: '25mb' }), wrap(req => ai.attachFile(req.user, req.query.name, req.body)));
 api.get('/ai/status', wrap(async req => { const s = await ai.status(); return req.user.role === 'admin' ? { ...s, indexing: ai.indexingNow() } : { ok: s.ok, chatModel: s.chatModel, voice: s.voice, error: s.error }; }));
 api.put('/ai/settings', requireRole(), wrap(req => ai.saveAiConfig(req.body, req.user)));
 api.post('/ai/reindex', requireRole(), wrap(req => ai.reindex(req.user)));

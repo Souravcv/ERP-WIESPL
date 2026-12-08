@@ -146,6 +146,7 @@ export function migrateAi() {
     CREATE TABLE IF NOT EXISTS ai_conversations (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '',
       messages TEXT NOT NULL DEFAULT '[]', created_at TEXT DEFAULT (datetime('now','localtime')), updated_at TEXT DEFAULT (datetime('now','localtime')));
     CREATE INDEX IF NOT EXISTS ix_ai_conversations_user ON ai_conversations(user_id, updated_at);`);
+  migrateAiFiles();
   fs.mkdirSync(DOCS_DIR, { recursive: true });
 }
 
@@ -208,12 +209,13 @@ export function deleteDoc(name, user) {
   audit(user.name, 'ai_docs', null, 'delete', path.basename(f));
   return { ok: true };
 }
-async function pdfText(buf) {
+// marks: start each page with "[Page n]" (a document attached to a chat, so answers can say where)
+async function pdfText(buf, marks = false) {
   let pdfjs;
   try { pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs'); } catch { throw new Error('PDF reading needs the pdfjs-dist package (npm install)'); }
   const doc = await pdfjs.getDocument({ data: new Uint8Array(buf), useSystemFonts: true, isEvalSupported: false }).promise;
   const pages = [];
-  for (let p = 1; p <= doc.numPages; p++) { const c = await (await doc.getPage(p)).getTextContent(); pages.push(c.items.map(i => i.str + (i.hasEOL ? '\n' : ' ')).join('')); }
+  for (let p = 1; p <= doc.numPages; p++) { const c = await (await doc.getPage(p)).getTextContent(); const t = c.items.map(i => i.str + (i.hasEOL ? '\n' : ' ')).join(''); pages.push(marks ? (t.trim() ? `[Page ${p}]\n${t}` : '') : t); }
   return pages.join('\n\n');
 }
 const strip = html => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
@@ -274,6 +276,153 @@ async function searchDocs(query, k = 5) {
   const qn = Math.hypot(...q) || 1;
   const scored = rows.map(r => { const v = new Float32Array(r.vec.buffer, r.vec.byteOffset, r.vec.byteLength / 4); let dot = 0, n = 0; for (let i = 0; i < v.length; i++) { dot += v[i] * q[i]; n += v[i] * v[i]; } return { ...r, score: dot / (qn * (Math.sqrt(n) || 1)) }; });
   return scored.sort((a, b) => b.score - a.score).slice(0, k).filter(r => r.score > 0.35);
+}
+
+// ---------------------------------------------------------------- a document attached to a chat (PDF, Excel, CSV, text)
+// Anyone may attach one to their own chat. The CRM reads it once (PDF text page by page; every sheet of an Excel file,
+// with its row counts, column totals and counts per value worked out here, as small models cannot add up) and keeps the
+// text with the conversation: questions in that chat are answered from it until the person removes it (✕).
+const FILE_TYPES = /\.(pdf|xlsx|xlsm|csv|txt|md|json)$/i;
+const cellText = v => {
+  if (v == null) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'object') { if ('result' in v) return cellText(v.result); if (v.richText) return v.richText.map(r => r.text).join(''); if ('text' in v) return String(v.text); if (v.error) return ''; return ''; }
+  return String(v);
+};
+const inr = n => (Math.round(n * 100) / 100).toLocaleString('en-IN');
+async function excelText(buf) {
+  const ExcelJS = (await import('exceljs')).default, wb = new ExcelJS.Workbook();
+  try { await wb.xlsx.load(buf); } catch { throw new HttpError(400, 'This Excel file could not be read. Save it as .xlsx and attach it again.'); }
+  const parts = [], info = [];
+  for (const ws of wb.worksheets.slice(0, 8)) {
+    const rows = [];
+    ws.eachRow({ includeEmpty: false }, r => {
+      const vals = [];
+      // a merged block keeps its value once (exceljs repeats it in every cell of the block)
+      r.eachCell({ includeEmpty: true }, (c, i) => { vals[i - 1] = c.isMerged && c.master && c.master !== c ? '' : cellText(c.value).replace(/\s+/g, ' ').trim(); });
+      if (vals.some(Boolean)) rows.push(vals);
+    });
+    const t = sheetText(ws.name.trim(), rows); if (t) { parts.push(t.text); info.push(t.info); }
+  }
+  return { text: parts.join('\n\n'), info: info.join(' · ') };
+}
+// One table (an Excel sheet, a CSV file) as text for the model: the header row found under any letterhead, the rows,
+// and the sums / counts per column worked out here.
+// words of a table's header row (WIESPL sheets start with a letterhead and the client's address above the table)
+const HEAD_WORD = /^(sr\.?|s\.?\s?no\.?|sr\.?\s?no\.?|no\.?|item|items|description|particulars?|specification|component|material|make|brand|model|size|qty|quantity|uom|unit|units|rate|price|amount|total|value|remarks?|code|hsn|gst|area|room|location|name|date|status|category|type|vendor|drg|drawing)\b/i;
+const NOT_SUMMED = /(^|\W)(sr|s\.?\s?no|no\.?|code|id|phone|mobile|pin|year|date|hsn|gst ?%|drg|drawing)(\W|$)/i;
+const COUNTED = /status|category|type|make|brand|uom|unit|group|department|vendor|location|room/i;
+function sheetText(name, rows) {
+  if (!rows.length) return null;
+  // the header: of the first 30 rows, the one most like column names ("Sr No | Description | Qty | Rate | Amount")
+  let hi = 0, best = -1;
+  rows.slice(0, 30).forEach((r, i) => {
+    const cells = r.filter(Boolean), short = cells.filter(c => c.length <= 30 && !/^[\d.,\s₹-]+$/.test(c));
+    const s = cells.filter(c => HEAD_WORD.test(c)).length * 3 + short.length;
+    if (cells.length >= 2 && s > best) { best = s; hi = i; }
+  });
+  const head = rows[hi].map((c, i) => c || `Column ${i + 1}`), all = rows.slice(hi + 1);
+  const cols = Math.max(head.length, ...all.map(r => r.length));
+  // rows that are themselves totals ("Total", "Grand Total", "Sub Total"): given as they are, and left out of the sums
+  const isTotal = r => r.some(c => /^(grand\s*|sub\s*-?\s*)?total\b|^net (amount|total)|^amount in words/i.test(c || ''));
+  const totals = all.filter(isTotal), body = all.filter(r => !isTotal(r));
+  const stats = [];
+  for (let i = 0; i < cols; i++) {
+    const vals = body.map(r => r[i]).filter(v => v !== undefined && v !== ''), nums = vals.map(v => Number(String(v).replace(/[,₹\s]/g, ''))).filter(n => Number.isFinite(n));
+    if (vals.length >= 2 && nums.length >= vals.length * 0.8 && !NOT_SUMMED.test(head[i] || '')) {
+      const sum = nums.reduce((a, b) => a + b, 0);
+      if (/rate|price|%|percent/i.test(head[i])) stats.push(`${head[i]}: lowest ${inr(Math.min(...nums))}, highest ${inr(Math.max(...nums))}`); // a sum of rates means nothing
+      else stats.push(`${head[i]}: sum ${inr(sum)}, lowest ${inr(Math.min(...nums))}, highest ${inr(Math.max(...nums))} (${nums.length} rows have a number)`);
+    } else if (vals.length >= 4 && COUNTED.test(head[i] || '')) {
+      const c = new Map(); for (const v of vals) c.set(v, (c.get(v) || 0) + 1);
+      if (c.size >= 2 && c.size <= 12) stats.push(`${head[i]}: ${[...c].sort((a, b) => b[1] - a[1]).map(([v, n]) => `${v} ${n}`).join(', ')}`);
+    }
+  }
+  // amounts and quantities per category / type / make ("how much is HVAC?"): added up here, never by the model
+  const num = v => Number(String(v ?? '').replace(/[,₹\s]/g, ''));
+  const isNumCol = i => { const v = body.map(r => r[i]).filter(x => x !== undefined && x !== ''); return v.length >= 2 && v.filter(x => Number.isFinite(num(x))).length >= v.length * 0.8; };
+  const sumCols = head.map((h, i) => i).filter(i => /amount|total|value|qty|quantity/i.test(head[i]) && !NOT_SUMMED.test(head[i]) && isNumCol(i)).slice(0, 2);
+  for (const ci of head.map((h, i) => i).filter(i => COUNTED.test(head[i]) && !/uom|unit/i.test(head[i]))) {
+    const groups = new Map(); for (const r of body) { const k = r[ci]; if (k) groups.set(k, r); }
+    if (groups.size < 2 || groups.size > 12) continue;
+    for (const si of sumCols) {
+      const by = new Map(); for (const r of body) { const k = r[ci], n = num(r[si]); if (k && Number.isFinite(n)) by.set(k, (by.get(k) || 0) + n); }
+      stats.push(`${head[si]} by ${head[ci]}: ${[...by].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${inr(v)}`).join(', ')}`);
+    }
+  }
+  for (const r of totals.slice(0, 6)) stats.push(`Total row in the sheet: ${r.map((c, i) => (c ? (i && head[i] && !/^Column \d+$/.test(head[i]) && !isTotal([c]) ? `${head[i]} ${c}` : c) : '')).filter(Boolean).join(', ')}`);
+  const title = rows.slice(0, hi).map(r => r.filter(Boolean).join(' ')).filter(Boolean).join(' / ').slice(0, 300);
+  return {
+    text: `Sheet "${name}"${title ? ` (${title})` : ''}: ${body.length} rows, ${cols} columns.\n` +
+      (stats.length ? `Worked out by the CRM over all ${body.length} rows:\n${stats.map(s => '- ' + s).join('\n')}\n` : '') +
+      `Rows:\n${head.join(' | ')}\n${all.map(r => Array.from({ length: cols }, (_, i) => (r[i] || '').slice(0, 80)).join(' | ')).join('\n')}`,
+    info: `${name}: ${body.length} rows`,
+  };
+}
+// CSV lines into cells (quoted cells may hold commas and "" for a quote)
+function csvRows(text) {
+  const rows = [];
+  for (const line of text.replace(/^﻿/, '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const cells = []; let cur = '', q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+      else if (ch === '"') q = true; else if (ch === ',') { cells.push(cur.trim()); cur = ''; } else cur += ch;
+    }
+    cells.push(cur.trim()); rows.push(cells);
+  }
+  return rows;
+}
+export function migrateAiFiles() {
+  db.exec(`CREATE TABLE IF NOT EXISTS ai_files (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, conversation_id INTEGER, name TEXT NOT NULL,
+    info TEXT, text TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now','localtime')));
+    CREATE INDEX IF NOT EXISTS ix_ai_files_conv ON ai_files(conversation_id);`);
+}
+export async function attachFile(user, name, buf) {
+  const safe = path.basename(String(name || 'document')).replace(/[^\w .()&-]+/g, '_').slice(0, 120);
+  if (/\.xls$/i.test(safe)) throw new HttpError(400, 'Old Excel (.xls) files cannot be read: open it in Excel, Save As .xlsx, and attach that.');
+  if (!FILE_TYPES.test(safe)) throw new HttpError(400, 'Attach a PDF, an Excel file (.xlsx), or a CSV or text file');
+  if (!buf?.length) throw new HttpError(400, 'The file is empty');
+  let text = '', info = '';
+  if (/\.pdf$/i.test(safe)) {
+    try { text = await pdfText(buf, true); } catch { throw new HttpError(400, 'This PDF could not be read (it may be damaged or password-protected)'); }
+    const pages = (text.match(/\[Page \d+\]/g) || []).length;
+    if (text.replace(/\[Page \d+\]/g, '').trim().length < 20) throw new HttpError(400, 'This PDF has no text in it: it is a scanned picture, which the AI cannot read yet. Attach the original file (Word / Excel / a PDF saved from it).');
+    info = `${pages} page${pages === 1 ? '' : 's'} with text`;
+  } else if (/\.xls[xm]$/i.test(safe)) ({ text, info } = await excelText(buf));
+  else if (/\.csv$/i.test(safe)) {
+    const t = sheetText(safe.replace(/\.csv$/i, ''), csvRows(buf.toString('utf8')));
+    if (t) ({ text, info } = t);
+  } else { text = buf.toString('utf8'); info = `${text.length.toLocaleString('en-IN')} characters`; }
+  if (!text.trim()) throw new HttpError(400, 'Nothing to read in this file');
+  text = text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').slice(0, 2_000_000);
+  // files attached but never asked about, or taken off their chat, are kept a day
+  db.prepare("DELETE FROM ai_files WHERE conversation_id IS NULL AND created_at < datetime('now', 'localtime', '-1 day')").run();
+  const id = Number(db.prepare('INSERT INTO ai_files (user_id, name, info, text) VALUES (?, ?, ?, ?)').run(user.id, safe, info, text).lastInsertRowid);
+  return { id, name: safe, info };
+}
+const convFile = (user, convId, cols = 'id, name, info, text') => db.prepare(`SELECT ${cols} FROM ai_files WHERE conversation_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1`).get(convId, user.id) || null;
+// The parts of the file that answer the question, ~2,800 characters at most (each 1,000 is ~6 s for the engine to
+// read): all of a small file; of a long one the summary lines of each sheet, then the passages with the most words of
+// the question (in the order they come), or the beginning when the question asks what the whole thing is about.
+const FILE_STOP = new Set(('what which who whom whose where when why how the and for are was were is be been this that these those there their them they you your our has have had does did not but its with from into about give tell show list find all any some each every much many please can could would should will shall may might also than then just only very more most less file files document documents pdf excel sheet sheets attached page pages workbook here it in of to on at by as or an a me my mine i we us').split(' '));
+function fileFacts(f, text) {
+  const MAX = 2800, all = f.text;
+  if (all.length <= MAX) return { body: all, part: false };
+  // the counts and totals of each Excel sheet always go
+  const head = [...all.matchAll(/Sheet "[^"]*"[^\n]*\n(?:Worked out by the CRM[^\n]*\n(?:- [^\n]*\n)*)?/g)].map(m => m[0].trim()).join('\n').slice(0, 1400);
+  let room = MAX - head.length;
+  const pieces = []; for (let i = 0; i < all.length; i += 700) pieces.push({ i, t: all.slice(i, i + 700) });
+  // the question's words, less the ones every passage has ("total", "amount", "rate" do count here: a sheet's totals are what is asked)
+  const words = [...new Set((String(text).toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}./-]{2,}/gu) || []).filter(w => !FILE_STOP.has(w)))];
+  const whole = SUMMARY.test(text) || /\b(what is (this|it)|about what|explain|overview|main points|key points)\b/i.test(text) || !words.length;
+  const score = p => { const low = p.t.toLowerCase(); return words.reduce((s, w) => s + Math.min(3, low.split(w).length - 1), 0); };
+  const ranked = whole ? pieces : pieces.map(p => ({ ...p, s: score(p) })).filter(p => p.s > 0).sort((a, b) => b.s - a.s);
+  const chosen = [];
+  for (const p of (ranked.length ? ranked : pieces)) { if (room < 300) break; chosen.push({ i: p.i, t: p.t.slice(0, room).trim() }); room -= Math.min(p.t.length, room) + 5; }
+  chosen.sort((a, b) => a.i - b.i); // back in document order
+  return { body: [head, ...chosen.map(c => `[…] ${c.t}`)].filter(Boolean).join('\n'), part: true };
 }
 
 // ---------------------------------------------------------------- what the model may do: read-only tools
@@ -848,7 +997,7 @@ export function listConversations(user) {
 export function getConversation(user, id) {
   const c = db.prepare('SELECT id, title, messages, created_at, updated_at FROM ai_conversations WHERE id = ? AND user_id = ?').get(Number(id), user.id);
   if (!c) throw new HttpError(404, 'That conversation is not there any more');
-  return { ...c, messages: JSON.parse(c.messages) };
+  return { ...c, messages: JSON.parse(c.messages), file: convFile(user, c.id, 'id, name, info') };
 }
 export function renameConversation(user, id, title) {
   const t = String(title || '').trim().slice(0, 80); if (!t) throw new HttpError(400, 'Give it a name');
@@ -857,6 +1006,7 @@ export function renameConversation(user, id, title) {
 }
 export function deleteConversation(user, id) {
   db.prepare('DELETE FROM ai_conversations WHERE id = ? AND user_id = ?').run(Number(id), user.id);
+  db.prepare('DELETE FROM ai_files WHERE conversation_id = ? AND user_id = ?').run(Number(id), user.id);
   return { ok: true };
 }
 
@@ -894,24 +1044,44 @@ export async function chat(req, res) {
     }
     past = conv ? JSON.parse(conv.messages).slice(-12).map(m => ({ role: m.role, content: String(m.content || '').slice(0, 4000) })) : [];
   }
+  // a file attached with this question (checked before the answer starts, so a wrong one is a plain error)
+  let file = null;
+  if (!legacy && b.file) {
+    file = db.prepare('SELECT id, name, info, text FROM ai_files WHERE id = ? AND user_id = ?').get(Number(b.file), user.id);
+    if (!file) throw new HttpError(404, 'That attached file is not there any more: attach it again');
+  }
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
   const send = o => { try { res.write(JSON.stringify(o) + '\n'); } catch { /* the browser went away */ } };
   const abort = new AbortController(); res.on('close', () => abort.abort());
   if (!legacy) {
     if (!conv) conv = { id: Number(db.prepare('INSERT INTO ai_conversations (user_id, title, messages) VALUES (?, ?, ?)').run(user.id, text.replace(/\s+/g, ' ').slice(0, 80), '[]').lastInsertRowid), title: text.replace(/\s+/g, ' ').slice(0, 80) };
     send({ type: 'conversation', id: conv.id, title: conv.title });
+    // the chat's file: the one attached now (kept with the chat), none when the person took it off (file: 0), else the
+    // one kept from before
+    if (file) db.prepare('UPDATE ai_files SET conversation_id = ? WHERE id = ?').run(conv.id, file.id);
+    else if (b.file === 0) db.prepare('UPDATE ai_files SET conversation_id = NULL WHERE conversation_id = ? AND user_id = ?').run(conv.id, user.id);
+    else file = convFile(user, conv.id);
   }
   const t0 = Date.now(), sources = [];
-  send({ type: 'status', text: 'Looking in the CRM…' });
+  send({ type: 'status', text: file ? `Reading ${file.name}…` : 'Looking in the CRM…' });
   let quick = null, focus = null, question = '';
   const extra = {}; // extra.table: records the CRM shows under the answer
-  try {
+  if (!file) try {
     // the day's work (My tasks, approvals, POs to chase, material, late steps): written by the CRM at once
     quick = await workAnswer(user, text, screen, sources);
     // a summary of one record, or a message drafted from it: the record and its linked records go with the question
     if (!quick) { focus = await focusContext(user, text, screen, sources); if (focus?.direct) quick = focus.direct; }
   } catch (e) { console.error('AI: quick answer failed', e.message); quick = null; focus = null; }
-  if (!quick) {
+  if (file) {
+    // a question about the attached file: the parts of it that answer the question go with it
+    const ff = fileFacts(file, text), now = new Date();
+    sources.push({ doc: 'file:' + file.name, label: file.name });
+    question = `Today: ${now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}. Asked by: ${user.name} (role ${user.role}).\n` +
+      `The user attached the document "${file.name}" (${file.info}). ${ff.part ? 'It is long: here are the parts that match the question ([…] starts a part). Totals and counts of Excel sheets were worked out by the CRM over the whole sheet.' : 'Here it is in full.'}\n` +
+      `---\n${ff.body}\n---\nAnswer from this document only; do not use tools. If it does not say, say so plainly${ff.part ? ' (only parts of it were given: the person can ask about a specific section or term)' : ''}. Use the totals and counts given; never add up numbers yourself.${/\.pdf$/i.test(file.name) ? ' Give the page ([Page n]) when it helps.' : ''}\n\nQuestion: ${text}`;
+    const l = replyLang(text, lang);
+    if (l && l !== 'English') question += SMALL_MODEL.test(cfg.model) && !/\b(?:in|into)\s+(hindi|marathi)\b/i.test(text) ? '\n(Answer in simple English.)' : `\n(Answer in ${l}.)`;
+  } else if (!quick) {
     // a follow-up ("what about his work status?", "and in Pune?") names little itself: look it up together with the
     // question before it, so the CRM finds the person or records it is about. A short "and… / what about…" always is one.
     const prev = [...past].reverse().find(m => m.role === 'user')?.content;
@@ -964,7 +1134,7 @@ export async function chat(req, res) {
     if (conv) { // keep the question and the answer (or what there was of it) with the conversation
       try {
         const all = JSON.parse(db.prepare('SELECT messages FROM ai_conversations WHERE id = ?').get(conv.id)?.messages || '[]');
-        all.push({ role: 'user', content: text, at: stamp() });
+        all.push({ role: 'user', content: text, at: stamp(), ...(b.file && file ? { file: file.name } : {}) });
         const reply = answer.trim() + (abort.signal.aborted ? (answer.trim() ? ' …' : '(stopped)') : '');
         all.push({ role: 'assistant', content: reply || (failed ? '⚠️ ' + failed : 'I could not find an answer to that.'), sources: items, at: stamp(), seconds: Math.round((Date.now() - t0) / 1000), ...(failed && !abort.signal.aborted ? { error: true } : {}) });
         db.prepare("UPDATE ai_conversations SET messages = ?, updated_at = datetime('now','localtime') WHERE id = ?").run(JSON.stringify(all.slice(-80)), conv.id);

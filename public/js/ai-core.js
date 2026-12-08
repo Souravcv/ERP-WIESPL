@@ -26,10 +26,11 @@ export function md(text) {
 }
 
 // ---- asking: onEvent gets {type: conversation | status | token | reset | sources | done | error, ...}
-export async function ask({ text, conversation, signal, onEvent }) {
+// file: the id of a file attached with this question, 0 to take the chat's file off, undefined to keep it as it is
+export async function ask({ text, conversation, file, signal, onEvent }) {
   const res = await fetch('/api/ai/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
     // the screen it is asked on ("summarise this enquiry") and the screen language (Marathi → answers in Marathi where the model can)
-    body: JSON.stringify({ text, ...(conversation ? { conversation } : {}), screen: location.hash, lang: (() => { try { return localStorage.getItem('wiespl-lang') || 'en'; } catch { return 'en'; } })() }) });
+    body: JSON.stringify({ text, ...(conversation ? { conversation } : {}), ...(file !== undefined ? { file } : {}), screen: location.hash, lang: (() => { try { return localStorage.getItem('wiespl-lang') || 'en'; } catch { return 'en'; } })() }) });
   if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `Request failed (${res.status})`); }
   const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '';
   for (;;) {
@@ -45,7 +46,7 @@ const srcLink = s => s.module && s.id ? h('a.ai-chip', { href: `#/view/${s.modul
   : h('span.ai-chip', `📄 ${s.label || s.doc}`);
 export function messageEl(m) {
   const b = h('div.ai-msg.' + m.role + (m.error ? '.err' : ''));
-  if (m.role === 'user') { b.textContent = m.content; return b; }
+  if (m.role === 'user') { if (m.file) b.append(h('div.ai-file-sent', `📎 ${m.file}`)); b.append(m.content); return b; }
   const body = h('div.ai-body'); body.innerHTML = md(m.content); b.append(body);
   if (m.sources?.length) b.append(h('div.ai-src', h('span.muted', 'From'), m.sources.map(srcLink)));
   if (m.content) b.append(h('div.ai-foot',
@@ -71,6 +72,40 @@ export function liveAnswer() {
       else if (ev.type === 'error') throw new Error(ev.text);
     },
     stop() { clearInterval(timer); reply.seconds ??= Math.round((Date.now() - t0) / 1000); reply.at = new Date().toLocaleString('sv-SE').slice(0, 16); },
+  };
+}
+
+// ---- a PDF / Excel file attached to the chat: a 📎 button, and a chip above the box while the chat is about the file.
+// The server reads the file at once and keeps it with the conversation; ✕ takes it off (the next question says so).
+export function fileAttacher() {
+  let file = null, linked = false, dropped = false, busy = false;
+  const pick = h('input.hidden', { type: 'file', accept: '.pdf,.xlsx,.xlsm,.csv,.txt,.md', onchange: () => { const f = pick.files[0]; pick.value = ''; if (f) upload(f); } });
+  const chip = h('div.ai-file.hidden');
+  const btn = h('button.btn.ai-attach', { type: 'button', title: 'Attach a PDF or Excel file and ask about it', 'aria-label': 'Attach a file', onclick: () => { if (!busy) pick.click(); } }, '📎');
+  function show() {
+    if (busy) { chip.replaceChildren(h('span.ai-spin'), h('span', `Reading ${busy}…`)); chip.classList.remove('hidden'); return; }
+    if (!file) { chip.replaceChildren(); chip.classList.add('hidden'); return; }
+    chip.replaceChildren(h('span.ai-file-ic', /\.pdf$/i.test(file.name) ? '📄' : /\.(xlsx|xlsm|csv)$/i.test(file.name) ? '📊' : '📝'),
+      h('span.ai-file-t', h('b', file.name), h('small.muted', `${file.info ? file.info + ' · ' : ''}questions in this chat are answered from this file`)),
+      h('button.ai-mini', { type: 'button', title: 'Stop asking about this file', 'aria-label': 'Remove the file', onclick: () => { if (linked) dropped = true; file = null; linked = false; show(); } }, '✕'));
+    chip.classList.remove('hidden');
+  }
+  async function upload(f) {
+    if (f.size > 25 * 1024 * 1024) return toast('The file is too big (25 MB at most)', true);
+    busy = f.name; btn.disabled = true; show();
+    try { file = await api('/ai/attach?name=' + encodeURIComponent(f.name), { method: 'POST', raw: f }); linked = false; dropped = false; toast(`${file.name} is read: ask your question`); }
+    catch (e) { fail(e); }
+    finally { busy = false; btn.disabled = false; show(); }
+  }
+  return {
+    btn: h('span.ai-attach-wrap', btn, pick), chip,
+    busy: () => !!busy,
+    // what the next question sends: the new file's id, 0 when the chat's file was taken off, else nothing
+    forSend: () => (file && !linked ? file.id : dropped ? 0 : undefined),
+    newName: () => (file && !linked ? file.name : null),
+    sent() { if (file) linked = true; dropped = false; },
+    // the file kept with a conversation that is opened (or none)
+    set(f) { file = f || null; linked = !!f; dropped = false; show(); },
   };
 }
 

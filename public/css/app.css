@@ -836,6 +836,14 @@ body.ai-page .ai-fab, body.ai-page .ai-panel { display: none !important; }
 .ai-hello { color: var(--text-2); font-size: 14px; } .ai-hello .btn { margin: 4px 4px 0 0; text-align: left; }
 .ai-input { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--border); align-items: flex-end; }
 .ai-input textarea { flex: 1; resize: none; min-height: 38px; max-height: 120px; }
+/* 📎 a file attached to the chat: the chip above the box, and the file's name on the question it came with */
+.ai-attach-wrap { display: contents; }
+.ai-file { display: flex; align-items: center; gap: 10px; margin: 0 10px 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); font-size: 13px; }
+.aip-compose .ai-file { margin: 0 0 8px; }
+.ai-file-ic { font-size: 20px; }
+.ai-file-t { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ai-file-t b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-file-sent { font-size: 12px; opacity: .85; margin-bottom: 4px; }
 .ai-mic.on, .ai-panel header .btn.on, .aip-head .btn.on { background: var(--bad-bg); border-color: var(--bad); }
 
 /* one message (panel and page) */
@@ -948,6 +956,7 @@ span.ai-chip { color: var(--text-2); }
   box-shadow: 0 8px 30px rgba(16,24,40,.10); transition: border-color .15s, box-shadow .15s; }
 .aip-box:focus-within { border-color: var(--ai-1); box-shadow: 0 0 0 4px rgba(109,93,252,.14), 0 8px 30px rgba(16,24,40,.12); }
 .aip-input { flex: 1; resize: none; min-height: 44px; max-height: 200px; font-size: 15px; padding: 11px 8px; border: 0 !important; outline: none; box-shadow: none !important; background: transparent; line-height: 1.4; }
+.aip-box .ai-attach { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 12px; border: 0; background: var(--neutral-bg); margin-bottom: 2px; }
 .aip-box .ai-mic { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 12px; border: 0; background: var(--neutral-bg); margin-bottom: 2px; }
 .aip-send { width: 44px; height: 44px; padding: 0; justify-content: center; border: 0; border-radius: 14px; color: #fff; font-size: 18px; background: var(--ai-grad);
   box-shadow: 0 6px 16px rgba(79,70,229,.35); transition: transform .12s, opacity .12s; }
