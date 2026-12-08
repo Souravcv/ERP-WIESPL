@@ -47,7 +47,8 @@ function toDxf(a) {
 
 async function read(a) {
   const conv = await toDxf(a);
-  const ok = await readFile(a, conv ? conv.file : a.full, conv ? 'oda' : null);
+  // "libredwg": ODA is installed but could not convert this one; marked, so it is not tried again on every open
+  const ok = await readFile(a, conv ? conv.file : a.full, conv ? 'oda' : /\.dwg$/i.test(a.full) && odaPath() ? 'libredwg' : null);
   conv?.cleanup();
   return ok;
 }
@@ -67,7 +68,11 @@ function readFile(a, file, via) {
 }
 
 // A 3D older than its drawing belongs to an earlier file that had the same number: read the drawing again.
-export const planReady = a => { try { return fs.statSync(planFile(a.id)).mtimeMs >= fs.statSync(a.full).mtimeMs; } catch { return false; } };
+// So is a DWG's 3D made before ODA File Converter was installed (libredwg garbles some drawings): its saved plan ends
+// with "via" only when this server read it with ODA at hand ("oda", or "libredwg" when ODA could not convert it).
+const readTail = (file, n = 64) => { const fd = fs.openSync(file, 'r'); try { const size = fs.fstatSync(fd).size, b = Buffer.alloc(Math.min(n, size)); fs.readSync(fd, b, 0, b.length, size - b.length); return b.toString('latin1'); } finally { fs.closeSync(fd); } };
+const beforeOda = a => /\.dwg$/i.test(a.full) && !!odaPath() && !readTail(planFile(a.id)).includes('"via":');
+export const planReady = a => { try { return fs.statSync(planFile(a.id)).mtimeMs >= fs.statSync(a.full).mtimeMs && !beforeOda(a); } catch { return false; } };
 
 export function preparePlan(a) {
   if (planReady(a)) return Promise.resolve(true);
