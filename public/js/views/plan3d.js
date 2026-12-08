@@ -4,6 +4,7 @@
 import { h, api, toast, fail, goBack } from '../ui.js';
 import { guessRole } from '../plan-extract.js';
 import { roomSize, isOt, openOtStudio, finishText, quantitiesDialog } from './plan3d-extras.js';
+import { ductBoqDialog } from './plan3d-boq.js';
 import { findRoom, highlightMeshes, otMark, disposeGroup, DEFAULT_FINISH, BRIEF_NAMES } from './plan3d-rooms.js';
 import { makeFitKit, fitOtRoom, restyle, mergeStatic } from './plan3d-otfit.js';
 import { OT_FINISHES, FLOOR_COLOURS } from '../ot3d.js';
@@ -628,7 +629,8 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
         roomSel, current && !walk.on ? h('div.toolbar', { style: { marginTop: '6px' } }, h('button.btn.small.primary', { onclick: () => standIn(current) }, '👁 Stand inside'), h('button.btn.small', { onclick: () => goTo(current) }, 'Above the room')) : null,
         null),
       ots.length ? filmBox() : null,
-      h('div.p3-box', h('b', 'Quantities'), h('p.muted', 'Floor, wall panels, ceiling and coving per OT, from the room sizes in the drawing.'), h('button.btn.small', { onclick: () => openQuantities().catch(fail) }, '📐 Quantities from the drawing')),
+      h('div.p3-box', h('b', 'Quantities'), h('p.muted', 'Floor, wall panels, ceiling and coving per OT, from the room sizes in the drawing.'), h('button.btn.small', { onclick: () => openQuantities().catch(fail) }, '📐 Quantities from the drawing'),
+        h('button.btn.small', { style: { marginTop: '6px' }, title: 'Duct sizes and runs read from the drawing, sq.m by gauge, Excel', onclick: () => ductBoqDialog({ plan, area: plan.areas[areaIdx] || null, meta }).catch(fail) }, '🌀 Tentative BOQ (ducting)')),
       h('div.p3-box', h('b', 'Heights'), h('div.p3-row', h('span', 'Walls'), num(wallH, 1, 10, 0.1, v => { wallH = v; }), h('span', 'm')),
         h('div.p3-row', h('span', 'Furniture'), num(furnH, 0, 2, 0.1, v => { furnH = v; }), h('span', 'm (0 = flat)'))),
       plan.areas.length > 1 ? h('div.p3-box', h('b', 'Part of the sheet'), h('select', { onchange: e => { areaIdx = Number(e.target.value); current = null; rebuild(); views.persp(); } },

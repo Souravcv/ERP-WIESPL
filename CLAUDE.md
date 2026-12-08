@@ -33,6 +33,10 @@ memory do not move between computers).
 - OT finishes in the CAD 3D: tap an OT → `js/views/plan3d-rooms.js` finds its outline for the tap and the highlight (wall lines at the label's exact size, else rays, else the label's size) →
   `openOtStudio` (`plan3d-extras.js`) opens that OT alone in the WIESPL OT 3D at its real size, finishes chosen beside it; nothing is painted into the drawing (the owner's choice). Saved per drawing in
   `data/uploads/plans/<id>.finishes.json` (`/api/files/:id/finishes`), sent to the detailed form by `/enquiries/:id/brief-rooms`.
+- Tentative ducting BOQ from a drawing (Dec 2026, reference: DR. RAHUL HOSPITAL TENTATIVE BOQ.xlsx): 🌀 button in the CAD 3D side panel →
+  `js/views/plan3d-boq.js`. Takeoff in `js/duct-boq.js` (size labels "600X350 SAD" → nearest line on a DUCT layer of that type; trunk before the
+  first label takes its size; lengths to 100 mm). Sq.m = 2(W+H) × (L + 180 mm) × qty; gauge by the larger side ≤750 24 G, ≤1500 22 G, ≤2250 20 G, else 18 G.
+  Saved per drawing `data/uploads/plans/<id>.boq.json` (`/api/files/:id/boq`), Excel with formulas by `server/ductboq.js`.
 - Company stamp and signatures: `server/signatures.js`, `js/signs.js`; printed only where an approval exists (`js/views/print.js`).
 
 ## Decisions already made (do not undo without asking)

@@ -81,6 +81,7 @@ import { fyOf } from '../public/js/calc.js';
 import { fillFamilies, setFamily, hingeFamily, familyList } from './families.js';
 import * as reqTrack from './reqtrack.js';
 import * as reminders from './reminders.js';
+import * as ductBoq from './ductboq.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -1456,6 +1457,28 @@ api.put('/files/:id/finishes', express.json({ limit: '500kb' }), wrap(req => {
   fs.mkdirSync(path.dirname(finishFile(a.id)), { recursive: true });
   fs.writeFileSync(finishFile(a.id), JSON.stringify(cleanFinishes(req.body?.finishes)));
   return { ok: true };
+}));
+// the tentative ducting BOQ taken off a drawing (server/ductboq.js): whoever sees the drawing sees it, whoever may change
+// the record (or the design desk) saves it
+api.get('/files/:id/boq', wrap(req => {
+  const a = cadFile(req.params.id);
+  if (!canView(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
+  return { boq: ductBoq.read(a.id) };
+}));
+api.put('/files/:id/boq', express.json({ limit: '1mb' }), wrap(req => {
+  const a = cadFile(req.params.id);
+  if (!canWrite(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You cannot change this record');
+  return { boq: ductBoq.save(a.id, req.body?.boq) };
+}));
+// the Excel of the table as it is on the screen (nothing is saved, so anyone who sees the drawing may download it)
+api.post('/files/:id/boq.xlsx', express.json({ limit: '1mb' }), wrap(async (req, res) => {
+  const a = cadFile(req.params.id);
+  if (!canView(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
+  const b = ductBoq.clean(req.body?.boq);
+  const name = `Tentative BOQ - ${a.filename.replace(/\.(dwg|dxf)$/i, '')}.xlsx`.replace(/[^\w .()-]+/g, '_');
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.end(await ductBoq.workbook(b, a.filename));
 }));
 // which record a drawing belongs to (the 3D viewer offers to send OT sizes to that enquiry)
 api.get('/files/:id/meta', wrap(req => {
