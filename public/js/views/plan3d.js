@@ -10,8 +10,11 @@ import { makeFitKit, fitOtRoom, restyle, mergeStatic } from './plan3d-otfit.js';
 import { OT_FINISHES, FLOOR_COLOURS } from '../ot3d.js';
 import { createTour, corridorWidth } from './plan3d-tour.js';
 import { createFilm } from './plan3d-film.js';
+import { planViews, notPlan } from '../plan-views.js';
+import { isDuctLayer, layerKind, looksLikeDuct } from '../duct-boq.js';
+import { ductGeometry, DUCT_COLOURS } from './plan3d-ducts.js';
 
-const ROLES = [['wall', 'Wall'], ['glass', 'Glass'], ['column', 'Column'], ['door', 'Door'], ['furniture', 'Furniture / fittings'], ['floor', 'Lines on floor'], ['hide', 'Hide']];
+const ROLES = [['wall', 'Wall'], ['glass', 'Glass'], ['column', 'Column'], ['door', 'Door'], ['furniture', 'Furniture / fittings'], ['floor', 'Lines on floor'], ['duct', 'Duct (above the ceiling)'], ['hide', 'Hide']];
 const COLOR = { wall: 0xe9edf2, glass: 0x9fd0f2, column: 0x707b8c, door: 0x9a5b22, furniture: 0x52627a, floor: 0x9aa7b6 };
 const ROLE_KEY = 'plan3d-roles';
 const ROOM_RE = /THEAT|\bOT\b|CORRIDOR|STORE|ROOM|ICU|NICU|WARD|RECOVERY|PRE-?OP|POST-?OP|SCRUB|CSSD|LOBBY|TOILET|STAIR|LIFT|STATION|AREA|SHAFT|CATH|LAB|PANTRY|OFFICE/i;
@@ -110,9 +113,12 @@ const KIND = t => (/THEAT|\bOT\b|OPERATION|CATH|PROCEDURE/i.test(t) ? 'ot' : /CO
 function build(stage, side, plan, meta, finishes, fileId, title) {
   const T = window.THREE;
   const roles = loadRoles();
-  const roleOf = l => roles[l] || guessRole(l);
+  const roleOf = l => roles[l] || (isDuctLayer(l) && looksLikeDuct(plan.layers[l]?.segs || []) ? 'duct' : guessRole(l));
+  // the views of each part of the sheet: side views (sections) and the legend are not built (plan-views.js)
+  const viewsOf = [];
+  const sheetViews = () => (viewsOf[areaIdx] ||= planViews(plan, plan.areas[areaIdx] || null));
   const small = Math.min(stage.clientWidth, stage.clientHeight) < 500 || /Mobi|Android/i.test(navigator.userAgent);
-  let areaIdx = 0, wallH = 3, furnH = 0.6, showLabels = true, current = null, showFitted = true, smartFilm = false, otherDoors = false;
+  let areaIdx = 0, wallH = 3, furnH = 0.6, showLabels = true, current = null, showFitted = true, smartFilm = false, otherDoors = false, showDucts = true, showSide = false;
 
   stage.replaceChildren(...stage.querySelectorAll('.p3-fs'));
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -206,12 +212,13 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     group.traverse(o => { o.geometry?.dispose?.(); if (o.material) { o.material.map?.dispose?.(); o.material.dispose?.(); } });
     group.clear(); labelsLayer.replaceChildren(); labels = [];
     const A = plan.areas[areaIdx] || { x0: -1e9, y0: -1e9, x1: 1e9, y1: 1e9 };
-    const inA = (x, y) => x >= A.x0 - 1 && x <= A.x1 + 1 && y >= A.y0 - 1 && y <= A.y1 + 1;
-    const buckets = {}, wallsByTint = {};
+    const skip = showSide ? () => false : notPlan(sheetViews());
+    const inA = (x, y) => x >= A.x0 - 1 && x <= A.x1 + 1 && y >= A.y0 - 1 && y <= A.y1 + 1 && !skip(x, y);
+    const buckets = {}, wallsByTint = {}, ductBy = {};
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
     for (const [lname, L] of Object.entries(plan.layers)) {
       const r = roleOf(lname); if (r === 'hide') continue;
-      const s = L.segs, out = (buckets[r] ||= []), tinted = r === 'wall' ? (wallsByTint[TINT(lname)] ||= []) : null;
+      const s = L.segs, out = r === 'duct' ? (ductBy[layerKind(lname) || 'SAD'] ||= []) : (buckets[r] ||= []), tinted = r === 'wall' ? (wallsByTint[TINT(lname)] ||= []) : null;
       for (let i = 0; i < s.length; i += 4) if (inA(s[i], s[i + 1]) && inA(s[i + 2], s[i + 3])) {
         out.push(s[i], s[i + 1], s[i + 2], s[i + 3]); tinted?.push(s[i], s[i + 1], s[i + 2], s[i + 3]);
         if (r === 'wall' || r === 'glass' || r === 'column') { bx0 = Math.min(bx0, s[i], s[i + 2]); bx1 = Math.max(bx1, s[i], s[i + 2]); by0 = Math.min(by0, s[i + 1], s[i + 3]); by1 = Math.max(by1, s[i + 1], s[i + 3]); }
@@ -250,6 +257,11 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       group.add(new T.LineSegments(outline(buckets.glass, X, Z, wallH), new T.LineBasicMaterial({ color: 0x4f8fc7 })));
     }
     if (buckets.floor?.length) group.add(new T.LineSegments(outline(buckets.floor, X, Z, 0.006), new T.LineBasicMaterial({ color: 0xa7b2bf })));
+    // 🌀 the ducts, above the false ceiling ("Ducts" tick box)
+    if (showDucts) for (const [kind, s] of Object.entries(ductBy)) if (s.length) {
+      const m = new T.Mesh(ductGeometry(T, s, X, Z, wallH), new T.MeshStandardMaterial({ color: DUCT_COLOURS[kind] || DUCT_COLOURS.SAD, roughness: 0.42, metalness: 0.35, transparent: true, opacity: 0.9, side: T.DoubleSide }));
+      m.castShadow = false; m.receiveShadow = false; m.userData.duct = true; group.add(m);
+    }
     // floor: tiled vinyl on a slab
     const fw = box.w + 4, fd = box.h + 4;
     const ft = tile.clone(); ft.needsUpdate = true; ft.repeat.set(fw / 1.2, fd / 1.2);
@@ -580,9 +592,10 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
 
   async function openQuantities() {
     const A = plan.areas[areaIdx] || { x0: -1e9, y0: -1e9, x1: 1e9, y1: 1e9 };
+    const skip = showSide ? () => false : notPlan(sheetViews());
     const seen = new Set(), rooms = [];
     for (const t of plan.texts) {
-      if (t.x < A.x0 || t.x > A.x1 || t.y < A.y0 || t.y > A.y1) continue;
+      if (t.x < A.x0 || t.x > A.x1 || t.y < A.y0 || t.y > A.y1 || skip(t.x, t.y)) continue;
       const s = roomSize(t.t), key = s && s.name + s.w + s.d;
       if (s && !seen.has(key)) { seen.add(key); rooms.push(s); }
     }
@@ -590,10 +603,18 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     const layers = Object.entries(plan.layers).map(([name, L]) => {
       const role = roleOf(name); if (!['wall', 'glass', 'column'].includes(role)) return null;
       let m = 0; const s = L.segs;
-      for (let i = 0; i < s.length; i += 4) if (s[i] >= A.x0 && s[i] <= A.x1 && s[i + 1] >= A.y0 && s[i + 1] <= A.y1) m += Math.hypot(s[i + 2] - s[i], s[i + 3] - s[i + 1]);
+      for (let i = 0; i < s.length; i += 4) if (s[i] >= A.x0 && s[i] <= A.x1 && s[i + 1] >= A.y0 && s[i + 1] <= A.y1 && !skip(s[i], s[i + 1])) m += Math.hypot(s[i + 2] - s[i], s[i + 3] - s[i + 1]);
       return m > 0.5 ? { name, role, metres: m } : null;
     }).filter(Boolean).sort((a, b) => b.metres - a.metres);
     await quantitiesDialog({ rooms, layers, heightM: wallH, meta });
+  }
+
+  // the side views and legend left out of the 3D: named, and a tick box to show them after all
+  function sideViewsCheck() {
+    const out = sheetViews().filter(v => v.kind !== 'plan');
+    if (!out.length || !notPlan(sheetViews())((out[0].x0 + out[0].x1) / 2, (out[0].y0 + out[0].y1) / 2)) return null;
+    const names = out.map(v => v.kind === 'legend' ? 'legend' : v.title || 'side view').join(', ');
+    return h('label.p3-check', { title: `Left out of the 3D (side views drawn beside the plan): ${names}` }, h('input', { type: 'checkbox', ...(showSide ? { checked: true } : {}), onchange: e => { showSide = e.target.checked; rebuild(); } }), ` Side views too (${out.length})`);
   }
 
   // side panel: views, rooms, heights, layers
@@ -625,6 +646,8 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
         h('div.toolbar', h('label.p3-check', h('input', { type: 'checkbox', ...(showLabels ? { checked: true } : {}), onchange: e => { showLabels = e.target.checked; rebuild(); } }), ' Room names'),
           h('label.p3-check', h('input', { type: 'checkbox', ...(showFitted ? { checked: true } : {}), onchange: e => { showFitted = e.target.checked; rebuild(); } }), ' Finished OTs'),
           h('label.p3-check', { title: 'Windows: electrostatic (switchable) film, clear when off, frosted for privacy when on' }, h('input', { type: 'checkbox', ...(smartFilm ? { checked: true } : {}), onchange: e => { smartFilm = e.target.checked; kit.setSmartFilm(smartFilm); } }), ' Window film on (frosted)'),
+          h('label.p3-check', { title: 'The drawing’s ducts in 3D, above the false ceiling: supply blue, return green' }, h('input', { type: 'checkbox', ...(showDucts ? { checked: true } : {}), onchange: e => { showDucts = e.target.checked; rebuild(); } }), ' Ducts'),
+          sideViewsCheck(),
           h('label.p3-check', { title: 'Show the drawing’s other doors of each OT (e.g. into a lab). Off: only the main door, from the passage' }, h('input', { type: 'checkbox', ...(otherDoors ? { checked: true } : {}), onchange: e => { otherDoors = e.target.checked; rebuild(); } }), ' Other OT doors')),
         roomSel, current && !walk.on ? h('div.toolbar', { style: { marginTop: '6px' } }, h('button.btn.small.primary', { onclick: () => standIn(current) }, '👁 Stand inside'), h('button.btn.small', { onclick: () => goTo(current) }, 'Above the room')) : null,
         null),
@@ -634,7 +657,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       h('div.p3-box', h('b', 'Heights'), h('div.p3-row', h('span', 'Walls'), num(wallH, 1, 10, 0.1, v => { wallH = v; }), h('span', 'm')),
         h('div.p3-row', h('span', 'Furniture'), num(furnH, 0, 2, 0.1, v => { furnH = v; }), h('span', 'm (0 = flat)'))),
       plan.areas.length > 1 ? h('div.p3-box', h('b', 'Part of the sheet'), h('select', { onchange: e => { areaIdx = Number(e.target.value); current = null; rebuild(); views.persp(); } },
-        plan.areas.map((a, i) => h('option', { value: i, ...(i === areaIdx ? { selected: true } : {}) }, `${a.title || (i === 0 ? 'Main drawing' : 'Other area ' + i)} · ${Math.round(a.x1 - a.x0)} × ${Math.round(a.y1 - a.y0)} m`)))) : null,
+        plan.areas.map((a, i) => h('option', { value: i, ...(i === areaIdx ? { selected: true } : {}) }, `${(!/^\s*REFER\b/i.test(a.title || '') && a.title) || (i === 0 ? 'Main drawing' : 'Other area ' + i)} · ${Math.round(a.x1 - a.x0)} × ${Math.round(a.y1 - a.y0)} m`)))) : null,
       h('div.p3-box', h('b', 'Layers'), h('p.muted', 'What each CAD layer is. Your choices are remembered for the next drawing.'),
         h('table.p3-layers', h('tbody', layerRows))));
   }

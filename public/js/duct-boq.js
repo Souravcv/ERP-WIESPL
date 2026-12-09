@@ -8,7 +8,11 @@
 // Lengths are rounded to 100 mm. Risers and drops are not drawn in plan: add them in the table.
 //
 // The sheet (as WIESPL's ducting BOQ): perimeter = 2 × (W + H); sq.m = perimeter × (length + 180 mm) × qty ÷ 10⁶
+// Side views (sections) and the legend drawn beside the plan are left out: their ducts are the plan's ducts seen
+// from the side (plan-views.js).
 // (180 mm for the joints); gauge by the larger side: up to 750 mm 24 G, 751–1500 22 G, 1501–2250 20 G, above 18 G.
+
+import { planViews, notPlan } from './plan-views.js';
 
 export const KINDS = { SAD: 'Supply air duct', RAD: 'Return air duct', FAD: 'Fresh air duct', EAD: 'Exhaust air duct' };
 export const JOINT_MM = 180;
@@ -45,6 +49,13 @@ const kindOfText = s => {
   return null;
 };
 // "WIESPL-HVAC-SUPPLY DUCT", "SA DUCT." — not "CRC-HVAC-PRODUCTS", nor the architect's reference drawing (XREF)
+export const layerKind = name => kindOfText(name); // 'SAD' | 'RAD' | 'FAD' | 'EAD' | null, from a layer's name
+// a picture drawn on a duct layer (the patient on the OT table, a symbol): mostly tiny lines, not duct runs
+export function looksLikeDuct(segs) {
+  let all = 0, tiny = 0;
+  for (let i = 0; i < segs.length; i += 4) { const l = Math.hypot(segs[i + 2] - segs[i], segs[i + 3] - segs[i + 1]); all += l; if (l < 0.1) tiny += l; }
+  return all > 0 && tiny / all < 0.5;
+}
 export const isDuctLayer = name => /(^|[^A-Z])DUCT|\b(SAD|RAD|FAD|EAD)\b/i.test(name) && !/TEXT|ANNO|DIM|TAG|NOTE|XREF|ARCH/i.test(name);
 // a size written on something that is not a duct: diffusers, grilles, dampers, plenums, core cut-outs, doors …
 const NOT_DUCT = /DIFFUSER|GRILL|DAMPER|PLENUM|CUT\s*-?\s*OUT|DOOR|WINDOW|FILTER|LOUVE?R|COLUMN|BEAM|SHAFT|OPENING/i;
@@ -67,16 +78,21 @@ const distToSeg = (px, py, x1, y1, x2, y2) => {
   const t = L2 ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / L2)) : 0;
   return Math.hypot(px - x1 - t * dx, py - y1 - t * dy);
 };
-const inArea = (A, x, y) => !A || (x >= A.x0 && x <= A.x1 && y >= A.y0 && y <= A.y1);
+const inBox = (A, x, y) => !A || (x >= A.x0 && x <= A.x1 && y >= A.y0 && y <= A.y1);
 
 // plan: the drawing as read by plan-extract.js (metres); area: { x0, y0, x1, y1 } or null for the whole drawing
 // → { ducts: [{ kind, w, h, len, qty, cfm, on, src }], items: [{ name, unit, qty, src }], notes: [] }
 export function takeoff(plan, area = null) {
   const notes = [];
+  const views = planViews(plan, area), skip = notPlan(views);
+  const inArea = (A, x, y) => inBox(A, x, y) && !skip(x, y);
+  const left = views.filter(v => v.kind !== 'plan' && skip((v.x0 + v.x1) / 2, (v.y0 + v.y1) / 2));
+  if (left.length) notes.push(`Not counted: ${left.map(v => v.kind === 'legend' ? 'the legend' : v.title || 'a side view').join(', ')} (side views and legend show the same ducts again).`);
   // the duct lines, one chain per polyline (lines that follow end to start)
   const chains = [];
   for (const [layer, L] of Object.entries(plan.layers || {})) {
     if (!isDuctLayer(layer)) continue;
+    if (!looksLikeDuct(L.segs)) { notes.push(`Layer "${layer}" left out: it holds a drawing (small lines), not duct runs.`); continue; }
     const s = L.segs, lkind = kindOfText(layer);
     let chain = null;
     for (let i = 0; i < s.length; i += 4) {
