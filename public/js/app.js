@@ -1,6 +1,7 @@
 import { h, api, state, toast, fail, modal, markNav, redirect, running, state401 } from './ui.js';
 import { startI18n, getLang, setLang } from './i18n.js';
 import { initAssistant } from './assistant.js';
+import { phonePanel, resyncPhone, forgetPhone } from './phonepush.js';
 import { ENTITIES, GROUPS, canView, hasFunction, setPermissions, WORKER_ROLES, hideStockValueFields, hideStoreStockFields } from './schema.js';
 import { dashboardView } from './views/dashboard.js';
 import { listView } from './views/list.js';
@@ -23,7 +24,11 @@ setupPrint();
 
 const $ = id => document.getElementById(id);
 // Installable on phones (needs the https address); the worker keeps no offline copies.
-if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
+  // a tapped 📱 phone notification asks the open window to show its screen (public/sw.js)
+  navigator.serviceWorker.addEventListener('message', e => { if (typeof e.data?.open === 'string' && e.data.open.startsWith('#')) location.hash = e.data.open; });
+}
 
 // Screens that are not a single module list, shown at the top of their menu group.
 // Screens that are not a single module list, shown at the top of their menu group (visible with access to the module).
@@ -293,12 +298,13 @@ function startNotifications() {
   notifLast = null;
   poll();
   notifTimer = setInterval(poll, 20000);
+  resyncPhone().catch(() => {});
 }
 async function openNotifications() {
   const r = await api('/notifications?since=0&limit=40');
   const list = r.rows.length ? r.rows.map(n => h('div.notif' + (n.read_at ? '' : '.unread'), { onclick: () => { api('/notifications/read', { method: 'POST', body: { ids: [n.id] } }).then(poll).catch(() => {}); document.querySelector('.modal-back')?.remove(); if (n.link) location.hash = n.link; } },
     h('b', n.title), n.body ? h('div', n.body) : null, h('div.muted', n.at))) : [h('div.muted', 'No notifications yet')];
-  await modal('🔔 Notifications', h('div.notif-list', list), [
+  await modal('🔔 Notifications', h('div', phonePanel(), h('div.notif-list', list)), [
     { label: 'Mark all read', action: async () => { await api('/notifications/read', { method: 'POST', body: { ids: 'all' } }); poll(); return true; } },
     { label: 'Close', cls: 'primary', value: true }]);
 }
@@ -368,7 +374,7 @@ $('login-form').addEventListener('submit', async e => {
     start();
   } catch (err) { $('login-error').textContent = err.message; }
 });
-$('btn-logout').onclick = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); location.hash = ''; location.reload(); };
+$('btn-logout').onclick = async () => { await forgetPhone().catch(() => {}); await api('/logout', { method: 'POST' }).catch(() => {}); location.hash = ''; location.reload(); };
 $('btn-password').onclick = () => changePassword(false).catch(fail);
 $('btn-lang').textContent = getLang() === 'mr' ? '🌐 English' : '🌐 मराठी';
 $('btn-lang').onclick = () => setLang(getLang() === 'mr' ? 'en' : 'mr');

@@ -81,6 +81,7 @@ import { fyOf } from '../public/js/calc.js';
 import { fillFamilies, setFamily, hingeFamily, familyList } from './families.js';
 import * as reqTrack from './reqtrack.js';
 import * as reminders from './reminders.js';
+import * as webpush from './webpush.js';
 import * as ductBoq from './ductboq.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -169,7 +170,7 @@ api.use(authenticate);
 
 // Least-access roles (shop floor, site): only what is listed here and the modules their role is given; every other route
 // is refused, also routes added later. /:entity/options: only for fields of the modules they see (their forms need the lists).
-const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'reminders', 'performance', 'hr', 'logout', 'ai', 'version', 'my-visits', 'my-work']);
+const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'reminders', 'push', 'performance', 'hr', 'logout', 'ai', 'version', 'my-visits', 'my-work']);
 // The pick lists a role's forms need: the modules it sees and every module their fields point to (labels only).
 const pickable = (entity, role) => canView(entity, role) || Object.entries(ENTITIES).some(([k, e]) => canView(k, role)
   && e.fields.some(f => f.ref === entity || (f.itemRef && entity === 'items') || (f.columns || []).some(c => c.ref === entity)));
@@ -294,6 +295,12 @@ api.post('/me/password', wrap(req => {
 // ---------------------------------------------------------------- pop-up notifications
 api.get('/notifications', wrap(req => notify.listFor(req.user, req.query)));
 api.post('/notifications/read', wrap(req => notify.markRead(req.user, req.body?.ids)));
+// 📱 phone notifications (server/webpush.js): each person turns them on for their own phone
+api.get('/push/key', wrap(() => webpush.publicKey()));
+api.get('/push/status', wrap(req => webpush.status(req.user)));
+api.post('/push/subscribe', wrap(req => webpush.subscribe(req.user, req.body)));
+api.post('/push/unsubscribe', wrap(req => webpush.unsubscribe(req.user, req.body)));
+api.post('/push/test', wrap(req => webpush.test(req.user)));
 api.get('/web-leads', wrap(req => { if (!canView('enquiries', req.user.role)) throw new HttpError(403, 'No access'); return unfinishedLeads(); }));
 
 // ---------------------------------------------------------------- users & settings (admin)
@@ -1714,6 +1721,7 @@ iqc.seedChecks();
 perf.migrateDepartments();
 meetings.migrate();
 reminders.migrate();
+webpush.migratePush();
 // ⏰ reminders whose time has come: one pop-up each (marked as sent first, so a restart never repeats one)
 setInterval(() => { try { reminders.tick(); } catch (e) { console.error('reminders', e.message); } }, 60 * 1000);
 hr.repairLeaveApprovals();

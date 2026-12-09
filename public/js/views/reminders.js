@@ -2,6 +2,7 @@
 // Server: server/reminders.js. Shown only when Settings → Reminders is on for this login.
 import { h, api, state, toast, modal, fail } from '../ui.js';
 import { ENTITIES } from '../schema.js';
+import { phonePanel } from '../phonepush.js';
 
 const pad = n => String(n).padStart(2, '0');
 const at = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -149,7 +150,7 @@ export async function remindersView(root) {
     btn('💤', 'Snooze: remind me later', () => snoozeDialog(x.id)), btn('✏️', 'Change', () => editDialog(x)), del(x)];
   const section = (title, list, empty, make) => h('div.card', { style: { marginBottom: '14px' } }, h('h2', title, ' ', h('span.muted', `(${list.length})`)),
     list.length ? h('div', list.map(make)) : h('p.muted', empty));
-  root.replaceChildren(head,
+  root.replaceChildren(head, phonePanel(),
     section('🔔 Due now', due, 'Nothing due.', x => row(x, openMeta(x), openBtns(x), !x.repeat && x.due_at.slice(0, 10) < today ? h('span.badge.bad', 'late') : null)),
     section('🗓️ Coming up', soon, 'Nothing set. Use ＋ New reminder, or ⏰ Remind me on any record.', x => row(x, openMeta(x), openBtns(x), updatedToday(x) ? h('span.badge.good', '✓ updated today') : null)),
     section('📒 Work log: finished (last 90 days)', done, 'Nothing finished yet. When you mark a reminder Done it is kept here with the days it took and its updates.',

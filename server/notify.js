@@ -1,5 +1,6 @@
 // In-app pop-up notifications: one row per recipient, polled by the browser.
 import { db } from './db.js';
+import { sendTo as sendToPhones } from './webpush.js';
 import { hasFunction, NOTIFY_FUNCTIONS, APPROVAL_FLOWS, ENTITIES } from '../public/js/schema.js';
 
 const activeUsers = () => db.prepare('SELECT id, name, role FROM users WHERE active = 1').all();
@@ -8,7 +9,10 @@ const activeUsers = () => db.prepare('SELECT id, name, role FROM users WHERE act
 export function notify({ fn, userNames = [], kind, title, body = '', link = '' }, actor) {
   const to = activeUsers().filter(u => u.name !== actor?.name && ((fn && hasFunction(u.role, fn)) || userNames.includes(u.name)));
   const ins = db.prepare('INSERT INTO notifications (user_id, kind, title, body, link, by_user) VALUES (?, ?, ?, ?, ?, ?)');
-  for (const u of to) ins.run(u.id, kind || null, String(title).slice(0, 200), String(body || '').slice(0, 500), link || null, actor?.name || null);
+  for (const u of to) {
+    ins.run(u.id, kind || null, String(title).slice(0, 200), String(body || '').slice(0, 500), link || null, actor?.name || null);
+    sendToPhones(u.id, { title, body, link }).catch(() => {}); // 📱 also on the lock screen of the phones that turned it on
+  }
   return to.length;
 }
 
