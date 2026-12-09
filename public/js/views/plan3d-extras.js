@@ -31,7 +31,7 @@ export function roomSize(text) {
   const name = s.slice(0, m.index).replace(/\s+/g, ' ').trim() + extra; // every line above the size: "OPERATION THEATER 06 (ROBOTICS)"
   return { name: name || s.split('\n')[0].trim(), w: a / 1000, d: b / 1000 };
 }
-export const isOt = name => /THEAT|\bOT\b|OPERATION|CATH|HYBRID|PROCEDURE/i.test(name) && !/STORE|DOOR|CORRIDOR|COORDINATOR|STATION|PHARMACY|MANAGER|RECOVERY|HOLDING|CHANGE|TOILET|SCRUB|STERILE|DUTY|LOUNGE|WAITING/i.test(name);
+export const isOt = name => /THEAT|\bOT\b|OPERATION|CATH|HYBRID|PROCEDURE/i.test(name) && !/STORE|DOOR|CORRIDOR|COORDINATOR|STATION|PHARMACY|MANAGER|RECOVERY|HOLDING|CHANGE|TOILET|SCRUB|STERILE|DUTY|LOUNGE|WAITING|DUCT|DRAWING|LAYOUT|\bPLAN\b|SECTION|ELEVATION|DETAIL|REFER/i.test(name); // not a sheet title ("5TH & 6TH OT DUCTING")
 const ft = m => m * FT;
 const fmtFt = m => { const t = Math.round(ft(m) * 12); return `${Math.floor(t / 12)}'-${t % 12}"`; };
 const r1 = v => Math.round(v * 10) / 10;

@@ -647,7 +647,7 @@ function bomEditable(bomId, user) {
   if (flow.isLocked(bom)) throw new HttpError(409, `${bom.bom_no} is Final and locked. Use “Reopen” (BOQ – make Final permission) to change it.`);
   if (bom.status === 'Design Review' && !hasFunction(user.role, 'boq_review')) throw new HttpError(403, `${bom.bom_no} is in design review; only reviewers can change its components`);
 }
-api.get('/my-tasks', wrap(req => myTasks(req.user)));
+api.get('/my-tasks', wrap(req => myTasks(req.user, { everyone: req.query.everyone === '1' }))); // everyone: admins only
 // ⏰ personal reminders: each person only their own (server/reminders.js checks the owner and the setting reminders_on)
 api.get('/reminders', wrap(req => reminders.list(req.user)));
 api.post('/reminders', wrap(req => reminders.add(req.body, req.user)));

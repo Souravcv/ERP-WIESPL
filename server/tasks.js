@@ -17,10 +17,20 @@ const today = () => new Date().toLocaleString('sv-SE').slice(0, 10);
 const addDays = (d, n) => { const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return x.toLocaleString('sv-SE').slice(0, 10); };
 const fmt = d => (d ? d.split('-').reverse().join('-') : '');
 
-export function myTasks(user) {
+// Admins hold every department's function, so their own list would hold every department's work (445 things, owner,
+// Dec 2026). An admin's "My tasks" keeps what is theirs: given to them, asked of them, their reminders, approvals only
+// an admin can give. The departments' queues are in "Everyone's pending" (everyone: true, admins only), each with
+// whose work it is. For everyone else nothing changes: their role's queues are their work.
+export function myTasks(user, { everyone = false } = {}) {
   const role = user.role, t = today(), soon = addDays(t, 7);
+  const admin = role === 'admin';
+  everyone = everyone && admin;
   const groups = [];
-  const group = (key, icon, title, items) => { if (items.length) groups.push({ key, icon, title, items }); };
+  // who: null = this person's own; a name = a department's queue (in an admin's list only under "Everyone's pending")
+  const group = (key, icon, title, items, who = null) => {
+    if (who ? (admin && !everyone) : everyone) return;
+    if (items.length) groups.push({ key, icon, title, items, ...(who && everyone ? { who } : {}) });
+  };
   // ⏰ My own reminders whose time has come, at the very top.
   try { group('remind', '⏰', 'Your reminders', dueItems(user)); } catch (e) { console.error('reminders', e.message); }
   // Task scheduler first: what is given to me, and what I gave that is late.
@@ -28,8 +38,8 @@ export function myTasks(user) {
   // Order journey: steps of my role that are late, due or next and not given as a task yet
   try { group('journey', '🧭', 'Order journey: steps for you', myJourneyItems(user)); } catch (e) { console.error('journey tasks', e.message); }
   // Incoming inspection of the material groups this person inspects (Settings → IQC inspectors)
-  try { group('iqc', '🔍', 'Incoming inspection (IQC) for you', myIqcItems(user)); } catch (e) { console.error('iqc tasks', e.message); }
-  try { group('challancheck', '📦', 'Challans: check the material', myChallanChecks(user)); } catch (e) { console.error('challan check tasks', e.message); }
+  try { group('iqc', '🔍', 'Incoming inspection (IQC) for you', myIqcItems(user), 'QC inspectors'); } catch (e) { console.error('iqc tasks', e.message); }
+  try { const cc = myChallanChecks(user); group('challancheck', '📦', 'Challans: check the material', cc.filter(i => !i.unassigned)); group('challanwho', '📦', 'Challans: choose who checks', cc.filter(i => i.unassigned), 'Store'); } catch (e) { console.error('challan check tasks', e.message); }
 
   // BOQ design review / Final / changes asked
   if (canView('boms', role)) {
@@ -47,8 +57,8 @@ export function myTasks(user) {
       }
     }
     group('changes', '✎', 'Changes asked of you', changes);
-    group('review', '🔍', 'BOQ sections to review', review);
-    group('final', '🔒', 'BOQs ready to make Final', final);
+    group('review', '🔍', 'BOQ sections to review', review, 'Department reviewers');
+    group('final', '🔒', 'BOQs ready to make Final', final, 'BOQ Final');
   }
 
   // Work orders that have no BOQ yet
@@ -56,17 +66,19 @@ export function myTasks(user) {
     group('wo', '📂', 'Work orders without a BOQ', db.prepare(`SELECT w.id, w.boq_no, w.title, w.date FROM boqs w
       WHERE w.status = 'Open' AND NOT EXISTS (SELECT 1 FROM boms b WHERE b.work_order_id = w.id)
         AND EXISTS (SELECT 1 FROM boq_items i WHERE i.boq_id = w.id AND COALESCE(i.kind, 'Item') = 'Item') ORDER BY w.id DESC LIMIT 30`).all()
-      .map(w => ({ title: `Generate the BOQ for ${w.boq_no}`, sub: `${w.title} · since ${fmt(w.date)}`, link: `#/boq/${w.id}` })));
+      .map(w => ({ title: `Generate the BOQ for ${w.boq_no}`, sub: `${w.title} · since ${fmt(w.date)}`, link: `#/boq/${w.id}` })), 'Design / engineers');
   }
 
   // Requisitions to check and submit (automatic ones for the store, and your own drafts)
   if (canWrite('requisitions', role)) {
     const store = hasFunction(role, 'notify_store_check');
-    group('req', '📝', 'Requisitions to check and submit', db.prepare(`SELECT id, req_no, project_name, requested_by, required_by, created_by, lines FROM requisitions
+    const reqs = db.prepare(`SELECT id, req_no, project_name, requested_by, required_by, created_by, lines FROM requisitions
       WHERE status = 'Draft' AND (created_by = ? OR (? AND requested_by LIKE 'Auto –%')) ORDER BY COALESCE(required_by, '9999'), id`).all(user.name, store ? 1 : 0)
-      .map(r => ({ title: `${r.req_no}${String(r.requested_by || '').startsWith('Auto') ? ' (automatic)' : ''}: check and Submit`,
+      .map(r => ({ own: r.created_by === user.name, title: `${r.req_no}${String(r.requested_by || '').startsWith('Auto') ? ' (automatic)' : ''}: check and Submit`,
         sub: [r.project_name, `${JSON.parse(r.lines || '[]').length} material(s)`, r.required_by && `required by ${fmt(r.required_by)}`].filter(Boolean).join(' · '),
-        link: `#/view/requisitions/${r.id}`, due: r.required_by })));
+        link: `#/view/requisitions/${r.id}`, due: r.required_by }));
+    group('req', '📝', 'Requisitions to check and submit', reqs.filter(r => r.own));
+    group('reqauto', '📝', 'Automatic requisitions to check and submit', reqs.filter(r => !r.own), 'Store');
   }
 
   // Approved payments / expense vouchers waiting to be paid (enter the UTR), and bills blocked by the 3-way check.
@@ -76,32 +88,32 @@ export function myTasks(user) {
         .map(x => ({ title: `${x.no}: pay ₹${Math.round(x.net_amount ?? x.amount).toLocaleString('en-IN')} to ${x.party || ''}`, link: `#/view/vendor_payments/${x.id}` })),
       ...db.prepare("SELECT id, voucher_no no, amount, payee FROM expenses WHERE status = 'Approved' ORDER BY id").all()
         .map(x => ({ title: `${x.no}: pay ₹${Math.round(x.amount).toLocaleString('en-IN')} to ${x.payee}`, link: `#/view/expenses/${x.id}` })),
-    ]);
+    ], 'Accounts');
   }
   if (hasFunction(role, 'pay_final')) {
     group('3way', '⚠', 'Bills more than the material received (3-way)', db.prepare("SELECT b.id, b.bill_no, b.match_note, v.name party FROM vendor_bills b LEFT JOIN vendors v ON v.id = b.vendor_id WHERE b.match_note LIKE 'Bills %' AND b.override_by IS NULL").all()
-      .map(b => ({ title: `${b.bill_no} ${b.party || ''}`, sub: b.match_note, link: `#/view/vendor_bills/${b.id}`, late: true })));
+      .map(b => ({ title: `${b.bill_no} ${b.party || ''}`, sub: b.match_note, link: `#/view/vendor_bills/${b.id}`, late: true })), 'Accounts');
   }
 
   // Receivables: drafts to issue, money overdue from customers (incl. retention now due), TDS certificates to collect.
   if (canWrite('invoices', role)) {
     group('issue', '💳', 'Invoices to check and issue', db.prepare("SELECT i.id, i.type, i.milestone, i.total, i.date, c.name customer FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id WHERE i.status = 'Draft' ORDER BY i.id").all()
       .map(i => ({ title: `Issue ${i.type === 'Proforma Invoice' ? 'proforma' : 'invoice'} to ${i.customer || ''} – ₹${Math.round(i.total || 0).toLocaleString('en-IN')}`,
-        sub: [i.milestone, `draft of ${fmt(i.date)}`].filter(Boolean).join(' · '), link: `#/view/invoices/${i.id}` })));
+        sub: [i.milestone, `draft of ${fmt(i.date)}`].filter(Boolean).join(' · '), link: `#/view/invoices/${i.id}` })), 'Accounts');
     group('collect', '💰', 'Money overdue from customers', listRows('invoices', { type: 'Tax Invoice' })
       .filter(i => !['Draft', 'Cancelled', 'Paid'].includes(i.status) && i.due_now > 0.5 && (i.due_date || i.date) < t)
       .sort((a, b) => String(a.due_date).localeCompare(String(b.due_date))).slice(0, 40)
       .map(i => ({ title: `Collect ₹${Math.round(i.due_now).toLocaleString('en-IN')} from ${i.customer_id_label || ''}`,
-        sub: `${i.invoice_no}${i.milestone ? ' · ' + i.milestone : ''} · due ${fmt(i.due_date)}`, link: `#/view/invoices/${i.id}`, due: i.due_date, late: true })));
+        sub: `${i.invoice_no}${i.milestone ? ' · ' + i.milestone : ''} · due ${fmt(i.due_date)}`, link: `#/view/invoices/${i.id}`, due: i.due_date, late: true })), 'Accounts');
     group('16a', '📄', 'TDS certificates (Form 16A) to collect', db.prepare("SELECT p.id, p.receipt_no, p.tds_amount, p.date, c.name customer FROM payments p LEFT JOIN customers c ON c.id = p.customer_id WHERE p.status = 'Received' AND p.tds_amount > 0 AND COALESCE(p.form16a, 'No') <> 'Yes' AND p.date <= ? ORDER BY p.date LIMIT 30").all(addDays(t, -60))
-      .map(p => ({ title: `Form 16A from ${p.customer || ''} for ₹${Math.round(p.tds_amount).toLocaleString('en-IN')} TDS`, sub: `${p.receipt_no} of ${fmt(p.date)}`, link: `#/view/payments/${p.id}` })));
+      .map(p => ({ title: `Form 16A from ${p.customer || ''} for ₹${Math.round(p.tds_amount).toLocaleString('en-IN')} TDS`, sub: `${p.receipt_no} of ${fmt(p.date)}`, link: `#/view/payments/${p.id}` })), 'Accounts');
   }
 
   // Material requests waiting for the store's decision.
   if (hasFunction(role, 'stock_post')) {
     group('mr', '🙋', 'Material requests to process', db.prepare("SELECT id, mr_no, requested_by, department, site, needed_by, lines FROM material_requests WHERE status = 'Submitted' ORDER BY COALESCE(needed_by, '9999'), id").all()
       .map(m => ({ title: `${m.mr_no}: ${JSON.parse(m.lines || '[]').length} material(s) for ${m.requested_by || ''} (${m.department || ''})`, sub: [m.site, m.needed_by && `needed by ${fmt(m.needed_by)}`].filter(Boolean).join(' · '),
-        link: `#/view/material_requests/${m.id}`, due: m.needed_by, late: m.needed_by && m.needed_by < t })));
+        link: `#/view/material_requests/${m.id}`, due: m.needed_by, late: m.needed_by && m.needed_by < t })), 'Store');
   }
   // Your own requests the store returned.
   group('mr_back', '↩', 'Your material requests returned by the store', db.prepare("SELECT id, mr_no, store_note FROM material_requests WHERE status = 'Rejected' AND (created_by = ? OR requested_by = ?)").all(user.name, user.name)
@@ -110,25 +122,33 @@ export function myTasks(user) {
   // Draft issue slips / dispatch challans / transfers waiting to be posted.
   if (hasFunction(role, 'stock_post')) {
     group('post', '📤', 'Draft issues / transfers to post', db.prepare("SELECT d.id, d.doc_kind, d.item_count, d.issued_to, d.to_location, d.prepared_by, d.date, p.name project FROM stock_drafts d LEFT JOIN projects p ON p.id = d.project_id WHERE d.status = 'Draft' ORDER BY d.date, d.id").all()
-      .map(d => ({ title: `Post ${d.doc_kind.toLowerCase()} – ${d.item_count} item(s)${d.project || d.issued_to || d.to_location ? ' for ' + (d.project || d.issued_to || d.to_location) : ''}`, sub: `draft #${d.id} by ${d.prepared_by || ''} · ${fmt(d.date)}`, link: `#/view/stock_drafts/${d.id}` })));
+      .map(d => ({ title: `Post ${d.doc_kind.toLowerCase()} – ${d.item_count} item(s)${d.project || d.issued_to || d.to_location ? ' for ' + (d.project || d.issued_to || d.to_location) : ''}`, sub: `draft #${d.id} by ${d.prepared_by || ''} · ${fmt(d.date)}`, link: `#/view/stock_drafts/${d.id}` })), 'Store');
   }
 
   // Attendance days HR has to look at.
   if (hasFunction(role, 'hr_manage')) {
     group('att', '🕘', 'Attendance to review', db.prepare("SELECT a.id, a.date, a.flags, a.mode, e.name FROM attendance a JOIN employees e ON e.id = a.employee_id WHERE a.review = 'To review' ORDER BY a.date DESC LIMIT 40").all()
-      .map(a => ({ title: `${a.name} – ${fmt(a.date)}${a.mode === 'Travel / outstation' ? ' (travel)' : ''}`, sub: String(a.flags || '').split('\n').slice(0, 2).join(' · '), link: `#/view/attendance/${a.id}` })));
+      .map(a => ({ title: `${a.name} – ${fmt(a.date)}${a.mode === 'Travel / outstation' ? ' (travel)' : ''}`, sub: String(a.flags || '').split('\n').slice(0, 2).join(' · '), link: `#/view/attendance/${a.id}` })), 'HR');
   }
 
   // Purchase: POs to chase today (follow-up due, overdue, due in 3 days, no date from the vendor)
-  try { group('pofollow', '📞', 'POs to follow up with the vendor', myFollowItems(user)); } catch (e) { console.error('PO follow-ups', e.message); }
+  try {
+    group('pofollow', '📞', 'POs to follow up with the vendor', myFollowItems(user));
+    if (everyone) group('pofollowall', '📞', 'POs to follow up with the vendor', myFollowItems(user, { all: true }), 'Purchase');
+  } catch (e) { console.error('PO follow-ups', e.message); }
 
   // BOQ components with only an item family: production chooses the size
-  if (hasFunction(role, 'production_release')) group('sizes', '🧩', 'Sizes to choose on BOQs', sizesWaiting().map(b => ({ title: `${b.bom_no}: ${b.n} component${b.n === 1 ? '' : 's'} without a size`, sub: [b.client, b.what].filter(Boolean).join(' · '), link: `#/bom/${b.id}`, due: b.required_by })));
+  if (hasFunction(role, 'production_release')) group('sizes', '🧩', 'Sizes to choose on BOQs', sizesWaiting().map(b => ({ title: `${b.bom_no}: ${b.n} component${b.n === 1 ? '' : 's'} without a size`, sub: [b.client, b.what].filter(Boolean).join(' · '), link: `#/bom/${b.id}`, due: b.required_by })), 'Production');
 
   // Approvals this person may give
+  // (an admin's own: the ones named for them, and those no one but an admin may give)
   const aps = db.prepare("SELECT id, doc_type, doc_ref, stage, title, requested_by, requested_at, also_by, approver_role FROM approvals WHERE status = 'Pending' ORDER BY id").all()
     .filter(a => canApprove(a.doc_type, a.stage, user, a));
-  group('approve', '✅', 'Approvals waiting for you', aps.map(a => ({ title: `${a.doc_type} ${a.doc_ref || ''} – ${a.stage || 'approval'}`, sub: `${a.title || ''} · by ${a.requested_by} ${a.requested_at || ''}`, link: `#/view/approvals/${a.id}` })));
+  const others = admin ? db.prepare("SELECT id, name, username, role FROM users WHERE active = 1 AND role <> 'admin'").all() : [];
+  const othersCan = a => others.some(u => canApprove(a.doc_type, a.stage, u, a));
+  const apItem = a => ({ title: `${a.doc_type} ${a.doc_ref || ''} – ${a.stage || 'approval'}`, sub: `${a.title || ''} · by ${a.requested_by} ${a.requested_at || ''}`, link: `#/view/approvals/${a.id}` });
+  group('approve', '✅', 'Approvals waiting for you', aps.filter(a => !admin || a.also_by === user.name || !othersCan(a)).map(apItem));
+  group('approveall', '✅', 'Approvals waiting', aps.filter(a => a.also_by !== user.name && othersCan(a)).map(apItem), 'Approvers');
 
   // Material to order (order-by date within a week or past) for Final BOQs
   if (hasFunction(role, 'notify_store_check') || hasFunction(role, 'approve_requisition')) {
@@ -140,7 +160,7 @@ export function myTasks(user) {
         link: `#/bom/${b.id}`, due: r.order_by, late: r.late });
     }
     due.sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
-    group('order', '📦', 'Material to order this week', due.slice(0, 50));
+    group('order', '📦', 'Material to order this week', due.slice(0, 50), 'Store / purchase');
   }
 
   // Accounts: retention the customers have to release (due within a week or past), and customers over their credit limit.
@@ -153,9 +173,9 @@ export function myTasks(user) {
         .map(i => ({ ...i, on: dates.get(i.id) }))
         .filter(i => i.on && i.on <= soon && (i.retention_held > 0.5 || i.on <= t))
         .sort((a, b) => a.on.localeCompare(b.on)).slice(0, 40)
-        .map(i => ({ title: `Retention of ${i.invoice_no} – ${i.customer || ''}`, sub: `${i.on <= t ? 'due since' : 'due on'} ${fmt(i.on)}`, link: `#/view/invoices/${i.id}`, due: i.on, late: i.on < t })));
+        .map(i => ({ title: `Retention of ${i.invoice_no} – ${i.customer || ''}`, sub: `${i.on <= t ? 'due since' : 'due on'} ${fmt(i.on)}`, link: `#/view/invoices/${i.id}`, due: i.on, late: i.on < t })), 'Accounts');
       group('credit', '⛔', 'Customers over their credit limit', customers.filter(c => c.limit_status === 'over')
-        .map(c => ({ title: `${c.customer} is over the credit limit`, sub: `owes ₹ ${Math.round(c.net).toLocaleString('en-IN')} · limit ₹ ${Math.round(c.credit_limit).toLocaleString('en-IN')}`, link: `#/receivables/statement/${c.customer_id}`, late: true })));
+        .map(c => ({ title: `${c.customer} is over the credit limit`, sub: `owes ₹ ${Math.round(c.net).toLocaleString('en-IN')} · limit ₹ ${Math.round(c.credit_limit).toLocaleString('en-IN')}`, link: `#/receivables/statement/${c.customer_id}`, late: true })), 'Accounts');
     } catch (e) { console.error('receivable tasks', e.message); }
   }
 

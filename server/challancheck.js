@@ -69,5 +69,5 @@ export function myChallanChecks(user) {
   const rows = db.prepare("SELECT id, challan_no, date, checker, project_id FROM challans WHERE check_status = 'To check' AND status IN ('Dispatched', 'Delivered') ORDER BY date, id").all();
   const proj = id => (id ? db.prepare("SELECT COALESCE(NULLIF(project_no, ''), code) || ' ' || name n FROM projects WHERE id = ?").get(id)?.n : '') || '';
   return rows.filter(r => r.checker === user.name || (!r.checker && isStore(user)))
-    .map(r => ({ title: r.checker ? `Check the material of challan ${r.challan_no}` : `Challan ${r.challan_no}: choose who checks it`, sub: [proj(r.project_id), r.date].filter(Boolean).join(' · '), link: `#/view/challans/${r.id}` }));
+    .map(r => ({ unassigned: !r.checker, title: r.checker ? `Check the material of challan ${r.challan_no}` : `Challan ${r.challan_no}: choose who checks it`, sub: [proj(r.project_id), r.date].filter(Boolean).join(' · '), link: `#/view/challans/${r.id}` }));
 }

@@ -53,9 +53,12 @@ export function followItems() {
 }
 
 // My tasks: POs to follow up, for people who handle purchase orders
-export function myFollowItems(user) {
-  if (!hasFunction(user.role, 'po_check') && !canWrite('purchase_orders', user.role)) return [];
-  return followItems().map(x => ({ title: `${x.late ? '🔴 ' : ''}PO ${x.po_no} · ${x.vendor || ''}`, sub: [x.why.join(', '), x.last ? `last: ${fmt(x.last.date)} ${String(x.last.note || '').slice(0, 60)}` : 'no follow-up yet'].join(' · '),
+// Purchase (PO check) chases every PO; anyone else who writes POs (accounts, an admin's own list) only the POs they made.
+// all: every PO, for an admin's "Everyone's pending".
+export function myFollowItems(user, { all = false } = {}) {
+  const buyer = hasFunction(user.role, 'po_check') && user.role !== 'admin';
+  if (!buyer && !all && !canWrite('purchase_orders', user.role)) return [];
+  return followItems().filter(x => all || buyer || x.prepared_by === user.name).map(x => ({ title: `${x.late ? '🔴 ' : ''}PO ${x.po_no} · ${x.vendor || ''}`, sub: [x.why.join(', '), x.last ? `last: ${fmt(x.last.date)} ${String(x.last.note || '').slice(0, 60)}` : 'no follow-up yet'].join(' · '),
     link: `#/view/purchase_orders/${x.id}`, late: x.late }));
 }
 

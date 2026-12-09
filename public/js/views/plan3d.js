@@ -107,6 +107,8 @@ const FILM_WALLS = [['front', 'Facing the door (glass)'], ['left', 'Left wall'],
 const FILM_WALL_DEFAULT = { picture: 'front', store: 'front', surgeon: 'left' };
 // the film's wall finish: KLEENCLAD unless another WIESPL finish is chosen (the voice tells the one shown)
 const FILM_WALL_FINISHES = [['kleenclad', 'KLEENCLAD™ (matte, RAL 7035)', ['RAL 7035 light grey']], ...OT_FINISHES.map(f => [f.key, f.name, f.colours.map(c => c[0])])];
+// a size under 3.3 m is not an OT's room but what is in it: the 10'x10' of the laminar-flow plenum (Ranchi, Dec 2026)
+const otSize = s => (s && Math.min(s.w, s.d) >= 3.3 ? s : null);
 const KIND = t => (/THEAT|\bOT\b|OPERATION|CATH|PROCEDURE/i.test(t) ? 'ot' : /CORRIDOR|LOBBY|PASSAGE/i.test(t) ? 'cor' : /STORE|STORAGE|SUPPLY/i.test(t) ? 'store'
   : /SHAFT|LIFT|STAIR|ELEVATOR|AHU/i.test(t) ? 'shaft' : /TOILET|WC|WASH|SCRUB|SINK/i.test(t) ? 'wet' : 'room');
 
@@ -259,7 +261,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     if (buckets.floor?.length) group.add(new T.LineSegments(outline(buckets.floor, X, Z, 0.006), new T.LineBasicMaterial({ color: 0xa7b2bf })));
     // 🌀 the ducts, above the false ceiling ("Ducts" tick box)
     if (showDucts) for (const [kind, s] of Object.entries(ductBy)) if (s.length) {
-      const m = new T.Mesh(ductGeometry(T, s, X, Z, wallH), new T.MeshStandardMaterial({ color: DUCT_COLOURS[kind] || DUCT_COLOURS.SAD, roughness: 0.42, metalness: 0.35, transparent: true, opacity: 0.9, side: T.DoubleSide }));
+      const m = new T.Mesh(ductGeometry(T, s, X, Z, wallH), new T.MeshStandardMaterial({ color: DUCT_COLOURS[kind] || DUCT_COLOURS.SAD, roughness: 0.42, metalness: 0.35, transparent: true, opacity: 0.5, depthWrite: false, side: T.DoubleSide })); // see-through: the rooms stay visible
       m.castShadow = false; m.receiveShadow = false; m.userData.duct = true; group.add(m);
     }
     // floor: tiled vinyl on a slab
@@ -277,7 +279,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     sun.shadow.camera.updateProjectionMatrix(); renderer.shadowMap.needsUpdate = true;
     // room names (texts with words, not numbers or dimensions), colour-coded by kind
     if (showLabels) for (const t of plan.texts) {
-      if (!inA(t.x, t.y) || !/[A-Za-z]{3,}/.test(t.t)) continue;
+      if (!inA(t.x, t.y) || !/[A-Za-z]{3,}/.test(t.t) || /\b(CFM|FPM)\b|^\s*REFER\b|\bDUCTING\b/i.test(t.t)) continue; // duct sizes, section marks and the sheet title are not room names
       const lines = t.t.split('\n').filter(Boolean).slice(0, 2);
       const ot = isOt(lines[0]);
       const open = () => { const o = ots.find(x => x.t === t); if (o) selectOt(o); };
@@ -301,8 +303,8 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
         const key = `${Math.round(t.x * 10)}_${Math.round(t.y * 10)}`;
         if (ots.some(o => o.key === key)) continue;
         // the size is in the label, or in its own text just under it ("22'-0"X19'-1½"")
-        const nearSize = () => { const q = plan.texts.filter(u => u !== t && Math.abs(u.x - t.x) < 2.5 && Math.abs(u.y - t.y) < 1.2).map(u => ({ u, s: roomSize(u.t) })).filter(v => v.s).sort((a, b) => Math.hypot(a.u.x - t.x, a.u.y - t.y) - Math.hypot(b.u.x - t.x, b.u.y - t.y))[0]; return q ? { ...q.s, name: first.trim() } : null; };
-        const sz = roomSize(t.t) || nearSize(), cx = X(t.x + (t.w || 0) / 2), cz = Z(t.y), hh = t.h || 0.25;
+        const nearSize = () => { const q = plan.texts.filter(u => u !== t && Math.abs(u.x - t.x) < 2.5 && Math.abs(u.y - t.y) < 1.2).map(u => ({ u, s: otSize(roomSize(u.t)) })).filter(v => v.s).sort((a, b) => Math.hypot(a.u.x - t.x, a.u.y - t.y) - Math.hypot(b.u.x - t.x, b.u.y - t.y))[0]; return q ? { ...q.s, name: first.trim() } : null; };
+        const sz = otSize(roomSize(t.t)) || nearSize(), cx = X(t.x + (t.w || 0) / 2), cz = Z(t.y), hh = t.h || 0.25;
         const base = findRoom(sc, [[cx, cz], [cx, cz + hh * 3], [cx, cz - hh * 3]], sz ? [sz.w, sz.d] : null);
         const o = { key, t, size: sz, name: sz?.name || first.trim(), base, walls: base.walls, v: new T.Vector3() };
         placeOt(o); ots.push(o);
