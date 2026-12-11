@@ -120,7 +120,18 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
   const viewsOf = [];
   const sheetViews = () => (viewsOf[areaIdx] ||= planViews(plan, plan.areas[areaIdx] || null));
   const small = Math.min(stage.clientWidth, stage.clientHeight) < 500 || /Mobi|Android/i.test(navigator.userAgent);
-  let areaIdx = 0, wallH = 3, furnH = 0.6, showLabels = true, current = null, showFitted = true, smartFilm = false, otherDoors = false, showDucts = true, showSide = false;
+  // duct lines in each part of the sheet: the 3D opens on the part with the ducting (WIESPL's own drawing), not just the
+  // biggest part (an architect's floor plan pasted beside it, Dec 2026)
+  const ductsIn = plan.areas.map(a => {
+    let n = 0;
+    for (const [l, v] of Object.entries(plan.layers)) {
+      if (roleOf(l) !== 'duct') continue;
+      for (let i = 0; i < v.segs.length; i += 4) if (v.segs[i] >= a.x0 && v.segs[i] <= a.x1 && v.segs[i + 1] >= a.y0 && v.segs[i + 1] <= a.y1) n++;
+    }
+    return n;
+  });
+  const mostDucts = ductsIn.reduce((b, n, i) => (n > ductsIn[b] ? i : b), 0);
+  let areaIdx = ductsIn[mostDucts] >= 50 ? mostDucts : 0, wallH = 3, furnH = 0.6, showLabels = true, current = null, showFitted = true, smartFilm = false, otherDoors = false, showDucts = true, showSide = false;
 
   stage.replaceChildren(...stage.querySelectorAll('.p3-fs'));
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -659,7 +670,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       h('div.p3-box', h('b', 'Heights'), h('div.p3-row', h('span', 'Walls'), num(wallH, 1, 10, 0.1, v => { wallH = v; }), h('span', 'm')),
         h('div.p3-row', h('span', 'Furniture'), num(furnH, 0, 2, 0.1, v => { furnH = v; }), h('span', 'm (0 = flat)'))),
       plan.areas.length > 1 ? h('div.p3-box', h('b', 'Part of the sheet'), h('select', { onchange: e => { areaIdx = Number(e.target.value); current = null; rebuild(); views.persp(); } },
-        plan.areas.map((a, i) => h('option', { value: i, ...(i === areaIdx ? { selected: true } : {}) }, `${(!/^\s*REFER\b/i.test(a.title || '') && a.title) || (i === 0 ? 'Main drawing' : 'Other area ' + i)} · ${Math.round(a.x1 - a.x0)} × ${Math.round(a.y1 - a.y0)} m`)))) : null,
+        plan.areas.map((a, i) => h('option', { value: i, ...(i === areaIdx ? { selected: true } : {}) }, `${(!/^\s*REFER\b/i.test(a.title || '') && a.title) || (i === 0 ? 'Main drawing' : 'Other area ' + i)} · ${Math.round(a.x1 - a.x0)} × ${Math.round(a.y1 - a.y0)} m${ductsIn[i] >= 50 ? ' · 🌀 ducts' : ''}`)))) : null,
       h('div.p3-box', h('b', 'Layers'), h('p.muted', 'What each CAD layer is. Your choices are remembered for the next drawing.'),
         h('table.p3-layers', h('tbody', layerRows))));
   }
