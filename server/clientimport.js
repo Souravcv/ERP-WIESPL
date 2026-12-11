@@ -210,10 +210,14 @@ export function parseComplaints(wb, plan, addOp) {
     }
   }
 
-  // Already in the CRM: the same register number of that hospital, or the same date, hospital and problem.
+  // Already in the CRM: the same register number of that hospital, or the same date, hospital and problem, or the same
+  // register number on the same date (the hospital's name grown in the register: "Dr. Somani" → "Dr. Somani Hospital").
   const regKey = (n, h) => `${norm(n)}|${norm(h)}`, rowKey = d => `${d.date}|${norm(d.hospital)}|${norm(d.complaint)}`;
-  const byReg = new Map(), byRow = new Map(), times = new Map(), taken = new Map();
-  for (const t of db.prepare('SELECT id, date, hospital, complaint, register_no FROM service_tickets').all()) { if (t.register_no) byReg.set(regKey(t.register_no, t.hospital), t.id); byRow.set(rowKey(t), t.id); }
+  const byReg = new Map(), byRow = new Map(), byRegDay = new Map(), times = new Map(), taken = new Map();
+  for (const t of db.prepare('SELECT id, date, hospital, complaint, register_no FROM service_tickets').all()) {
+    if (t.register_no) { byReg.set(regKey(t.register_no, t.hospital), t.id); const k = `${norm(t.register_no)}|${t.date}`; byRegDay.set(k, byRegDay.has(k) ? 0 : t.id); }
+    byRow.set(rowKey(t), t.id);
+  }
   for (const x of rows) if (x.reg) times.set(regKey(x.reg, x.data.hospital), (times.get(regKey(x.reg, x.data.hospital)) || 0) + 1);
   plan.complaints = { notClosed: 0, notClosedOld: 0, linked: 0, unlinked: [] };
   const thisYear = Number(T.slice(5, 7)) >= 4 ? `${T.slice(0, 4)}-04-01` : `${Number(T.slice(0, 4)) - 1}-04-01`, unlinked = new Map();
@@ -221,7 +225,7 @@ export function parseComplaints(wb, plan, addOp) {
     if (x.kind) {
       const k = rowKey(x.data);
       if (taken.has(k)) x.errors.push(`Written twice: the same complaint is in ${taken.get(k)}`); else taken.set(k, `${x.sheet} row ${x.n}`);
-      x.dupId = byRow.get(k) || (x.reg && times.get(regKey(x.reg, x.data.hospital)) === 1 && byReg.get(regKey(x.reg, x.data.hospital))) || null;
+      x.dupId = byRow.get(k) || (x.reg && times.get(regKey(x.reg, x.data.hospital)) === 1 && byReg.get(regKey(x.reg, x.data.hospital))) || (x.reg && byRegDay.get(`${norm(x.reg)}|${x.data.date}`)) || null;
       x.old = x.data.date < thisYear;
       x.data.register_no = x.reg;
       x.label = `${x.data.date.split('-').reverse().join('/')} · ${x.data.hospital}${x.data.city ? ', ' + x.data.city : ''} · ${x.data.complaint.replace(/\n/g, ' ').slice(0, 70)} · ${x.closed ? 'Closed' : 'Not closed'}${x.client ? ` · client: ${x.client.name}` : ''}`;

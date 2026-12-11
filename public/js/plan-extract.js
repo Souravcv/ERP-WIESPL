@@ -66,6 +66,48 @@ function areaTitle(texts, A) {
   return t ? t.t.split('\n')[0].replace(/\s+/g, ' ').trim().slice(0, 60) : '';
 }
 
+// Parts of a millimetre drawing that were drawn in metres: an architect's floor plans pasted into the WIESPL sheet
+// ("ALL DIMENSIONS ARE IN METER", Dec 2026) come out 1000 times too small, a whole floor in a metre. Their text
+// gives them away: under 2 mm high, where a millimetre drawing's text is 100 mm or more. Those parts are made 1000
+// times bigger and set to the right of the rest of the sheet, each keeping its place among themselves.
+// Returns how many lines were made bigger (0: none).
+function metreParts(layers, texts) {
+  const CELL = 1, key = (x, y) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`, cells = new Map();
+  for (const a of Object.values(layers)) for (let i = 0; i < a.length; i += 4) { const k = key(a[i], a[i + 1]); cells.set(k, (cells.get(k) || 0) + 1); }
+  if (cells.size < 2) return 0;
+  const small = new Map(), all = new Map();
+  for (const t of texts) { const k = key(t.x, t.y); if (!cells.has(k)) continue; all.set(k, (all.get(k) || 0) + 1); if (t.h > 0 && t.h < 0.002) small.set(k, (small.get(k) || 0) + 1); }
+  const seen = new Set(), tiny = new Set();
+  for (const k of cells.keys()) {
+    if (seen.has(k)) continue;
+    const group = [], stack = [k]; seen.add(k);
+    let n = 0, s = 0, t = 0;
+    while (stack.length) {
+      const c = stack.pop(); group.push(c); n += cells.get(c); s += small.get(c) || 0; t += all.get(c) || 0;
+      const [cx, cy] = c.split(',').map(Number);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) { const nk = `${cx + dx},${cy + dy}`; if (cells.has(nk) && !seen.has(nk)) { seen.add(nk); stack.push(nk); } }
+    }
+    if (n >= 500 && t >= 20 && s >= 0.7 * t) for (const c of group) tiny.add(c);
+  }
+  if (!tiny.size) return 0;
+  const isTiny = (x, y) => tiny.has(key(x, y));
+  // where they go: their lowest-left corner to just right of everything else
+  let cx = Infinity, cy = Infinity, ox = -Infinity, oy = Infinity, others = 0;
+  for (const a of Object.values(layers)) for (let i = 0; i < a.length; i += 4) {
+    if (isTiny(a[i], a[i + 1])) { cx = Math.min(cx, a[i], a[i + 2]); cy = Math.min(cy, a[i + 1], a[i + 3]); }
+    else { ox = Math.max(ox, a[i], a[i + 2]); oy = Math.min(oy, a[i + 1], a[i + 3]); others++; }
+  }
+  const ax = others ? ox + 50 : cx, ay = others ? oy : cy, F = 1000;
+  const mx = x => ax + (x - cx) * F, my = y => ay + (y - cy) * F;
+  let done = 0;
+  for (const a of Object.values(layers)) for (let i = 0; i < a.length; i += 4) {
+    if (!isTiny(a[i], a[i + 1])) continue;
+    a[i] = mx(a[i]); a[i + 1] = my(a[i + 1]); a[i + 2] = mx(a[i + 2]); a[i + 3] = my(a[i + 3]); done++;
+  }
+  for (const t of texts) if (isTiny(t.x, t.y)) { t.x = mx(t.x); t.y = my(t.y); t.h *= F; if (t.w) t.w *= F; }
+  return done;
+}
+
 export function extractPlan(db, { maxSegments = 600000 } = {}) {
   const unit = guessUnits(db), scale = unit.scale;
   const blocks = new Map((db.tables?.BLOCK_RECORD?.entries || []).map(b => [b.name, b]));
@@ -152,6 +194,7 @@ export function extractPlan(db, { maxSegments = 600000 } = {}) {
     }
   };
   walk(roots, [1, 0, 0, 1, 0, 0], null, 0);
+  const rescaled = metreParts(layers, texts);
 
   // separate drawing areas: 10 m grid cells, connected groups, biggest first
   const CELL = 10, cells = new Map();
@@ -173,7 +216,7 @@ export function extractPlan(db, { maxSegments = 600000 } = {}) {
   for (const a of areas.slice(0, 12)) a.title = areaTitle(texts, a);
   const round = a => a.map(v => Math.round(v * 1000) / 1000);
   return {
-    version: 1, units: 'm', drawingUnits: unit.units, unitsGuessed: unit.guessed, segments: count, skipped, broken, cut: visits > MAX_VISITS,
+    version: 1, units: 'm', drawingUnits: unit.units, unitsGuessed: unit.guessed, segments: count, skipped, broken, cut: visits > MAX_VISITS, ...(rescaled ? { rescaled } : {}),
     layers: Object.fromEntries(Object.entries(layers).map(([k, v]) => [k, { color: layerColors[k] ?? 7, segs: round(v) }])),
     texts: texts.map(t => ({ ...t, x: Math.round(t.x * 1000) / 1000, y: Math.round(t.y * 1000) / 1000 })),
     areas: areas.slice(0, 12),
