@@ -108,6 +108,57 @@ function metreParts(layers, texts) {
   return done;
 }
 
+// One part of the sheet per floor. Floor sheets set 15 m apart fall into one part (the parts are 10 m cells that
+// touch): "Ground floor plan" and "First floor plan" opened together (owner, Dec 2026). A part with two or more floor
+// headings is cut along the empty strip between each two headings, across the way they are stacked.
+const FLOOR_HEAD = /\b(BASEMENT|GROUND|FIRST|SECOND|THIRD|FOURTH|FIFTH|SIXTH|SEVENTH|EIGHTH|NINTH|TENTH|TERRACE|ROOF|STILT|PODIUM|MEZZANINE|TYPICAL|\d+\s*(ST|ND|RD|TH))\b[^\n]*\b(FLOOR|LEVEL)\b[^\n]*\bPLAN\b|\bCEILING\s+PLAN\b/i;
+function splitFloors(areas, layers, texts) {
+  for (let ai = 0; ai < Math.min(areas.length, 12); ai++) {
+    const A = areas[ai];
+    const inA = (x, y) => x >= A.x0 && x <= A.x1 && y >= A.y0 && y <= A.y1;
+    // the headings, biggest first; one per place (a sheet's title block repeats it smaller)
+    const heads = [];
+    for (const t of texts.filter(t => inA(t.x, t.y) && FLOOR_HEAD.test(t.t) && !/SHEET\s*TITLE|\bLVL\b|SLAB|LINTEL/i.test(t.t)).sort((a, b) => b.h - a.h)) {
+      if (!heads.some(o => Math.hypot(o.x - t.x, o.y - t.y) < 10)) heads.push(t);
+    }
+    if (heads.length < 2) continue;
+    const spread = k => Math.max(...heads.map(t => t[k])) - Math.min(...heads.map(t => t[k]));
+    const ax = spread('x') > spread('y') ? 'x' : 'y', i0 = ax === 'x' ? 0 : 1, lo = ax === 'x' ? A.x0 : A.y0, hi = ax === 'x' ? A.x1 : A.y1;
+    // how many lines cross each half metre along the stacking
+    const BIN = 0.5, bins = new Uint32Array(Math.ceil((hi - lo) / BIN) + 1);
+    for (const a of Object.values(layers)) for (let i = 0; i < a.length; i += 4) {
+      if (!inA(a[i], a[i + 1])) continue;
+      const p = Math.min(a[i + i0], a[i + 2 + i0]), q = Math.max(a[i + i0], a[i + 2 + i0]);
+      for (let b = Math.max(0, Math.floor((p - lo) / BIN)); b <= Math.min(bins.length - 1, Math.floor((q - lo) / BIN)); b++) bins[b]++;
+    }
+    heads.sort((a, b) => a[ax] - b[ax]);
+    const cuts = [];
+    for (let k = 0; k < heads.length - 1; k++) {
+      const b0 = Math.floor((heads[k][ax] - lo) / BIN), b1 = Math.floor((heads[k + 1][ax] - lo) / BIN);
+      let best = -1, bestRun = 0, run = 0, min = Infinity, minAt = -1;
+      for (let b = b0 + 1; b < b1; b++) {
+        if (bins[b] < min) { min = bins[b]; minAt = b; }
+        if (bins[b] === 0) { run++; if (run > bestRun) { bestRun = run; best = b - (run >> 1); } } else run = 0;
+      }
+      const at = best >= 0 ? best : minAt;
+      if (at < 0) { cuts.length = 0; break; }
+      cuts.push(lo + (at + 0.5) * BIN);
+    }
+    if (cuts.length !== heads.length - 1) continue;
+    const edges = [lo, ...cuts, hi], parts = [];
+    for (let k = 0; k < heads.length; k++) {
+      const P = ax === 'x' ? { x0: edges[k], y0: A.y0, x1: edges[k + 1], y1: A.y1 } : { x0: A.x0, y0: edges[k], x1: A.x1, y1: edges[k + 1] };
+      let n = 0;
+      for (const a of Object.values(layers)) for (let i = 0; i < a.length; i += 4) if (a[i] >= P.x0 && a[i] < P.x1 && a[i + 1] >= P.y0 && a[i + 1] < P.y1) n++;
+      parts.push({ ...P, n, title: heads[k].t.split('\n')[0].replace(/\s+/g, ' ').trim().slice(0, 60) });
+    }
+    // a cut through a drawing leaves a floor with a sliver: then the part stays whole, as before
+    if (parts.some(p => p.n < 0.15 * A.n / parts.length)) continue;
+    areas.splice(ai, 1, ...parts);
+    ai += parts.length - 1;
+  }
+}
+
 export function extractPlan(db, { maxSegments = 600000 } = {}) {
   const unit = guessUnits(db), scale = unit.scale;
   const blocks = new Map((db.tables?.BLOCK_RECORD?.entries || []).map(b => [b.name, b]));
@@ -214,6 +265,8 @@ export function extractPlan(db, { maxSegments = 600000 } = {}) {
   }
   areas.sort((a, b) => b.n - a.n);
   for (const a of areas.slice(0, 12)) a.title = areaTitle(texts, a);
+  splitFloors(areas, layers, texts);
+  areas.sort((a, b) => b.n - a.n);
   const round = a => a.map(v => Math.round(v * 1000) / 1000);
   return {
     version: 1, units: 'm', drawingUnits: unit.units, unitsGuessed: unit.guessed, segments: count, skipped, broken, cut: visits > MAX_VISITS, ...(rescaled ? { rescaled } : {}),

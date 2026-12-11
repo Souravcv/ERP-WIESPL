@@ -72,8 +72,8 @@ function readFile(a, file, via) {
 // with "via" only when this server read it with ODA at hand ("oda", or "libredwg" when ODA could not convert it).
 const readTail = (file, n = 64) => { const fd = fs.openSync(file, 'r'); try { const size = fs.fstatSync(fd).size, b = Buffer.alloc(Math.min(n, size)); fs.readSync(fd, b, 0, b.length, size - b.length); return b.toString('latin1'); } finally { fs.closeSync(fd); } };
 const beforeOda = a => /\.dwg$/i.test(a.full) && !!odaPath() && !readTail(planFile(a.id)).includes('"via":');
-// A plan this server read before the reader learnt something new (reader 2: parts drawn in metres) is read again once.
-const olderReader = a => { const t = readTail(planFile(a.id)); return (t.includes('"via":') || /\.dxf$/i.test(a.full)) && !t.includes('"reader":2'); };
+// A plan this server read before the reader learnt something new (2: parts drawn in metres; 3: one part per floor) is read again once.
+const olderReader = a => { const t = readTail(planFile(a.id)); return (t.includes('"via":') || /\.dxf$/i.test(a.full)) && !t.includes('"reader":3'); };
 export const planReady = a => { try { return fs.statSync(planFile(a.id)).mtimeMs >= fs.statSync(a.full).mtimeMs && !beforeOda(a) && !olderReader(a); } catch { return false; } };
 
 export function preparePlan(a) {
