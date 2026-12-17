@@ -730,6 +730,13 @@ function actionsFor(entity, row, reload, ctx = {}) {
       if (can('costing_sheets')) A.push(h('button.btn', { onclick: () => newRecord('costing_sheets', { kind: 'Service', ticket_id: id, hospital: row.hospital, customer_id: row.customer_id || undefined, amc_id: row.amc_id || undefined, site: row.city, title: `Service – ${row.equipment || 'system'} – ${row.hospital || ''}` }) }, '🧮 Service costing'));
       if (can('rca_reports')) A.push(h('button.btn', { onclick: () => newRecord('rca_reports', pre) }, '🔍 RCA'));
       if (row.invoice_id) A.push(h('a.btn', { href: `#/view/invoices/${row.invoice_id}` }, `🧾 PI · ${row.payment || ''}`));
+      A.push(h('a.btn', { href: `#/print/complaint/${id}`, target: '_blank', title: 'For the client: the complaint, its status, days open and what was done when' }, '🖨 Complaint status (client)'));
+      if (row.contact_no) {
+        const shut = ['Closed', 'Resolved'].includes(row.status);
+        const text = [`Dear ${row.contact_person || 'Sir / Madam'},`, `Status of your complaint ${row.ticket_no || ''} dated ${fmtDate(row.date)}${row.equipment ? ` (${row.equipment})` : ''}: ${row.status}${shut && row.closed_date ? ` on ${fmtDate(row.closed_date)}` : row.days_open != null ? `, open for ${row.days_open} days` : ''}.`,
+          row.resolution ? `${shut ? 'Solution' : 'Work so far'}: ${row.resolution}` : '', row.assigned_to && !shut ? `Engineer: ${row.assigned_to}` : '', `– ${state.settings?.company_name || 'WIESPL'} Service`].filter(Boolean).join('\n');
+        A.push(h('a.btn', { href: waLink(row.contact_no, text), target: '_blank', rel: 'noopener' }, '💬 Status to client'));
+      }
       break;
     }
     case 'amc_contracts':

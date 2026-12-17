@@ -288,6 +288,40 @@ function amcDoc(a, s) {
     signRow(['For ' + (s.company_name || 'WIESPL') + ' – Authorised Signatory', ''], ['Client – Name, Seal & Signature', a.contact_person || ''])));
 }
 
+// Complaint status for the client: the complaint, where it stands, how long it has been open (or took), and what was done
+// when (engineer visits, parts arranged, closing). Only what the client may see: no internal remark.
+const dayCount = (from, to) => (from ? Math.max(0, Math.round((new Date(to || new Date().toISOString().slice(0, 10)) - new Date(from)) / 864e5)) : null);
+export function complaintDays(t) {
+  const shut = ['Closed', 'Resolved'].includes(t.status);
+  const n = dayCount(t.date, shut ? t.closed_date || null : null);
+  if (shut) return t.closed_date ? `${t.status} on ${fmtDate(t.closed_date)} · ${n} day${n === 1 ? '' : 's'} from registration` : t.status;
+  return n == null ? t.status : `${t.status} · open for ${n} day${n === 1 ? '' : 's'}`;
+}
+function complaintDoc(t, reports, swos, s) {
+  const shut = ['Closed', 'Resolved'].includes(t.status);
+  const colour = shut ? '#16a34a' : t.status === 'Waiting for Parts' ? '#d97706' : '#2563eb';
+  const steps = [{ d: t.date, what: `Complaint registered${t.mode ? ` (${t.mode})` : ''}${t.reported_by ? `, reported by ${t.reported_by}` : ''}`, by: '' }];
+  for (const w of swos) steps.push({ d: w.date, what: [`Spare parts / material arranged (work order ${w.swo_no || ''})`, (w.lines || []).filter(l => l.description).map(l => `${l.description}${l.qty ? ` × ${l.qty} ${l.uom || ''}` : ''}`).join(', '),
+    w.dispatch_through ? `Sent through ${w.dispatch_through}${w.docket ? `, docket ${w.docket}` : ''}` : ''].filter(Boolean).join('. '), by: '' });
+  for (const r of reports) steps.push({ d: r.date, t: r.time_in, what: [`Engineer visit (service report ${r.report_no || ''})`, r.work_done, r.result ? `Result: ${r.result}` : '',
+    r.result && r.result !== 'Solved' && r.next_action ? `Next step: ${r.next_action}${r.revisit_date ? ` (revisit on ${fmtDate(r.revisit_date)})` : ''}` : ''].filter(Boolean).join('. '), by: r.attended_by || '' });
+  if (shut && t.closed_date) steps.push({ d: t.closed_date, what: `Complaint ${t.status.toLowerCase()}${t.resolution ? `: ${t.resolution}` : ''}`, by: '' });
+  steps.sort((a, b) => String(a.d || '').localeCompare(String(b.d || '')) || String(a.t || '').localeCompare(String(b.t || '')));
+  const contact = [s.phone, s.email].filter(Boolean).join(' / ');
+  return h('div.doc', page(companyHead(s, 'COMPLAINT STATUS'),
+    grid([['Complaint No', t.ticket_no], ['Registered on', fmtDate(t.date)], ['Hospital', t.hospital], ['Address / City', t.city], ['Contact Person', t.contact_person], ['Contact No', t.contact_no],
+      ['Equipment', t.equipment], ['OT / Room', t.ot], ['Category', t.category], ['Cover', t.cover], ['Engineer', t.assigned_to], ['Status as on', fmtDate(new Date().toISOString().slice(0, 10))]]),
+    h('div', { style: { margin: '10px 0', padding: '8px 10px', border: `2px solid ${colour}`, fontSize: '15px' } }, h('b', 'Status: '), complaintDays(t)),
+    box('Problem reported', t.complaint),
+    h('div', { style: { fontWeight: 700, marginTop: '10px' } }, 'What has been done'),
+    h('table', h('thead', h('tr', h('th', { style: { width: '16%' } }, 'Date'), h('th', 'Action'), h('th', { style: { width: '20%' } }, 'By'))),
+      h('tbody', steps.map(x => h('tr', h('td', [fmtDate(x.d), x.t].filter(Boolean).join(' ')), h('td', { style: { whiteSpace: 'pre-wrap' } }, x.what), h('td', x.by))))),
+    !shut && t.resolution ? box('Work so far', t.resolution) : null,
+    Number(t.charges) > 0 ? grid([['Charges (₹)', Number(t.charges).toLocaleString('en-IN')], ['Your PO / PR No', t.client_po], ['Payment', t.payment]]) : null,
+    h('p', { style: { marginTop: '12px', fontSize: '11px' } }, `For any query on this complaint, please quote complaint no. ${t.ticket_no || ''}${contact ? ` and contact our service desk: ${contact}` : ''}.`),
+    signRow([`For ${s.company_name || 'WIESPL'} – Service Department`, ''])));
+}
+
 function rcaDoc(r, s) {
   const row = (k, v) => h('tr', h('th', { style: { width: '28%', textAlign: 'left' } }, k), h('td', { style: { whiteSpace: 'pre-wrap' } }, v || ''));
   return h('div.doc', page(companyHead(s, 'ROOT CAUSE ANALYSIS (RCA)'),
@@ -709,6 +743,10 @@ export async function printView(root, kind, id) {
   } else if (kind === 'rca') {
     const r = await api(`/rca_reports/${id}`);
     title = `${r.rca_no} ${r.hospital || ''}`; doc = rcaDoc(r, s);
+  } else if (kind === 'complaint') {
+    const [t, reports, swos] = await Promise.all([api(`/service_tickets/${id}`), api(`/service_reports?ticket_id=${id}&limit=500`).catch(() => []), api(`/service_work_orders?ticket_id=${id}&limit=500`).catch(() => [])]);
+    const full = await Promise.all(swos.map(w => api(`/service_work_orders/${w.id}`).catch(() => w)));
+    title = `Complaint status ${t.ticket_no || ''} ${t.hospital || ''}`; doc = complaintDoc(t, reports, full, s);
   } else if (kind === 'costing') {
     const cs = await api(`/costing_sheets/${id}`);
     const [sell, c] = await Promise.all([api(`/costing_sheets/${id}/selling`), cs.customer_id ? api(`/customers/${cs.customer_id}`).catch(() => null) : null]);
