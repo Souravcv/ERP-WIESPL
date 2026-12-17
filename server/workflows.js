@@ -363,5 +363,30 @@ export function revisePO(id, user) {
   });
 }
 
+// The Purchase Head (whoever gives the Purchase approval) may still change a PO while it waits at any approval step
+// (owner, 17 Dec 2026). The step stays where it is; its amount and title follow the change and the approver is told.
+export const mayEditWaitingPO = (po, user) => po?.status === 'Pending Approval' && hasFunction(user.role, 'po_check');
+const PO_FLOW_KEYS = ['status', 'approval_stage', 'purchase_approved_by', 'tech_approved_by', 'comm_approved_by', 'approved_by', 'extra_approval', 'revision', 'po_no'];
+export function editWaitingPO(id, body, user) {
+  const before = getRow('purchase_orders', id);
+  if (!mayEditWaitingPO(before, user)) throw new HttpError(409, `This document is ${before.status} and locked.`);
+  const patch = { ...(body || {}) };
+  for (const k of PO_FLOW_KEYS) delete patch[k];
+  return tx(() => {
+    const po = updateRow('purchase_orders', id, patch, user);
+    const open = db.prepare("SELECT * FROM approvals WHERE doc_type = 'Purchase Order' AND doc_id = ? AND status = 'Pending'").all(Number(id));
+    for (const ap of open) {
+      const title = ap.stage === EXTRA_STAGE ? ap.title : docTitle('Purchase Order', po);
+      db.prepare('UPDATE approvals SET amount = ?, title = ? WHERE id = ?').run(po.total ?? null, title, ap.id);
+      const step = APPROVAL_FLOWS['Purchase Order'].find(s => s.stage === ap.stage);
+      const changed = Number(before.total) !== Number(po.total) ? ` · total ${before.total} → ${po.total}` : '';
+      notify({ fn: ap.also_by ? undefined : step?.fn, userNames: [ap.also_by].filter(Boolean), kind: 'approval', title: `PO ${po.po_no || ''} changed while waiting for your approval`,
+        body: `Changed by ${user.name} at the ${ap.stage} step${changed}`, link: `#/view/approvals/${ap.id}` }, user);
+    }
+    audit(user.name, 'purchase_orders', po.id, `changed while waiting at ${before.approval_stage || 'approval'}`, `total ${before.total} → ${po.total}`);
+    return po;
+  });
+}
+
 // The approval title of a document (a leave changed while waiting gets its approval's title again).
 export const docTitle = (type, row) => DOCS[type]?.title(row) || null;

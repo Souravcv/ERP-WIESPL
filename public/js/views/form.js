@@ -1359,7 +1359,9 @@ export async function recordView(root, entity, id) {
   } else {
     row = await api(`/${entity}/${id}`);
   }
-  const locked = !isNew && LOCKED[entity]?.includes(row.status);
+  // the Purchase Head may still change a PO while it waits for approval (Commercial / GM); the step stays where it is
+  const poWaitEdit = entity === 'purchase_orders' && row.status === 'Pending Approval' && hasFunction(state.user.role, 'po_check');
+  const locked = !isNew && LOCKED[entity]?.includes(row.status) && !poWaitEdit;
   const writable = canWrite(entity, state.user.role) && !locked && !(isNew && ent.noCreate);
   const inputs = {};
   const conditional = [];
