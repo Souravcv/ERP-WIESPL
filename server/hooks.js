@@ -87,7 +87,9 @@ function siteLines(row, existing) {
 // for each project (shown on the internal copy, used to book the GRN to each project). Only while the PO is a draft.
 function mergeProjects(lines) {
   const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
-  const keyOf = l => `${l.item_id ? 'i' + l.item_id : 'd' + norm(l.description) + '|' + norm(String(l.spec || '').split('\n')[0])}|${norm(l.uom)}`;
+  // Same store item AND same description, size and spec: one store item can stand for several sizes ("Nut / bolt" with
+  // 6 x 15, 8 x 20 …, written in the description or the spec), and each size stays a line of its own.
+  const keyOf = l => [l.item_id ? 'i' + l.item_id : '', norm(l.description), norm(l.spec), norm(l.dimensions), norm(l.size), norm(l.make), norm(l.uom)].join('|');
   const out = [], byKey = new Map();
   for (const l of lines) {
     if (!(Number(l.qty) > 0) || Number(l.received) > 0 || !(l.description || l.item_id)) { out.push(l); continue; }
