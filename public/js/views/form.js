@@ -1361,8 +1361,10 @@ export async function recordView(root, entity, id) {
   } else {
     row = await api(`/${entity}/${id}`);
   }
-  // the Purchase Head may still change a PO while it waits for approval (Commercial / GM); the step stays where it is
-  const poWaitEdit = entity === 'purchase_orders' && row.status === 'Pending Approval' && hasFunction(state.user.role, 'po_check');
+  // a document waiting for approval: its maker (the Purchase Head for a PO, admins) may still change it until the next
+  // step decides; the step stays where it is (the server checks who sent it)
+  const poWaitEdit = !isNew && ['Pending Approval', 'Submitted'].includes(row.status) && Object.values(APPROVAL_DOCS).includes(entity)
+    && (state.user.role === 'admin' || (entity === 'purchase_orders' && hasFunction(state.user.role, 'po_check')) || [row.created_by, row.requested_by].includes(state.user.name));
   const locked = !isNew && LOCKED[entity]?.includes(row.status) && !poWaitEdit;
   const writable = canWrite(entity, state.user.role) && !locked && !(isNew && ent.noCreate);
   const inputs = {};

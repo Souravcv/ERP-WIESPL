@@ -1,7 +1,7 @@
 import { db, tx, getSettings, audit } from './db.js';
 import { insertRow, updateRow, getRow, HttpError } from './crud.js';
 import { round2 } from '../public/js/calc.js';
-import { APPROVAL_FLOWS, FUNCTIONS, hasFunction, canView, EXTRA_STAGE } from '../public/js/schema.js';
+import { APPROVAL_FLOWS, FUNCTIONS, hasFunction, canView, canWrite, EXTRA_STAGE } from '../public/js/schema.js';
 import { notify, notifyApprovalRequest, notifyDecision, notifyNew } from './notify.js';
 import { JOURNEY_DOC, mayDecide } from '../public/js/journey.js';
 import { approvalDecided as journeyDecided } from './journey.js';
@@ -229,7 +229,9 @@ export function decide(approvalId, decision, comments, user, extra = null) {
     if (d.entity === 'purchase_orders' && !isExtra) patch[step.field] = `${user.name} (${stamp()})`;
     if (d.entity === 'purchase_orders' && isExtra) patch.extra_approval = `${getRow(d.entity, ap.doc_id).extra_approval || ''} · approved by ${user.name} (${stamp()})`;
     if (d.noLines) patch.approved_by = [getRow(d.entity, ap.doc_id).approved_by, `${user.name} (${ap.stage}, ${stamp()})`].filter(Boolean).join(' · ');
-    const moreSteps = !isExtra && idx + 1 < flow.length && (!d.noLines || !['Payment', 'Expense'].includes(ap.doc_type) || gmNeeded(ap.doc_type, getRow(d.entity, ap.doc_id)));
+    // payments / expenses: the GM step only when needed, and not when the GM (or Finance Head) approved already (owner, 18 Dec 2026)
+    const gmGave = ['Payment', 'Expense'].includes(ap.doc_type) && hasFunction(user.role, 'pay_final');
+    const moreSteps = !isExtra && idx + 1 < flow.length && !gmGave && (!d.noLines || !['Payment', 'Expense'].includes(ap.doc_type) || gmNeeded(ap.doc_type, getRow(d.entity, ap.doc_id)));
     if (moreSteps) {
       const row = getRow(d.entity, ap.doc_id);
       // The next step is still the original requester's request, so the final decision reaches them.
@@ -374,30 +376,39 @@ export function revisePO(id, user) {
   });
 }
 
-// The Purchase Head (whoever gives the Purchase approval) may still change a PO while it waits at any approval step
-// (owner, 17 Dec 2026). The step stays where it is; its amount and title follow the change and the approver is told.
-export const mayEditWaitingPO = (po, user) => po?.status === 'Pending Approval' && hasFunction(user.role, 'po_check');
-const PO_FLOW_KEYS = ['status', 'approval_stage', 'purchase_approved_by', 'tech_approved_by', 'comm_approved_by', 'approved_by', 'extra_approval', 'revision', 'po_no'];
-export function editWaitingPO(id, body, user) {
-  const before = getRow('purchase_orders', id);
-  if (!mayEditWaitingPO(before, user)) throw new HttpError(409, `This document is ${before.status} and locked.`);
+// A document waiting for approval may still be changed until the next step decides (owner, 17-18 Dec 2026): by the person
+// who sent it (or made it), by the Purchase Head for a PO, and by admins. The step stays where it is; its amount and
+// title follow the change, the approvers are told and the change is in the history.
+export const WAITING = ['Pending Approval', 'Submitted'];
+const FLOW_KEYS = ['status', 'approval_stage', 'purchase_approved_by', 'tech_approved_by', 'comm_approved_by', 'approved_by', 'approved_at', 'extra_approval', 'revision', 'paid_by', 'issued_by', 'service_approval'];
+const typesOf = entity => Object.keys(DOCS).filter(t => DOCS[t].entity === entity);
+const openApprovals = (entity, id) => { const t = typesOf(entity); return t.length ? db.prepare(`SELECT * FROM approvals WHERE doc_id = ? AND status = 'Pending' AND doc_type IN (${t.map(() => '?').join(', ')})`).all(Number(id), ...t) : []; };
+export function mayEditWaiting(entity, row, user) {
+  if (!row || !WAITING.includes(row.status) || !typesOf(entity).length || !canWrite(entity, user.role)) return false;
+  const open = openApprovals(entity, row.id);
+  if (!open.length) return false;
+  if (user.role === 'admin' || (entity === 'purchase_orders' && hasFunction(user.role, 'po_check'))) return true;
+  return [row.created_by, row.requested_by, ...open.map(a => a.requested_by)].includes(user.name);
+}
+export function editWaiting(entity, id, body, user) {
+  const before = getRow(entity, id);
+  if (!mayEditWaiting(entity, before, user)) throw new HttpError(409, `This document is ${before.status} and locked.`);
   const patch = { ...(body || {}) };
-  for (const k of PO_FLOW_KEYS) delete patch[k];
+  for (const k of FLOW_KEYS) delete patch[k];
+  for (const t of typesOf(entity)) delete patch[DOCS[t].ref];
   return tx(() => {
-    const po = updateRow('purchase_orders', id, patch, user);
-    const open = db.prepare("SELECT * FROM approvals WHERE doc_type = 'Purchase Order' AND doc_id = ? AND status = 'Pending'").all(Number(id));
-    for (const ap of open) {
-      const title = ap.stage === EXTRA_STAGE ? ap.title : docTitle('Purchase Order', po);
-      db.prepare('UPDATE approvals SET amount = ?, title = ? WHERE id = ?').run(po.total ?? null, title, ap.id);
-      const step = APPROVAL_FLOWS['Purchase Order'].find(s => s.stage === ap.stage);
-      const changed = Number(before.total) !== Number(po.total) ? ` · total ${before.total} → ${po.total}` : '';
-      notify({ fn: ap.also_by ? undefined : step?.fn, userNames: [ap.also_by].filter(Boolean), kind: 'approval', title: `PO ${po.po_no || ''} changed while waiting for your approval`,
+    const row = updateRow(entity, id, patch, user);
+    for (const ap of openApprovals(entity, id)) {
+      const d = DOCS[ap.doc_type], amt = d.amount ? row[d.amount] ?? null : ap.amount;
+      const title = ap.stage === EXTRA_STAGE ? ap.title : d.title(row);
+      db.prepare('UPDATE approvals SET amount = ?, title = ? WHERE id = ?').run(amt, title, ap.id);
+      const step = APPROVAL_FLOWS[ap.doc_type].find(s => s.stage === ap.stage);
+      const was = d.amount ? before[d.amount] : null, changed = d.amount && Number(was) !== Number(amt) ? ` · amount ${was} → ${amt}` : '';
+      notify({ fn: ap.also_by ? undefined : step?.fn, userNames: [ap.also_by].filter(Boolean), kind: 'approval', title: `${ap.doc_type} ${row[d.ref] || ap.doc_ref || ''} changed while waiting for your approval`,
         body: `Changed by ${user.name} at the ${ap.stage} step${changed}`, link: `#/view/approvals/${ap.id}` }, user);
     }
-    audit(user.name, 'purchase_orders', po.id, `changed while waiting at ${before.approval_stage || 'approval'}`, `total ${before.total} → ${po.total}`);
-    return po;
+    audit(user.name, entity, row.id, `changed while waiting at ${before.approval_stage || 'approval'}`, Object.keys(patch).slice(0, 12).join(', '));
+    return row;
   });
 }
-
-// The approval title of a document (a leave changed while waiting gets its approval's title again).
 export const docTitle = (type, row) => DOCS[type]?.title(row) || null;

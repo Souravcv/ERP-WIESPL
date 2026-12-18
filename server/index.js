@@ -1621,8 +1621,8 @@ api.put('/:entity/:id', wrap(req => {
   if (entity === 'enquiries' && req.body && 'client_name' in req.body) enq.checkMandatory(req.body, getRow('enquiries', id));
   if (LOCKED[entity]) {
     const st = db.prepare(`SELECT status FROM ${entity} WHERE id = ?`).get(Number(id))?.status;
-    // the Purchase Head may still change a PO waiting for approval (Commercial / GM); the approval stays at its step
-    if (entity === 'purchase_orders' && wf.mayEditWaitingPO({ status: st }, req.user)) return wf.editWaitingPO(id, req.body, req.user);
+    // a document waiting for approval: its maker (the Purchase Head for a PO) may still change it; the approval stays at its step
+    if (wf.WAITING.includes(st) && wf.mayEditWaiting(entity, getRow(entity, id), req.user)) return wf.editWaiting(entity, id, req.body, req.user);
     if (LOCKED[entity].includes(st)) throw new HttpError(409, `This document is ${st} and locked.${entity === 'quotations' ? ' Use Revise to make changes.' : ''}`);
   }
   const body = { ...(req.body || {}) };
