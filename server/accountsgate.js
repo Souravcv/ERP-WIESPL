@@ -20,6 +20,9 @@ const stamp = () => new Date().toLocaleString('sv-SE').slice(0, 16);
 export function migrateAccountsGate() {
   db.exec(`CREATE TABLE IF NOT EXISTS material_diversions (id INTEGER PRIMARY KEY, at TEXT DEFAULT (datetime('now','localtime')), by_user TEXT NOT NULL, item_id INTEGER NOT NULL REFERENCES items(id),
     qty REAL NOT NULL, from_project INTEGER NOT NULL REFERENCES projects(id), to_project INTEGER REFERENCES projects(id), to_text TEXT, doc_no TEXT, reason TEXT NOT NULL)`);
+  // A dispatch held for the advance goes to Accounts as a request; they allow it (paid already, cheque, trusted …) or hold it (owner, 18 Dec 2026).
+  db.exec(`CREATE TABLE IF NOT EXISTS dispatch_requests (id INTEGER PRIMARY KEY, at TEXT DEFAULT (datetime('now','localtime')), project_id INTEGER NOT NULL REFERENCES projects(id),
+    doc TEXT NOT NULL, by_user TEXT, why TEXT, status TEXT NOT NULL DEFAULT 'Waiting', decided_by TEXT, decided_at TEXT, note TEXT)`);
 }
 
 // ---------------------------------------------------------------- 1. the advance before dispatch
@@ -42,16 +45,38 @@ export function advanceOf(projectId) {
 export function checkDispatch(projectId, what, user) {
   const a = advanceOf(projectId);
   if (!a || isStockProject(a.name) || a.state !== 'Held') return;
+  const doc = String(what || 'material').slice(0, 120), by = user?.name || null;
+  // Accounts allowed this one already: it goes now (the request is used up with it)
+  const ok = db.prepare("SELECT id FROM dispatch_requests WHERE project_id = ? AND doc = ? AND status = 'Allowed' AND (by_user IS ? OR ? NOT LIKE 'an issue slip%') ORDER BY id LIMIT 1").get(a.id, doc, by, doc);
+  if (ok) { db.prepare("UPDATE dispatch_requests SET status = 'Sent' WHERE id = ?").run(ok.id); return; }
   const why = a.due == null ? `the advance for ${a.name} is not entered yet` : `${rs(a.short)} of the advance for ${a.name} has not come (due ${rs(a.due)}, received ${rs(a.received)})`;
-  // told after this step is undone, and once a day per project
-  setTimeout(() => {
+  const open = db.prepare("SELECT id FROM dispatch_requests WHERE project_id = ? AND doc = ? AND status = 'Waiting'").get(a.id, doc);
+  // saved and told after this step is undone (the refusal rolls the save back)
+  if (!open) setTimeout(() => {
     try {
-      const title = `Dispatch held: ${a.name}`;
-      if (db.prepare("SELECT 1 FROM notifications WHERE title = ? AND at >= date('now', 'localtime')").get(title)) return;
-      notify({ fn: 'pay_approve', kind: 'dispatch_hold', title, body: `${user?.name || 'The store'} wants to send ${what || 'material'}: ${why}`, link: '#/accounts' }, user);
-    } catch (e) { console.error('dispatch hold pop-up', e.message); }
+      const r = db.prepare('INSERT INTO dispatch_requests (project_id, doc, by_user, why) VALUES (?, ?, ?, ?)').run(a.id, doc, by, why);
+      notify({ fn: 'pay_approve', kind: 'dispatch_hold', title: `Dispatch waiting for Accounts: ${a.name}`, body: `${by || 'The store'} wants to send ${doc}: ${why}. Allow it (advance paid, cheque …) or hold it.`, link: '#/accounts/dispatch' }, user);
+    } catch (e) { console.error('dispatch request', e.message); }
   }, 0);
-  throw new HttpError(409, `Dispatch is held: ${why}. Accounts enters the receipt, or the GM / Finance Head releases it in Accounts → Accounts Desk.`);
+  throw new HttpError(409, `${open ? 'Still waiting for Accounts' : 'Sent to Accounts'}: ${why}. You are told when Accounts allows it; then press Dispatch again.`);
+}
+export function dispatchRequests() {
+  return db.prepare(`SELECT r.*, p.name project FROM dispatch_requests r JOIN projects p ON p.id = r.project_id
+    WHERE r.status = 'Waiting' OR r.at >= date('now', '-7 days') ORDER BY r.status <> 'Waiting', r.id DESC LIMIT 60`).all().map(r => ({ ...r, project: r.project.trim(), advance: advanceOf(r.project_id) }));
+}
+// Accounts: allow (with what they know: paid already, cheque in hand …) or hold (with the reason); the requester is told.
+export function decideDispatch(id, body, user) {
+  if (!hasFunction(user.role, 'pay_approve') && !hasFunction(user.role, 'pay_final')) throw new HttpError(403, 'Accounts decides on a held dispatch');
+  const r = db.prepare('SELECT r.*, p.name project FROM dispatch_requests r JOIN projects p ON p.id = r.project_id WHERE r.id = ?').get(Number(id));
+  if (!r) throw new HttpError(404, 'Request not found');
+  if (r.status !== 'Waiting') throw new HttpError(409, `Already ${r.status.toLowerCase()} by ${r.decided_by || 'Accounts'}`);
+  const allow = !!body?.allow, note = String(body?.note || '').trim();
+  if (!note) throw new HttpError(400, allow ? 'Write why it may go (e.g. advance paid by NEFT on …, cheque received)' : 'Write why it is held');
+  db.prepare("UPDATE dispatch_requests SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?").run(allow ? 'Allowed' : 'Held', user.name, stamp(), note.slice(0, 400), r.id);
+  audit(user.name, 'projects', r.project_id, allow ? 'dispatch allowed by Accounts' : 'dispatch held by Accounts', `${r.doc}: ${note}`);
+  notify({ userNames: [r.by_user].filter(Boolean), fn: r.by_user ? undefined : 'stock_post', kind: 'dispatch_hold', title: `${allow ? '✅ Dispatch allowed' : '⛔ Dispatch held'}: ${r.project.trim()}`,
+    body: `${r.doc} · ${note} · by ${user.name}${allow ? '. Press Dispatch again.' : ''}`, link: '#/list/challans' }, user);
+  return { ok: true };
 }
 // called from hooks.js when a challan is about to be Dispatched
 export function checkChallan(row, existing) {
@@ -201,6 +226,6 @@ export function desk(user) {
   const moved = db.prepare(`SELECT d.id, d.at, d.by_user, d.qty, d.doc_no, d.reason, i.name item, i.uom, f.name from_name, COALESCE(t.name, d.to_text) to_name FROM material_diversions d JOIN items i ON i.id = d.item_id
     JOIN projects f ON f.id = d.from_project LEFT JOIN projects t ON t.id = d.to_project ORDER BY d.id DESC LIMIT 100`).all();
   const noLink = db.prepare("SELECT COUNT(*) n FROM purchase_orders WHERE project_id IS NULL AND status NOT IN ('Cancelled', 'Rejected', 'Archived (old)') AND COALESCE(lines, '') NOT LIKE '%\"project_id\":%'").get().n;
-  return { clearance, invoices, bills, no_bill: { n: noBill.length, value: noBill.reduce((s, x) => s + (x.value || 0), 0), rows: noBill.slice(0, 50) }, expenses, moved, pos_unlinked: noLink,
-    may: { receipt: canWrite('payments', user.role), advance: hasFunction(user.role, 'pay_approve') || hasFunction(user.role, 'pay_final'), release: hasFunction(user.role, 'pay_final'), link: hasFunction(user.role, 'see_business') || hasFunction(user.role, 'po_commercial') } };
+  return { clearance, requests: dispatchRequests(), invoices, bills, no_bill: { n: noBill.length, value: noBill.reduce((s, x) => s + (x.value || 0), 0), rows: noBill.slice(0, 50) }, expenses, moved, pos_unlinked: noLink,
+    may: { receipt: canWrite('payments', user.role), advance: hasFunction(user.role, 'pay_approve') || hasFunction(user.role, 'pay_final'), release: hasFunction(user.role, 'pay_final'), decide: hasFunction(user.role, 'pay_approve') || hasFunction(user.role, 'pay_final'), link: hasFunction(user.role, 'see_business') || hasFunction(user.role, 'po_commercial') } };
 }

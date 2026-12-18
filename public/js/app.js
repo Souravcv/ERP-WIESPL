@@ -69,7 +69,7 @@ const DAILY = {
     ['#/list/items', '🗃️', 'Items', 'items'], ['#/item-families', '🧩', 'Item families', 'items'], ['#/min-levels', '📉', 'Minimum stock', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock summary', 'fn:see_store_stock']],
   purchase: [['#/list/requisitions', '📝', 'Requisitions', 'requisitions'], ['#/req-track', '🔎', 'Requisitions: what happened', 'requisitions'], ['#/list/purchase_orders', '🛒', 'Purchase orders', 'purchase_orders'], ['#/po-tracker', '🔎', 'PO tracker', 'purchase_orders'],
     ['#/materials', '📦', 'Material tracker', 'purchase_orders'], ['#/list/vendors', '🏭', 'Vendors', 'vendors'], ['#/item-links', '🔗', 'Store item links', 'boms']],
-  site: [['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/site-material', '📦', 'Site store & material', 'projects'], ['#/site-expense', '💵', 'Site expense', 'set:project_cost_on'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'],
+  site: [['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/site-material', '📦', 'Site store & material', 'projects'], ['#/list/challans', '🚚', 'Delivery challans', 'challans'],
     ['#/list/material_requests', '🙋', 'Material requests', 'material_requests'], ['#/planner', '📅', 'Project planner', 'schedule_activities'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
   design: [['#/list/boqs', '📂', 'Work orders', 'boqs'], ['#/list/boms', '📑', 'BOQs', 'boms'], ['#/list/material_approvals', '📐', 'Drawing & material approvals', 'material_approvals'],
     ['#/design-desk', '📐', 'Design desk', 'fn:design_desk'], ['#/list/projects', '🏗️', 'Projects', 'projects'], ['#/meetings', '🗣️', 'Meetings', 'projects']],
@@ -105,10 +105,10 @@ function buildNav(pending = 0) {
     nav.replaceChildren(h('a', { href: '#/dashboard' }, '📊 Dashboard'), hasFunction(role, 'see_business') ? h('a', { href: '#/business' }, '💹 Business results') : null,
       h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null), state.remindersOn ? h('a', { href: '#/reminders' }, '⏰ My reminders') : null,
       canView('approvals', role) ? h('a', { href: '#/list/approvals' }, '✅ Approvals', pending ? h('span.count', pending) : null) : null,
-      h('a', { href: '#/attend' }, '🕘 My attendance'), h('a', { href: '#/my-work' }, '🗓️ My work'), ...daily, h('div.nav-divider', 'All screens'));
+      h('a', { href: '#/attend' }, '🕘 My attendance'), h('a', { href: '#/my-work' }, '🗓️ My work'), h('a', { href: '#/site-expense' }, '💵 My expenses & advance'), ...daily, h('div.nav-divider', 'All screens'));
   } else {
     nav.replaceChildren(h('a', { href: '#/dashboard' }, '📊 Dashboard'), hasFunction(role, 'see_business') ? h('a', { href: '#/business' }, '💹 Business results') : null, h('a', { href: '#/tasks' }, '✅ My tasks', tasksOpen ? h('span.count', tasksOpen) : null), state.remindersOn ? h('a', { href: '#/reminders' }, '⏰ My reminders') : null,
-      h('a', { href: '#/attend' }, '🕘 My attendance'), h('a', { href: '#/my-work' }, '🗓️ My work'), ...personal);
+      h('a', { href: '#/attend' }, '🕘 My attendance'), h('a', { href: '#/my-work' }, '🗓️ My work'), h('a', { href: '#/site-expense' }, '💵 My expenses & advance'), ...personal);
   }
   const short = label => { const m = String(label).match(/^(.*?)\s*\((.+)\)\s*$/); return m ? m[1] : label; };
   for (const g of GROUPS) {

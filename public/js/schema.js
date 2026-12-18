@@ -312,6 +312,7 @@ export const APPROVAL_FLOWS = {
   // order acceptance: Finance checks terms, profit and hidden costs; then the work order is released (GM / MD, or the person set in Settings)
   'Sales Order': [{ stage: 'Finance', fn: 'order_finance' }, { stage: 'Release', fn: 'approve_sales_order' }],
   Requisition: [{ stage: 'Purchase Head', fn: 'approve_requisition' }],
+  'Small Purchase': [{ stage: 'Accounts', fn: 'pay_approve' }],
   // Three people approve a PO: Purchase → Commercial → GM. A PO the Purchase Head submits has her approval already and
   // starts at Commercial (owner, 3 Dec 2026). The GM may ask one more person (with remarks) before it is approved.
   'Purchase Order': [
@@ -643,7 +644,7 @@ export const ENTITIES = {
     statusField: 'status',
     fields: [
       { key: 'also_by', label: 'Can Also Approve', type: 'text', readonly: true, hint: 'The reporting manager (leave)' },
-      { key: 'doc_type', label: 'Document Type', type: 'select', options: ['Quotation', 'Sales Order', 'Purchase Order', 'Requisition', 'Payment', 'Expense', 'Credit Note', 'Leave', 'Discount', 'Order Journey', 'TDS', 'Other'], readonly: true },
+      { key: 'doc_type', label: 'Document Type', type: 'select', options: ['Quotation', 'Sales Order', 'Purchase Order', 'Requisition', 'Small Purchase', 'Payment', 'Expense', 'Credit Note', 'Leave', 'Discount', 'Order Journey', 'TDS', 'Other'], readonly: true },
       { key: 'stage', label: 'Approval Step', type: 'text', readonly: true },
       { key: 'doc_id', label: 'Document ID', type: 'number', hidden: true },
       { key: 'journey_step', label: 'Journey step', type: 'text', hidden: true, readonly: true },
@@ -1191,7 +1192,7 @@ export const ENTITIES = {
     label: 'Customer Receipts', singular: 'Receipt', group: 'Accounts', icon: '💰', write: ACC,
     display: "COALESCE({t}.receipt_no, '') || ' ₹' || {t}.amount",
     search: ['receipt_no', 'reference', 'remarks', 'mode'],
-    list: ['date', 'receipt_no', 'customer_id', 'kind', 'invoice_id', 'sales_order_id', 'amount', 'tds_amount', 'mode', 'reference', 'status', 'bank_date', 'form16a'],
+    list: ['date', 'receipt_no', 'customer_id', 'project_id', 'kind', 'invoice_id', 'sales_order_id', 'amount', 'tds_amount', 'mode', 'reference', 'status', 'bank_date', 'form16a'],
     statusField: 'status',
     fields: [
       { key: 'receipt_no', label: 'Receipt No', type: 'text', readonly: true, hint: 'Auto: RCT-001/2026-27' },
@@ -1200,7 +1201,7 @@ export const ENTITIES = {
       { key: 'invoice_id', label: 'Against Invoice', type: 'ref', ref: 'invoices', hint: 'A proforma invoice makes it an advance on its sales order' },
       { key: 'sales_order_id', label: 'Sales Order', type: 'ref', ref: 'sales_orders', hint: 'For an advance: the sales order, or the project when it has none' },
       { key: 'customer_id', label: 'Customer', type: 'ref', ref: 'customers', hint: 'Taken from the invoice / sales order / project' },
-      { key: 'project_id', label: 'Project', type: 'ref', ref: 'projects', hint: 'Only for an advance without a sales order' },
+      { key: 'project_id', label: 'Project', type: 'ref', ref: 'projects', hint: 'Every receipt is on its project: taken from the invoice / sales order, or choose the project for an advance' },
       { key: 'amount', label: 'Amount Received in Bank (₹)', type: 'money', required: true },
       { key: 'tds_section', label: 'TDS Deducted By Customer – Section', type: 'select', options: CUSTOMER_TDS },
       { key: 'tds_amount', label: 'TDS Deducted (₹)', type: 'money', hint: 'As per the customer\'s payment advice; settles the invoice together with the amount' },
@@ -2127,6 +2128,9 @@ export const ENTITIES = {
       { key: 'requested_by', label: 'Requester', type: 'person', default: 'me' },
       { key: 'department', label: 'Department', type: 'select', options: ['', 'Production', 'Site / Installation', 'Electrical (BGM)', 'R&D', 'HVAC', 'Store', 'Service', 'Office'] },
       { key: 'required_by', label: 'Required By', type: 'date' },
+      // small, urgent buys (cash / local shop): Accounts decides whether to buy, not the Purchase Head (owner, 18 Dec 2026)
+      { key: 'small_purchase', label: 'Small Purchase (to Accounts)', type: 'select', options: ['No', 'Yes'], default: 'No', hint: 'Yes = a small local buy: it goes straight to Accounts, who approve whether to buy it' },
+      { key: 'est_value', label: 'Estimated Cost (₹)', type: 'money', hint: 'Needed for a small purchase' },
       { key: 'status', label: 'Status', type: 'select', options: ['Draft', 'Submitted', 'Approved', 'Rejected', 'Converted to PO', 'Closed'], default: 'Draft', readonly: true },
       { key: 'lines', label: 'Materials', type: 'lines', span: 2, itemRef: true, amounts: false, hint: 'Pick the item from inventory, or leave “Inventory item” blank and type a new material (＋ adds it to the item master)', columns: [
         { key: 'description', label: 'Material Description', type: 'text', width: 260 },
@@ -2343,7 +2347,7 @@ export const ENTITIES = {
       { key: 'payee', label: 'Paid To', type: 'text', required: true },
       { key: 'amount', label: 'Amount (₹)', type: 'money', required: true },
       { key: 'description', label: 'What for', type: 'textarea', span: 2, required: true },
-      { key: 'mode', label: 'Mode', type: 'select', options: ['Cash', 'NEFT / RTGS', 'UPI', 'Cheque', 'Other'], default: 'Cash' },
+      { key: 'mode', label: 'Mode', type: 'select', options: ['Cash', 'NEFT / RTGS', 'UPI', 'Cheque', 'From advance', 'Other'], default: 'Cash', hint: 'From advance = paid by the person from the advance Accounts gave; settled when approved' },
       { key: 'gst_amount', label: 'GST in the Amount (₹)', type: 'money', readonly: true },
       { key: 'itc', label: 'GST Credit', type: 'text', readonly: true },
       { key: 'reference', label: 'UTR / Cheque No', type: 'text', readonly: true },

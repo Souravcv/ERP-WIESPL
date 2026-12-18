@@ -114,35 +114,74 @@ async function smaller(file) {
   return c.toDataURL('image/jpeg', 0.8);
 }
 
+// The daily sheet of one person's advance (also on the Accounts desk): advance in, spent, waiting, balance in hand.
+export function advanceSheet(sh, { title = 'My advance: daily sheet' } = {}) {
+  const head = h('div', { style: { display: 'flex', gap: '16px', flexWrap: 'wrap', margin: '4px 0 10px' } },
+    [['Advance given', sh.given], ['Spent (approved)', sh.spent], ['Waiting for approval', sh.waiting], ['Balance in hand', sh.balance]].map(([l, v], i) => h('div', h('div.muted', { style: { fontSize: '12px' } }, l), h('strong', { style: { fontSize: '18px', ...(i === 3 ? tone(v) : {}) } }, rs(v)))));
+  return h('div.card', { style: { maxWidth: '720px' } }, h('h2', title), head,
+    sh.rows.length ? h('div.table-wrap', h('table.data', { style: { fontSize: '14px' } }, h('thead', h('tr', h('th', 'Day'), h('th', 'What'), h('th.num', 'In / out'), h('th.num', 'Balance'))),
+      h('tbody', sh.rows.map(d => h('tr', h('td', { style: { whiteSpace: 'nowrap', verticalAlign: 'top' } }, fmtDate(d.date)),
+        h('td', d.items.map(it => h('div', { style: { padding: '2px 0' } }, h('span', { style: { fontWeight: 600 } }, it.kind), it.voucher ? ` ${it.voucher}` : '', ' · ', it.text,
+          it.photo ? [' · ', h('a', { href: `/api/site-expenses/photo/${it.photo}`, target: '_blank' }, 'bill')] : null))),
+        h('td.num', { style: { verticalAlign: 'top' } }, d.items.map(it => h('div', { style: { padding: '2px 0', ...tone(it.amount) } }, signed(it.amount)))),
+        h('td.num', { style: { verticalAlign: 'top', fontWeight: 600 } }, rs(d.balance))))))) : h('p.muted', 'No advance yet.'));
+}
+
+// Read a bill photo (made smaller) or a PDF as a data URL, for the proof of an expense.
+async function proofOf(file) {
+  if (file.type === 'application/pdf') {
+    if (file.size > 7e6) throw new Error('The PDF is too big (over 7 MB): take a photo of the bill instead');
+    return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('This PDF cannot be read')); r.readAsDataURL(file); });
+  }
+  return smaller(file);
+}
+
 export async function siteExpenseView(root) {
   const d = await api('/site-expenses');
   let photo = null;
-  const project = h('select', { required: true }, h('option', { value: '' }, '— choose —'), d.projects.map(x => h('option', { value: x.id }, x.name)));
+  const OFFICE = '';
+  const project = h('select', h('option', { value: OFFICE }, 'Office / no project'), d.projects.map(x => h('option', { value: x.id }, x.name)));
   if (d.projects.some(x => String(x.id) === last())) project.value = last();
-  const category = h('select', d.categories.map(x => h('option', x)));
+  const category = h('select');
+  const fillCats = () => { const cur = category.value, list = project.value ? d.categories : d.office_categories; category.replaceChildren(...list.map(x => h('option', x))); if (list.includes(cur)) category.value = cur; };
+  project.onchange = fillCats; fillCats();
   const amount = h('input', { type: 'number', min: 1, step: '0.01', inputmode: 'decimal', required: true, style: { fontSize: '22px' } });
-  const payee = h('input', { required: true, maxLength: 120, placeholder: 'shop, driver, labour name' });
+  const payee = h('input', { required: true, maxLength: 120, placeholder: 'shop, driver, labour name, hotel' });
   const what = h('input', { maxLength: 500, placeholder: 'optional' });
+  const bal = d.advance.balance;
+  const from = h('select', h('option', { value: 'own' }, 'My own money (Accounts pays me back)'), h('option', { value: 'advance', disabled: !(bal > 0) }, `My advance (left ${rs(bal)})`));
+  if (bal > 0) from.value = 'advance';
   const date = h('input', { type: 'date', value: today(), max: today() }), gst = h('input', { type: 'number', min: 0, step: '0.01', inputmode: 'decimal', placeholder: 'if it is on the bill' });
   const dateBox = h('details', h('summary', { style: { minHeight: '36px' } }, 'Another day, or GST on the bill?'), h('label', 'Paid on', date), h('label', 'GST in the amount (₹)', gst));
-  const shot = h('img', { alt: 'Bill photo', style: { display: 'none', maxWidth: '100%', maxHeight: '220px', borderRadius: '8px' } });
-  const cam = h('input', { type: 'file', accept: 'image/*', capture: 'environment', style: { display: 'none' }, onchange: async () => {
-    const f = cam.files[0]; cam.value = '';
+  const shot = h('img', { alt: 'Bill photo', style: { display: 'none', maxWidth: '100%', maxHeight: '220px', borderRadius: '8px' } }), pdf = h('div.muted', { style: { display: 'none' } });
+  const pick = (attrs) => h('input', { type: 'file', style: { display: 'none' }, ...attrs, onchange: async e => {
+    const inp = e.target, f = inp.files[0]; inp.value = '';
     if (!f) return;
-    try { photo = await smaller(f); shot.src = photo; shot.style.display = ''; camBtn.textContent = '📷 Take it again'; } catch { toast('This picture cannot be read; take it with the camera', true); }
+    try {
+      photo = await proofOf(f);
+      const isPdf = f.type === 'application/pdf';
+      shot.style.display = isPdf ? 'none' : ''; if (!isPdf) shot.src = photo;
+      pdf.style.display = isPdf ? '' : 'none'; pdf.textContent = isPdf ? `📄 ${f.name}` : '';
+      camBtn.textContent = '📷 Take the photo again';
+    } catch (err) { toast(err.message || 'This file cannot be read; take a photo of the bill', true); }
   } });
-  const camBtn = h('button.btn', { type: 'button', style: { width: '100%', minHeight: '52px' }, onclick: () => cam.click() }, '📷 Photo of the bill');
+  const cam = pick({ accept: 'image/*', capture: 'environment' }), file = pick({ accept: 'image/*,application/pdf' });
+  const camBtn = h('button.btn', { type: 'button', style: { flex: '1 1 200px', minHeight: '52px' }, onclick: () => cam.click() }, '📷 Photo of the bill *');
+  const fileBtn = h('button.btn', { type: 'button', style: { flex: '1 1 160px', minHeight: '52px' }, onclick: () => file.click() }, '📎 PDF / file');
   const form = h('form.card', { style: { maxWidth: '520px', display: 'grid', gap: '12px' }, onsubmit: busy(async e => {
     e.preventDefault();
-    if (!photo && !(await confirmBox('Send without a bill photo? Accounts will see that it is missing.', 'Send without photo'))) return;
-    const x = await api('/site-expenses', { method: 'POST', body: { project_id: Number(project.value), category: category.value, amount: Number(amount.value), payee: payee.value, description: what.value, date: date.value, gst_amount: gst.value, photo } });
-    last(project.value); toast(`${x.voucher_no} sent to Accounts`); await siteExpenseView(root);
+    if (!photo) throw new Error('Add the proof: a photo or PDF of the bill / receipt');
+    const x = await api('/site-expenses', { method: 'POST', body: { project_id: Number(project.value) || null, category: category.value, amount: Number(amount.value), payee: payee.value, description: what.value, date: date.value, gst_amount: gst.value, photo, paid_from: from.value } });
+    if (project.value) last(project.value);
+    toast(`${x.voucher_no} sent to Accounts`); await siteExpenseView(root);
   }) },
-  h('label', 'Project', project), h('label', 'Amount paid (₹)', amount), h('label', 'For', category), h('label', 'Paid to', payee), h('label', 'Note', what),
-  camBtn, cam, shot, dateBox, h('button.btn.primary', { type: 'submit', style: { width: '100%', minHeight: '52px' } }, 'Send for approval'));
+  h('label', 'Project', project), h('label', 'Amount paid (₹)', amount), h('label', 'For', category), h('label', 'Paid to', payee), h('label', 'Paid from', from), h('label', 'Note', what),
+  h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, camBtn, fileBtn), cam, file, shot, pdf, dateBox,
+  h('button.btn.primary', { type: 'submit', style: { width: '100%', minHeight: '52px' } }, 'Send to Accounts for approval'));
   const mine = h('div.card', { style: { maxWidth: '520px' } }, h('h2', 'My last expenses'), d.mine.length ? h('div.table-wrap', h('table.data', { style: { fontSize: '14px' } }, h('tbody', d.mine.map(x => h('tr',
-    h('td', h('div', `${x.category} – ${x.payee}`), h('div.muted', { style: { fontSize: '12px' } }, `${fmtDate(x.date)} · ${x.project || ''} · ${x.status === 'Pending Approval' ? `Waiting for ${x.approval_stage || 'approval'}` : x.status}`),
-      x.photo ? h('a', { href: `/api/site-expenses/photo/${x.photo}`, target: '_blank' }, 'Bill photo') : h('span.muted', 'No photo')),
+    h('td', h('div', `${x.voucher_no || ''} ${x.category} – ${x.payee}`), h('div.muted', { style: { fontSize: '12px' } }, `${fmtDate(x.date)} · ${x.project || 'Office'} · ${x.mode === 'From advance' ? 'from advance · ' : ''}${x.status === 'Pending Approval' ? `Waiting for ${x.approval_stage || 'approval'}` : x.status}`),
+      x.photo ? h('a', { href: `/api/site-expenses/photo/${x.photo}`, target: '_blank' }, 'Bill') : h('span.muted', 'No bill')),
     h('td.num', rs(x.amount))))))) : h('p.muted', 'Nothing sent yet.'));
-  root.replaceChildren(h('div.page-head', h('h1', '💵 Site expense')), form, mine);
+  root.replaceChildren(h('div.page-head', h('h1', '💵 My expenses & advance')), h('p.muted', { style: { maxWidth: '720px' } }, 'Send every expense with a photo or PDF of the bill. Accounts approves it: from your own money it is paid back to you; from your advance it is taken off the advance.'),
+    form, advanceSheet(d.advance), mine);
 }

@@ -1104,6 +1104,7 @@ function actionsFor(entity, row, reload, ctx = {}) {
       if (can('boqs')) A.push(h('button.btn.primary', { onclick: go(() => newBoqDialog({ project_id: id })) }, '📂 New Work Order (upload)'));
       if (can('boms')) A.push(h('button.btn', { onclick: go(() => newBomDialog({ project_id: id })) }, '📑 New BOQ (bill of material)'));
       if (can('requisitions')) A.push(h('button.btn', { onclick: () => newRecord('requisitions', { project_id: id }) }, '📝 Requisition'));
+      if (can('payments')) A.push(h('button.btn', { onclick: () => newRecord('payments', { kind: 'Advance (against sales order)', project_id: id, ...(row.customer_id ? { customer_id: row.customer_id } : {}) }) }, '💰 Receipt'));
       if (can('stock_moves')) A.push(h('a.btn', { href: `#/stock-entry?type=OUTWARD&project=${id}` }, '📤 Issue Material'));
       if (can('purchase_orders')) A.push(h('button.btn', { onclick: () => newRecord('purchase_orders', { project_id: id }) }, '🛒 Purchase Order'));
       if (can('material_approvals')) A.push(h('button.btn', { onclick: () => newRecord('material_approvals', { project_id: id }) }, '🧱 Submittal'));
@@ -1112,7 +1113,7 @@ function actionsFor(entity, row, reload, ctx = {}) {
     case 'requisitions': {
       const st = row.status;
       A.push(h('a.btn', { href: `#/print/requisition/${id}`, target: '_blank' }, '🖨 Print'));
-      if (can(entity) && ['Draft', 'Rejected'].includes(st)) A.push(h('button.btn.primary', { onclick: submit }, 'Submit to Purchase Head'));
+      if (can(entity) && ['Draft', 'Rejected'].includes(st)) A.push(h('button.btn.primary', { onclick: submit }, row.small_purchase === 'Yes' ? 'Submit to Accounts (small purchase)' : 'Submit to Purchase Head'));
       if (can('purchase_orders') && st === 'Approved') A.push(h('button.btn.good', { onclick: go(async () => {
         const vendors = await refOptions('vendors');
         let vendorId = null;

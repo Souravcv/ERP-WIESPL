@@ -6,6 +6,7 @@ import { notify, notifyApprovalRequest, notifyDecision, notifyNew } from './noti
 import { JOURNEY_DOC, mayDecide } from '../public/js/journey.js';
 import { approvalDecided as journeyDecided } from './journey.js';
 import { checkPoTds, tdsNote, markNeedsTds } from './tds.js';
+import { settleApproved } from './advances.js';
 
 const stamp = () => new Date().toLocaleString('sv-SE').slice(0, 16);
 
@@ -18,6 +19,7 @@ const DOCS = {
   'Purchase Order': { entity: 'purchase_orders', ref: 'po_no', amount: 'total', title: r => `PO to ${r.vendor_id_label || ''}${tdsNote(r)}`, settingKey: 'require_po_approval' },
   TDS: { entity: 'tds_sheets', ref: 'tds_no', amount: null, noLines: true, title: r => `TDS ${r.title || ''} – ${r.item_id_label || ''}${r.make ? ` (${r.make}${r.model ? ' ' + r.model : ''})` : ''}${Number(r.rev) ? ` rev ${r.rev}` : ''}` },
   Requisition: { entity: 'requisitions', ref: 'req_no', amount: null, title: r => `Requisition – ${r.project_name || r.project_id_label || ''} (${(r.lines || []).length} items)` },
+  'Small Purchase': { entity: 'requisitions', ref: 'req_no', amount: 'est_value', title: r => `Small purchase: ${(r.lines || []).filter(l => Number(l.qty) > 0).map(l => `${l.qty} ${l.uom || ''} ${l.description || ''}`.trim()).slice(0, 3).join(', ')}${(r.lines || []).length > 3 ? ' …' : ''} – ${r.project_name || r.project_id_label || r.department || 'office'}` },
   Payment: { entity: 'vendor_payments', ref: 'payment_no', amount: 'amount', noLines: true,
     title: r => `Pay ${r.vendor_id_label || ''} – PO ${r.po_id_label || ''}${r.off_terms === 'Yes' ? ' – OUTSIDE PO TERMS' : ''}` },
   Expense: { entity: 'expenses', ref: 'voucher_no', amount: 'amount', noLines: true, title: r => `${r.category}: ${r.payee} – ${String(r.description || '').slice(0, 60)}` },
@@ -96,6 +98,7 @@ export function submitForApproval(docType, id, user) {
     const v = db.prepare('SELECT name, vendor_status, blacklist_reason FROM vendors WHERE id = ?').get(row.vendor_id);
     if (v?.vendor_status === 'Blacklisted') throw new HttpError(409, `${v.name} is blacklisted (${v.blacklist_reason || 'see the vendor'}): choose another vendor`);
   }
+  if (docType === 'Small Purchase' && !(Number(row.est_value) > 0)) throw new HttpError(400, 'Enter the estimated cost of the small purchase');
   if (docType === 'Purchase Order') checkPoTds(row); // Block: stops here; Warn: the approval title says which TDS is missing
   if (docType === 'TDS') markNeedsTds(row.item_id);
   if (!['Draft', 'Rejected', ...(d.submitFrom || [])].includes(row.status)) throw new HttpError(400, `Only Draft or Rejected documents can be submitted (current: ${row.status})`);
@@ -127,7 +130,7 @@ export function submitForApproval(docType, id, user) {
       status: 'Approved', decided_by: user.name, decided_at: stamp(), comments: 'Given with the submission by the Purchase Head' }, user, { system: true });
     // a leave with no HOD (no reporting manager, no head in the department) goes straight to HR
     const step = openStep(docType, id, row, own || (docType === 'Leave' && !hodOf(row)) ? 1 : 0, user);
-    const patch = { status: docType === 'Requisition' ? 'Submitted' : 'Pending Approval' };
+    const patch = { status: d.entity === 'requisitions' ? 'Submitted' : 'Pending Approval' };
     if (d.entity === 'purchase_orders') Object.assign(patch, { approval_stage: step.stage, purchase_approved_by: own ? `${user.name} (${stamp()})` : null, tech_approved_by: null, comm_approved_by: null, approved_by: null, extra_approval: null });
     if (d.noLines) Object.assign(patch, { approval_stage: step.stage, approved_by: null });
     return updateRow(d.entity, id, patch, user, { system: true });
@@ -244,6 +247,7 @@ export function decide(approvalId, decision, comments, user, extra = null) {
       if (d.entity === 'quotations' || d.entity === 'requisitions') patch.approved_at = stamp();
     }
     updateRow(d.entity, ap.doc_id, patch, user, { system: true });
+    if (d.entity === 'expenses' && patch.status === 'Approved') settleApproved(ap.doc_id, user); // paid from the person's advance: settled now
     notifyDecision({ ...ap, comments }, decision, !moreSteps, user);
     return getRow('approvals', approvalId);
   });

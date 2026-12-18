@@ -71,6 +71,7 @@ import * as business from './business.js';
 import * as pcost from './projectcost.js';
 import * as creports from './costreports.js';
 import * as gate from './accountsgate.js';
+import * as adv from './advances.js';
 import * as mdweekly from './mdweekly.js';
 const { draftRow } = sf;
 import { exportEntity, importEnquiries } from './excel.js';
@@ -90,6 +91,7 @@ const PORT = Number(process.env.PORT) || 3000;
 migrate();
 pcost.migrateProjectCost();
 gate.migrateAccountsGate();
+adv.migrateAdvances();
 bill.migrateServiceBills();
 ai.migrateAi();
 ai.startEngine(); // the built-in AI engine (data/ai-engine), when it is there
@@ -584,7 +586,7 @@ api.get('/purchase_orders/last-terms', wrap(req => {
 api.get('/req-track', wrap(req => reqTrack.track(req.user)));
 api.get('/req-track/:id', wrap(req => reqTrack.trackOne(req.params.id, req.user)));
 api.post('/req-track/:id/settle', wrap(req => reqTrack.settle(req.params.id, req.body, req.user)));
-api.post('/requisitions/:id/submit', need('requisitions'), wrap(req => wf.submitForApproval('Requisition', req.params.id, req.user)));
+api.post('/requisitions/:id/submit', need('requisitions'), wrap(req => wf.submitForApproval(getRow('requisitions', req.params.id).small_purchase === 'Yes' ? 'Small Purchase' : 'Requisition', req.params.id, req.user)));
 api.post('/requisitions/:id/convert', need('purchase_orders'), wrap(req => wf.requisitionToPO(req.params.id, req.body, req.user)));
 
 // ---------------------------------------------------------------- work order BOQ & delivery challans
@@ -1150,12 +1152,16 @@ api.post('/po-links', wrap(req => creports.linkPos(req.body, req.user)));
 api.get('/accounts-desk', wrap(req => gate.desk(req.user)));
 api.put('/accounts-desk/:id/advance', wrap(req => gate.setAdvance(req.params.id, req.body, req.user)));
 api.post('/accounts-desk/:id/release', wrap(req => gate.release(req.params.id, req.body, req.user)));
+api.post('/accounts-desk/dispatch/:id', wrap(req => gate.decideDispatch(req.params.id, req.body, req.user)));
 api.get('/invoices/:id/ready', wrap(req => { if (!canView('invoices', req.user.role)) throw new HttpError(403, 'No access to invoices'); return gate.invoiceReady(req.params.id); }));
 api.put('/project-cost/switch', wrap(req => pcost.setSwitch(!!req.body?.on, req.user)));
 api.get('/project-cost/:id', wrap(req => { const c = pcost.view(req.params.id, req.user); return { ...c, alerts: creports.alertsOf(c).map(a => a.text) }; }));
 api.put('/project-cost/:id/budget', wrap(req => pcost.saveBudget(req.params.id, req.body, req.user)));
 api.put('/expenses/:id/gst', wrap(req => pcost.setExpenseGst(req.params.id, req.body, req.user)));
 api.get('/site-expenses', wrap(req => pcost.siteExpenses(req.user)));
+api.get('/advances', wrap(req => adv.people(req.user)));
+api.get('/advances/sheet', wrap(req => adv.personSheet(String(req.query.person || req.user.name), req.user)));
+api.post('/advances', wrap(req => adv.give(req.body, req.user)));
 api.post('/site-expenses', wrap(req => pcost.addSiteExpense(req.body, req.user)));
 api.get('/site-expenses/photo/:id', wrap((req, res) => { const a = roles.attachmentFile(pcost.siteExpensePhoto(req.params.id, req.user)); res.setHeader('Content-Type', a.mime); res.sendFile(a.full); }));
 api.get('/business/unlinked', wrap(req => { needBusiness(req); return business.unlinked(); }));

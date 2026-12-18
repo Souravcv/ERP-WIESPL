@@ -9,7 +9,7 @@ import { recordHref } from './list.js';
 // Payment and Expense are one group: the same people approve both.
 const GROUPS = [
   ['Purchase Order', '🛒', ['Purchase Order']],
-  ['Requisition', '📋', ['Requisition']],
+  ['Requisition', '📋', ['Requisition', 'Small Purchase']],
   ['Payment / Expense', '💸', ['Payment', 'Expense']],
   ['Quotation', '💬', ['Quotation']],
   ['Sales Order', '🧾', ['Sales Order']],
@@ -24,7 +24,7 @@ const GROUPS = [
 ];
 const groupOf = t => GROUPS.find(g => g[2].includes(t))?.[0] || t || 'Other';
 const iconOf = g => GROUPS.find(x => x[0] === g)?.[1] || '📄';
-const DOC_ENTITY = { Quotation: 'quotations', 'Purchase Order': 'purchase_orders', Requisition: 'requisitions', 'Sales Order': 'sales_orders', Payment: 'vendor_payments',
+const DOC_ENTITY = { Quotation: 'quotations', 'Purchase Order': 'purchase_orders', Requisition: 'requisitions', 'Small Purchase': 'requisitions', 'Sales Order': 'sales_orders', Payment: 'vendor_payments',
   TDS: 'tds_sheets', Expense: 'expenses', Leave: 'leave_requests', 'Schedule Baseline': 'schedule_baselines', 'Credit Note': 'credit_notes', 'Service Invoice': 'invoices', Confirmation: 'probation_reviews', 'Production Plan': 'production_plans' };
 const VIEWS = [['mine', '🙋 Waiting for me'], ['pending', '⏳ All pending'], ['decided', '✔ Decided']];
 

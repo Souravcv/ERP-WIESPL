@@ -9,7 +9,8 @@
 // Money is added in whole paise; each document line is rounded to a paisa once.
 import { db, audit, getSettings, setSettings, tx } from './db.js';
 import { HttpError, getRow, insertRow, updateRow } from './crud.js';
-import { hasFunction, canView, COST_HEADS, COST_GROUPS, BLOCKED_HEAD, EXPENSE_HEAD, SITE_EXPENSE_CATEGORIES } from '../public/js/schema.js';
+import { hasFunction, canView, COST_HEADS, COST_GROUPS, BLOCKED_HEAD, EXPENSE_HEAD, SITE_EXPENSE_CATEGORIES, EXPENSE_CATEGORIES } from '../public/js/schema.js';
+import * as adv from './advances.js';
 import { LIVE_TAX, unlinked } from './business.js';
 import { saveAttachment } from './roles.js';
 import * as pay from './payments.js';
@@ -276,42 +277,43 @@ export function checkBillHead(row, existing) {
   if (head && inStore(poId)) throw new HttpError(409, 'Material of this PO was received in the store: it is counted in the project when it is issued. Leave "Count in project as" empty');
 }
 
-// ---------------------------------------------------------------- site expenses: own vouchers, from the phone
-// The people on site have no access to the Expense module (it shows everyone's vouchers); here they enter and see only theirs.
-const mayEnter = user => hasFunction(user.role, 'see_business') || canView('projects', user.role);
-function needEntry(user) {
-  if (!isOn() && user.role !== 'admin') throw new HttpError(403, 'Project costing is not switched on yet');
-  if (!mayEnter(user)) throw new HttpError(403, 'Site expenses are for people who work on projects');
-}
+// ---------------------------------------------------------------- my expenses: own vouchers, from the phone
+// Everyone (owner, 18 Dec 2026) sends their own expense vouchers here with the bill as proof, for a project or the office,
+// paid from their own money (Accounts pays it back) or from the advance Accounts gave them. They see only theirs.
+const ALL_CATEGORIES = [...new Set([...SITE_EXPENSE_CATEGORIES, ...EXPENSE_CATEGORIES])];
 export function siteExpenses(user) {
-  needEntry(user);
   return {
-    categories: SITE_EXPENSE_CATEGORIES,
+    categories: SITE_EXPENSE_CATEGORIES, office_categories: EXPENSE_CATEGORIES.filter(c => !['Salary / Wages', 'Rent', 'Electricity / Utilities', 'Statutory / Govt fees'].includes(c)), // what staff spend
     projects: db.prepare("SELECT id, COALESCE(NULLIF(project_no, ''), code) no, name FROM projects WHERE status IN ('Active', 'On Hold') ORDER BY name").all(),
-    mine: db.prepare(`SELECT x.id, x.voucher_no, x.date, x.category, x.payee, x.amount, x.description, x.status, x.approval_stage, p.name project,
+    mine: db.prepare(`SELECT x.id, x.voucher_no, x.date, x.category, x.payee, x.amount, x.description, x.status, x.approval_stage, x.mode, p.name project,
       (SELECT a.id FROM attachments a WHERE a.entity = 'expenses' AND a.record_id = x.id ORDER BY a.id LIMIT 1) photo
-      FROM expenses x LEFT JOIN projects p ON p.id = x.project_id WHERE x.requested_by = ? AND x.project_id IS NOT NULL ORDER BY x.id DESC LIMIT 30`).all(user.name),
+      FROM expenses x LEFT JOIN projects p ON p.id = x.project_id WHERE x.requested_by = ? ORDER BY x.id DESC LIMIT 40`).all(user.name),
+    advance: adv.mySheet(user),
   };
 }
 export function addSiteExpense(b, user) {
-  needEntry(user);
-  const pid = Number(b?.project_id), amount = Number(b?.amount), date = String(b?.date || today());
-  if (!db.prepare("SELECT 1 FROM projects WHERE id = ? AND status IN ('Active', 'On Hold')").get(pid)) throw new HttpError(400, 'Choose the project');
-  if (!SITE_EXPENSE_CATEGORIES.includes(b.category)) throw new HttpError(400, 'Choose what it was');
+  const pid = Number(b?.project_id) || null, amount = Number(b?.amount), date = String(b?.date || today());
+  if (pid && !db.prepare("SELECT 1 FROM projects WHERE id = ? AND status IN ('Active', 'On Hold')").get(pid)) throw new HttpError(400, 'Choose the project');
+  if (!ALL_CATEGORIES.includes(b.category)) throw new HttpError(400, 'Choose what it was');
   if (!(amount > 0) || amount > 1e7) throw new HttpError(400, 'Enter the amount paid');
   if (!String(b.payee || '').trim()) throw new HttpError(400, 'Who was paid?');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today()) throw new HttpError(400, 'The date cannot be in the future');
   const gst = b.gst_amount === '' || b.gst_amount == null ? null : Number(b.gst_amount);
   if (gst != null && (!Number.isFinite(gst) || gst < 0 || gst >= amount)) throw new HttpError(400, 'The GST must be less than the amount paid');
-  const img = String(b.photo || '').match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-  if (b.photo && !img) throw new HttpError(400, 'The bill photo is not a picture');
+  // the proof: a photo of the bill / receipt, or its PDF
+  const img = String(b.photo || '').match(/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);
+  if (!img) throw new HttpError(400, b.photo ? 'The proof must be a photo or a PDF of the bill' : 'Add the proof: a photo or PDF of the bill / receipt');
+  const fromAdvance = b.paid_from === 'advance';
+  if (fromAdvance && amount > adv.mySheet(user).balance + 0.5) throw new HttpError(400, `Your advance left is ${adv.mySheet(user).balance.toLocaleString('en-IN')} ₹: send the rest as paid from your own money`);
   // a second tap on Send, or the same bill again
-  const same = db.prepare("SELECT voucher_no FROM expenses WHERE requested_by = ? AND project_id = ? AND date = ? AND category = ? AND amount = ? AND lower(trim(payee)) = lower(?) AND status NOT IN ('Rejected', 'Reversed')")
-    .get(user.name, pid, date, b.category, amount, String(b.payee).trim());
+  const same = db.prepare("SELECT voucher_no FROM expenses WHERE requested_by = ? AND COALESCE(project_id, 0) = ? AND date = ? AND category = ? AND amount = ? AND lower(trim(payee)) = lower(?) AND status NOT IN ('Rejected', 'Reversed')")
+    .get(user.name, pid || 0, date, b.category, amount, String(b.payee).trim());
   if (same && !b.again) throw new HttpError(409, `You already sent this expense (${same.voucher_no})`);
   return tx(() => {
-    const x = insertRow('expenses', { date, project_id: pid, category: b.category, payee: String(b.payee).trim().slice(0, 120), amount: r(p(amount)), gst_amount: gst ? r(p(gst)) : null, description: String(b.description || '').trim().slice(0, 500) || b.category, mode: 'Cash', requested_by: user.name }, user, { system: true });
-    if (img) saveAttachment('expenses', x.id, { filename: `bill-${x.id}.${img[1].split('/')[1].replace('jpeg', 'jpg')}`, mime: img[1], note: 'Bill photo' }, Buffer.from(img[2], 'base64'), user);
+    const x = insertRow('expenses', { date, project_id: pid, category: b.category, payee: String(b.payee).trim().slice(0, 120), amount: r(p(amount)), gst_amount: gst ? r(p(gst)) : null,
+      description: String(b.description || '').trim().slice(0, 500) || b.category, mode: fromAdvance ? adv.FROM_ADVANCE : 'Cash', requested_by: user.name }, user, { system: true });
+    const ext = img[1] === 'application/pdf' ? 'pdf' : img[1].split('/')[1].replace('jpeg', 'jpg');
+    saveAttachment('expenses', x.id, { filename: `bill-${x.id}.${ext}`, mime: img[1], note: 'Bill / proof' }, Buffer.from(img[2], 'base64'), user);
     pay.prepareSubmit('expenses', x.id, user);
     wf.submitForApproval('Expense', x.id, user);
     return { ok: true, id: x.id, voucher_no: x.voucher_no };

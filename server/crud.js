@@ -224,6 +224,7 @@ export function deleteRow(name, id, user) {
       undone = db.prepare("DELETE FROM stock_moves WHERE type = 'OUTWARD' AND doc_no = ? AND purpose LIKE 'Delivery challan%'").run(existing.challan_no).changes;
     }
     if (APPROVAL_DOC[name]) db.prepare('DELETE FROM approvals WHERE doc_type = ? AND doc_id = ?').run(APPROVAL_DOC[name], Number(id));
+    if (name === 'requisitions') db.prepare("DELETE FROM approvals WHERE doc_type = 'Small Purchase' AND doc_id = ?").run(Number(id));
     db.prepare(`DELETE FROM ${name} WHERE id = ?`).run(Number(id));
     afterSave(name, null, user, existing);
     const label = ['name', 'enquiry_no', 'quote_no', 'so_no', 'po_no', 'req_no', 'challan_no', 'bom_no', 'boq_no', 'invoice_no', 'ticket_no', 'code', 'submittal_no', 'doc_no'].map(k => existing[k]).find(Boolean);

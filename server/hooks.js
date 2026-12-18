@@ -779,17 +779,21 @@ export function beforeSave(name, row, existing, user) {
         if (['Draft', 'Cancelled'].includes(inv.status)) throw err(`That invoice is ${inv.status}; money is received against issued invoices`);
         const bal = invoiceMoney(inv.id).balance;
         if (amount + tds > bal + 1) throw err(`${rs(amount + tds)} (amount + TDS) is more than the balance of ${inv.invoice_no}: ${rs(bal)}. Record the extra as an advance against the sales order.`, 409);
-        Object.assign(row, { sales_order_id: inv.sales_order_id || null, customer_id: inv.customer_id, project_id: inv.project_id || null });
+        // every receipt is on its project (owner, 18 Dec 2026): the invoice's, else its sales order's
+        Object.assign(row, { sales_order_id: inv.sales_order_id || null, customer_id: inv.customer_id, project_id: inv.project_id || (inv.sales_order_id ? db.prepare('SELECT id FROM projects WHERE sales_order_id = ? ORDER BY id LIMIT 1').get(inv.sales_order_id)?.id : null) || null });
       } else {
-        const so = row.sales_order_id && db.prepare('SELECT id, customer_id, status FROM sales_orders WHERE id = ?').get(Number(row.sales_order_id));
+        // the project alone is enough: its sales order (when it has one) is taken from it
+        const pid = !row.sales_order_id && row.project_id ? Number(row.project_id) : 0;
+        const soOfProject = pid ? db.prepare("SELECT s.id FROM projects p JOIN sales_orders s ON s.id = p.sales_order_id AND s.status <> 'Cancelled' WHERE p.id = ?").get(pid)?.id : null;
+        const so = (row.sales_order_id || soOfProject) && db.prepare('SELECT id, customer_id, status FROM sales_orders WHERE id = ?').get(Number(row.sales_order_id || soOfProject));
         const pr = !so && row.project_id && db.prepare('SELECT id, customer_id, sales_order_id FROM projects WHERE id = ?').get(Number(row.project_id));
-        if (!so && !pr) throw err('Choose the sales order, or the project, the advance is for');
-        if (pr?.sales_order_id) throw err('This project has a sales order: choose the sales order');
+        if (!so && !pr) throw err('Choose the project (or the sales order) the advance is for');
+        if (so) row.sales_order_id = so.id;
         if (pr && !(row.customer_id || pr.customer_id)) throw err('Choose the customer (the project has no client yet)');
         if (so?.status === 'Cancelled') throw err('That sales order is cancelled');
         row.customer_id = so ? so.customer_id : pr.customer_id || row.customer_id;
         if (pr) row.sales_order_id = null;
-        row.project_id = so ? db.prepare('SELECT id FROM projects WHERE sales_order_id = ? ORDER BY id LIMIT 1').get(so.id)?.id || null : pr.id;
+        row.project_id = pid || (so ? db.prepare('SELECT id FROM projects WHERE sales_order_id = ? ORDER BY id LIMIT 1').get(so.id)?.id || null : pr.id);
         if (!inv) row.invoice_id = null;
       }
       if (!row.customer_id) throw err('Choose the customer');
