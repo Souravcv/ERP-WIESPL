@@ -91,6 +91,7 @@ const PORT = Number(process.env.PORT) || 3000;
 migrate();
 pcost.migrateProjectCost();
 gate.migrateAccountsGate();
+wf.DECIDE.Dispatch = gate.decideDispatchApproval; // a held dispatch decided in Approvals
 adv.migrateAdvances();
 bill.migrateServiceBills();
 ai.migrateAi();

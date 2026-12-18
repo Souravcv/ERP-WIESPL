@@ -247,7 +247,14 @@ export function decide(approvalId, decision, comments, user, extra = null) {
       if (d.entity === 'quotations' || d.entity === 'requisitions') patch.approved_at = stamp();
     }
     updateRow(d.entity, ap.doc_id, patch, user, { system: true });
-    if (d.entity === 'expenses' && patch.status === 'Approved') settleApproved(ap.doc_id, user); // paid from the person's advance: settled now
+    if (d.entity === 'expenses' && patch.status === 'Approved') {
+      settleApproved(ap.doc_id, user); // paid from the person's advance: settled now
+      // approved by Accounts alone (below the GM limit): the GM is told, so he sees every voucher (owner, 18 Dec 2026)
+      if (!hasFunction(user.role, 'pay_final')) {
+        const x = getRow('expenses', ap.doc_id);
+        notify({ fn: 'pay_final', kind: 'expense', title: `Expense approved by Accounts: ${x.voucher_no || ap.doc_ref || ''}`, body: [`₹ ${Number(x.amount || 0).toLocaleString('en-IN')}`, `${x.category || ''}: ${x.payee || ''}`, x.project_id_label, `asked by ${ap.requested_by || ''}`, `approved by ${user.name}`].filter(Boolean).join(' · '), link: `#/view/expenses/${ap.doc_id}` }, user);
+      }
+    }
     notifyDecision({ ...ap, comments }, decision, !moreSteps, user);
     return getRow('approvals', approvalId);
   });

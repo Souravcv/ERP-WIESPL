@@ -20,6 +20,7 @@ const GROUPS = [
   ['Production Plan', '🏭', ['Production Plan']],
   ['Credit Note', '↩️', ['Credit Note']],
   ['Service Invoice', '🛠️', ['Service Invoice']],
+  ['Dispatch', '🚚', ['Dispatch']],
   ['Confirmation', '🤝', ['Confirmation']],
 ];
 const groupOf = t => GROUPS.find(g => g[2].includes(t))?.[0] || t || 'Other';
@@ -70,7 +71,7 @@ export async function approvalsView(root) {
   function row(a) {
     const g = groupOf(a.doc_type);
     const docEnt = DOC_ENTITY[a.doc_type];
-    const docHref = a.doc_type === 'Order Journey' ? `#/journey/${a.doc_id}` : docEnt && ENTITIES[docEnt] && canView(docEnt, state.user.role) ? recordHref(docEnt, a.doc_id) : null;
+    const docHref = a.doc_type === 'Order Journey' ? `#/journey/${a.doc_id}` : a.doc_type === 'Dispatch' ? '#/accounts/dispatch' : docEnt && ENTITIES[docEnt] && canView(docEnt, state.user.role) ? recordHref(docEnt, a.doc_id) : null;
     const open = () => (location.hash = `#/view/approvals/${a.id}`);
     const days = daysSince(a.requested_at);
     const isPending = a.status === 'Pending';

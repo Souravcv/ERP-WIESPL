@@ -23,6 +23,23 @@ export function migrateAccountsGate() {
   // A dispatch held for the advance goes to Accounts as a request; they allow it (paid already, cheque, trusted …) or hold it (owner, 18 Dec 2026).
   db.exec(`CREATE TABLE IF NOT EXISTS dispatch_requests (id INTEGER PRIMARY KEY, at TEXT DEFAULT (datetime('now','localtime')), project_id INTEGER NOT NULL REFERENCES projects(id),
     doc TEXT NOT NULL, by_user TEXT, why TEXT, status TEXT NOT NULL DEFAULT 'Waiting', decided_by TEXT, decided_at TEXT, note TEXT)`);
+  // what is being sent, so Accounts sees the material (owner, 18 Dec 2026)
+  if (!db.prepare('PRAGMA table_info(dispatch_requests)').all().some(c => c.name === 'material')) db.exec('ALTER TABLE dispatch_requests ADD COLUMN material TEXT');
+  // a request still waiting is in the pending approvals too (requests made before this had none)
+  for (const r of db.prepare("SELECT r.*, p.name project FROM dispatch_requests r JOIN projects p ON p.id = r.project_id WHERE r.status = 'Waiting' AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.doc_type = 'Dispatch' AND a.doc_id = r.id)").all()) dispatchApproval(r);
+}
+// the approval row of a dispatch request: it shows in Approvals → pending, and is closed when Accounts decides
+const materialText = (m, n = 4) => { const l = arr(m); return l.length ? l.slice(0, n).map(x => `${x.d} ${x.q ?? ''} ${x.u || ''}`.trim()).join(', ') + (l.length > n ? ` and ${l.length - n} more` : '') : ''; };
+function dispatchApproval(r) {
+  const a = advanceOf(r.project_id), what = materialText(r.material);
+  db.prepare("INSERT INTO approvals (doc_type, doc_id, doc_ref, stage, title, amount, requested_by, requested_at, status) VALUES ('Dispatch', ?, ?, 'Accounts', ?, ?, ?, ?, 'Pending')")
+    .run(r.id, r.doc, `${String(r.project).trim()}: ${what || r.doc} · ${r.why || 'advance not come'}`.slice(0, 400), a?.short ?? null, r.by_user || 'Store', String(r.at || stamp()).slice(0, 16));
+}
+// the lines of a challan or slip, as short text: description, qty, unit
+const itemOf = db => { const q = db.prepare('SELECT name, uom FROM items WHERE id = ?'); return id => (id ? q.get(Number(id)) : null); };
+export function materialOf(lines) {
+  const it = itemOf(db);
+  return arr(lines).filter(l => Number(l.qty) > 0 || l.description || l.item_id).map(l => { const i = it(l.item_id); return { d: String(l.description || i?.name || 'item').split('\n')[0].slice(0, 80), q: l.qty != null && l.qty !== '' ? Number(l.qty) : null, u: l.uom || i?.uom || '' }; }).slice(0, 60);
 }
 
 // ---------------------------------------------------------------- 1. the advance before dispatch
@@ -42,30 +59,44 @@ export function advanceOf(projectId) {
   const state = p.dispatch_release ? 'Released' : due == null ? (old ? 'Not set' : 'Held') : received >= due - 1 ? 'Cleared' : 'Held';
   return { id: p.id, name: p.name.trim(), due, from: p.advance_due != null ? 'Accounts' : fromOrder != null ? 'Sales order' : null, received, short: due == null ? null : r2(Math.max(0, due - received)), state, release: p.dispatch_release || null, sales_order_id: p.sales_order_id || null, customer_id: p.customer_id || null };
 }
-export function checkDispatch(projectId, what, user) {
+export function checkDispatch(projectId, what, user, material = []) {
   const a = advanceOf(projectId);
   if (!a || isStockProject(a.name) || a.state !== 'Held') return;
   const doc = String(what || 'material').slice(0, 120), by = user?.name || null;
-  // Accounts allowed this one already: it goes now (the request is used up with it)
-  const ok = db.prepare("SELECT id FROM dispatch_requests WHERE project_id = ? AND doc = ? AND status = 'Allowed' AND (by_user IS ? OR ? NOT LIKE 'an issue slip%') ORDER BY id LIMIT 1").get(a.id, doc, by, doc);
+  // Accounts allowed this one already: it goes now (the request is used up with it). Matched by project and kind, not by
+  // the challan number: a new challan refused here is not saved, so it gets another number when it is entered again.
+  const kind = doc.startsWith('challan') ? 'challan%' : 'an issue slip%';
+  const ok = db.prepare("SELECT id FROM dispatch_requests WHERE project_id = ? AND doc LIKE ? AND status = 'Allowed' AND (by_user IS ? OR ? = 'challan%') ORDER BY id LIMIT 1").get(a.id, kind, by, kind);
   if (ok) { db.prepare("UPDATE dispatch_requests SET status = 'Sent' WHERE id = ?").run(ok.id); return; }
   const why = a.due == null ? `the advance for ${a.name} is not entered yet` : `${rs(a.short)} of the advance for ${a.name} has not come (due ${rs(a.due)}, received ${rs(a.received)})`;
-  const open = db.prepare("SELECT id FROM dispatch_requests WHERE project_id = ? AND doc = ? AND status = 'Waiting'").get(a.id, doc);
+  const open = db.prepare("SELECT id FROM dispatch_requests WHERE project_id = ? AND doc LIKE ? AND status = 'Waiting'").get(a.id, kind);
+  // tried again while waiting: Accounts sees what is being sent now
+  if (open && material.length) setTimeout(() => {
+    try {
+      const m = JSON.stringify(material), r = db.prepare('SELECT r.*, p.name project FROM dispatch_requests r JOIN projects p ON p.id = r.project_id WHERE r.id = ?').get(open.id);
+      db.prepare('UPDATE dispatch_requests SET material = ?, doc = ? WHERE id = ?').run(m, doc, open.id);
+      db.prepare("DELETE FROM approvals WHERE doc_type = 'Dispatch' AND doc_id = ? AND status = 'Pending'").run(open.id);
+      dispatchApproval({ ...r, doc, material: m });
+    } catch (e) { console.error('dispatch request', e.message); }
+  }, 0);
   // saved and told after this step is undone (the refusal rolls the save back)
   if (!open) setTimeout(() => {
     try {
-      const r = db.prepare('INSERT INTO dispatch_requests (project_id, doc, by_user, why) VALUES (?, ?, ?, ?)').run(a.id, doc, by, why);
-      notify({ fn: 'pay_approve', kind: 'dispatch_hold', title: `Dispatch waiting for Accounts: ${a.name}`, body: `${by || 'The store'} wants to send ${doc}: ${why}. Allow it (advance paid, cheque …) or hold it.`, link: '#/accounts/dispatch' }, user);
+      const m = material.length ? JSON.stringify(material) : null;
+      const r = db.prepare('INSERT INTO dispatch_requests (project_id, doc, by_user, why, material) VALUES (?, ?, ?, ?, ?)').run(a.id, doc, by, why, m);
+      dispatchApproval({ id: Number(r.lastInsertRowid), project_id: a.id, project: a.name, doc, by_user: by, why, material: m, at: stamp() });
+      const what = materialText(m);
+      notify({ fn: 'pay_approve', kind: 'dispatch_hold', title: `Dispatch waiting for Accounts: ${a.name}`, body: `${by || 'The store'} wants to send ${doc}${what ? ` (${what})` : ''}: ${why}. Allow it (advance paid, cheque …) or hold it.`, link: '#/accounts/dispatch' }, user);
     } catch (e) { console.error('dispatch request', e.message); }
   }, 0);
-  throw new HttpError(409, `${open ? 'Still waiting for Accounts' : 'Sent to Accounts'}: ${why}. You are told when Accounts allows it; then press Dispatch again.`);
+  throw new HttpError(409, `${open ? 'Still waiting for Accounts' : 'Sent to Accounts'}: ${why}. You are told when Accounts allows it; then dispatch it again.`);
 }
 export function dispatchRequests() {
   return db.prepare(`SELECT r.*, p.name project FROM dispatch_requests r JOIN projects p ON p.id = r.project_id
-    WHERE r.status = 'Waiting' OR r.at >= date('now', '-7 days') ORDER BY r.status <> 'Waiting', r.id DESC LIMIT 60`).all().map(r => ({ ...r, project: r.project.trim(), advance: advanceOf(r.project_id) }));
+    WHERE r.status = 'Waiting' OR r.at >= date('now', '-7 days') ORDER BY r.status <> 'Waiting', r.id DESC LIMIT 60`).all().map(r => ({ ...r, project: r.project.trim(), material: arr(r.material), advance: advanceOf(r.project_id) }));
 }
 // Accounts: allow (with what they know: paid already, cheque in hand …) or hold (with the reason); the requester is told.
-export function decideDispatch(id, body, user) {
+export function decideDispatch(id, body, user, fromApprovals = false) {
   if (!hasFunction(user.role, 'pay_approve') && !hasFunction(user.role, 'pay_final')) throw new HttpError(403, 'Accounts decides on a held dispatch');
   const r = db.prepare('SELECT r.*, p.name project FROM dispatch_requests r JOIN projects p ON p.id = r.project_id WHERE r.id = ?').get(Number(id));
   if (!r) throw new HttpError(404, 'Request not found');
@@ -74,21 +105,29 @@ export function decideDispatch(id, body, user) {
   if (!note) throw new HttpError(400, allow ? 'Write why it may go (e.g. advance paid by NEFT on …, cheque received)' : 'Write why it is held');
   db.prepare("UPDATE dispatch_requests SET status = ?, decided_by = ?, decided_at = ?, note = ? WHERE id = ?").run(allow ? 'Allowed' : 'Held', user.name, stamp(), note.slice(0, 400), r.id);
   audit(user.name, 'projects', r.project_id, allow ? 'dispatch allowed by Accounts' : 'dispatch held by Accounts', `${r.doc}: ${note}`);
+  if (fromApprovals) return { ok: true }; // the approval itself is closed and the requester told by Approvals
+  db.prepare("UPDATE approvals SET status = ?, decided_by = ?, decided_at = ?, comments = ? WHERE doc_type = 'Dispatch' AND doc_id = ? AND status = 'Pending'").run(allow ? 'Approved' : 'Rejected', user.name, stamp(), note.slice(0, 400), r.id);
   notify({ userNames: [r.by_user].filter(Boolean), fn: r.by_user ? undefined : 'stock_post', kind: 'dispatch_hold', title: `${allow ? '✅ Dispatch allowed' : '⛔ Dispatch held'}: ${r.project.trim()}`,
     body: `${r.doc} · ${note} · by ${user.name}${allow ? '. Press Dispatch again.' : ''}`, link: '#/list/challans' }, user);
   return { ok: true };
+}
+// decided in Approvals (registered in index.js): Approved = allow, Rejected = hold; the comments are the reason
+export function decideDispatchApproval(ap, decision, comments, user) {
+  decideDispatch(ap.doc_id, { allow: decision === 'Approved', note: comments }, user, true);
 }
 // called from hooks.js when a challan is about to be Dispatched
 export function checkChallan(row, existing) {
   if (row.status !== 'Dispatched' || existing?.status === 'Dispatched') return;
   const v = k => row[k] ?? existing?.[k];
   if (v('challan_type') === 'Returnable' || v('vendor_id')) return; // job work and tools that come back
-  checkDispatch(v('project_id'), `challan ${v('challan_no') || ''}`.trim(), { name: v('dispatched_by')?.replace(/ \(.*$/, '') });
+  checkDispatch(v('project_id'), `challan ${v('challan_no') || ''}`.trim(), { name: v('dispatched_by')?.replace(/ \(.*$/, '') }, materialOf(v('lines')));
 }
 // an issue slip straight to a site; to one of our departments it is production, not dispatch
 export function checkSlip(body, user) {
   if (body.type !== 'OUTWARD' || body.make_challan || body.boq_id || body.bom_id) return;
-  for (const pid of new Set((body.lines || []).filter(l => { const to = placeOf(l.department || body.issued_to); return !to || to === 'Site / Installation' || !inHouse(to); }).map(l => Number(l.project_id || body.project_id) || 0).filter(Boolean))) checkDispatch(pid, 'an issue slip', user);
+  const site = (body.lines || []).filter(l => { const to = placeOf(l.department || body.issued_to); return !to || to === 'Site / Installation' || !inHouse(to); });
+  const pidOf = l => Number(l.project_id || body.project_id) || 0;
+  for (const pid of new Set(site.map(pidOf).filter(Boolean))) checkDispatch(pid, 'an issue slip', user, materialOf(site.filter(l => pidOf(l) === pid)));
 }
 const inHouse = place => /^(production|electrical|electronics|hvac|store|quality|r&d|rnd|design|service|maintenance|bgm|project|office|management|factory)/i.test(place);
 
@@ -226,6 +265,8 @@ export function desk(user) {
   const moved = db.prepare(`SELECT d.id, d.at, d.by_user, d.qty, d.doc_no, d.reason, i.name item, i.uom, f.name from_name, COALESCE(t.name, d.to_text) to_name FROM material_diversions d JOIN items i ON i.id = d.item_id
     JOIN projects f ON f.id = d.from_project LEFT JOIN projects t ON t.id = d.to_project ORDER BY d.id DESC LIMIT 100`).all();
   const noLink = db.prepare("SELECT COUNT(*) n FROM purchase_orders WHERE project_id IS NULL AND status NOT IN ('Cancelled', 'Rejected', 'Archived (old)') AND COALESCE(lines, '') NOT LIKE '%\"project_id\":%'").get().n;
-  return { clearance, requests: dispatchRequests(), invoices, bills, no_bill: { n: noBill.length, value: noBill.reduce((s, x) => s + (x.value || 0), 0), rows: noBill.slice(0, 50) }, expenses, moved, pos_unlinked: noLink,
+  // the GM (and Finance) see every expense voucher, not only those waiting (owner, 18 Dec 2026)
+  const vouchers = hasFunction(user.role, 'pay_final') ? db.prepare("SELECT x.id, x.voucher_no, x.date, x.category, x.payee, x.amount, x.mode, x.status, x.approved_by, x.requested_by, p.name project FROM expenses x LEFT JOIN projects p ON p.id = x.project_id WHERE x.status <> 'Draft' AND COALESCE(x.date, x.created_at) >= date('now', '-60 days') ORDER BY x.id DESC LIMIT 300").all() : null;
+  return { clearance, requests: dispatchRequests(), vouchers, invoices, bills, no_bill: { n: noBill.length, value: noBill.reduce((s, x) => s + (x.value || 0), 0), rows: noBill.slice(0, 50) }, expenses, moved, pos_unlinked: noLink,
     may: { receipt: canWrite('payments', user.role), advance: hasFunction(user.role, 'pay_approve') || hasFunction(user.role, 'pay_final'), release: hasFunction(user.role, 'pay_final'), decide: hasFunction(user.role, 'pay_approve') || hasFunction(user.role, 'pay_final'), link: hasFunction(user.role, 'see_business') || hasFunction(user.role, 'po_commercial') } };
 }

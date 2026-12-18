@@ -325,6 +325,8 @@ export const APPROVAL_FLOWS = {
   Expense: [{ stage: 'Accounts', fn: 'pay_approve' }, { stage: 'GM', fn: 'pay_final' }],
   'Credit Note': [{ stage: 'GM', fn: 'pay_final' }],
   'Service Invoice': [{ stage: 'Approval', fn: 'service_invoice_ok' }],
+  // a dispatch held for the advance (server/accountsgate.js): Accounts allows (Approve) or holds (Reject)
+  Dispatch: [{ stage: 'Accounts', fn: 'pay_approve' }],
   // leave: the head of the department (or the reporting manager) first, then HR (owner, 1 Dec 2026)
   Leave: [{ stage: 'HOD', fn: 'leave_hod' }, { stage: 'HR', fn: 'leave_approve' }],
   Confirmation: [{ stage: 'Management', fn: 'hr_confirm' }],
@@ -644,7 +646,7 @@ export const ENTITIES = {
     statusField: 'status',
     fields: [
       { key: 'also_by', label: 'Can Also Approve', type: 'text', readonly: true, hint: 'The reporting manager (leave)' },
-      { key: 'doc_type', label: 'Document Type', type: 'select', options: ['Quotation', 'Sales Order', 'Purchase Order', 'Requisition', 'Small Purchase', 'Payment', 'Expense', 'Credit Note', 'Leave', 'Discount', 'Order Journey', 'TDS', 'Other'], readonly: true },
+      { key: 'doc_type', label: 'Document Type', type: 'select', options: ['Quotation', 'Sales Order', 'Purchase Order', 'Requisition', 'Small Purchase', 'Dispatch', 'Payment', 'Expense', 'Credit Note', 'Leave', 'Discount', 'Order Journey', 'TDS', 'Other'], readonly: true },
       { key: 'stage', label: 'Approval Step', type: 'text', readonly: true },
       { key: 'doc_id', label: 'Document ID', type: 'number', hidden: true },
       { key: 'journey_step', label: 'Journey step', type: 'text', hidden: true, readonly: true },

@@ -533,9 +533,10 @@ function actionsFor(entity, row, reload, ctx = {}) {
       if (docEnt && ENTITIES[docEnt].print) A.push(h('a.btn', { href: `#/print/${ENTITIES[docEnt].print}/${row.doc_id}${docEnt === 'purchase_orders' ? '?internal=1' : ''}`, target: '_blank' }, `🖨 Print ${row.doc_type}`));
       if (docEnt) A.push(h('a.btn', { href: recordHref(docEnt, row.doc_id), title: 'Open the document itself (to edit it)' }, `Open ${row.doc_type} ›`));
       if (row.doc_type === 'Order Journey') A.push(h('a.btn', { href: `#/journey/${row.doc_id}` }, '🧭 Open the order journey'));
+      if (row.doc_type === 'Dispatch') A.push(h('a.btn', { href: '#/accounts/dispatch', title: 'The material, the advance and the receipt button' }, '🚚 Open on the Accounts desk'));
       if (row.status === 'Pending' && canApprove(row.doc_type, row.stage, row)) {
         const decide = decision => go(async () => {
-          const c = h('textarea', { placeholder: 'Comments (optional)' });
+          const c = h('textarea', { placeholder: row.doc_type === 'Dispatch' ? (decision === 'Approved' ? 'Why it may go * (advance paid by NEFT on …, cheque received)' : 'Why it is held *') : 'Comments (optional)' });
           const ok = await modal(`${decision === 'Approved' ? 'Approve' : 'Reject'} ${row.doc_ref}${row.stage ? ' – ' + row.stage : ''}`, h('label', 'Comments', c),
             [{ label: 'Cancel', value: false }, { label: decision === 'Approved' ? 'Approve' : 'Reject', cls: decision === 'Approved' ? 'good' : 'danger solid', value: true }]);
           if (!ok) return;
