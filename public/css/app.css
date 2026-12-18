@@ -375,6 +375,18 @@ dl.detail-grid dd { margin: 0; font-size: 13px; white-space: pre-line; overflow-
 .p3-otlist { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow: auto; margin-top: 6px; }
 .p3-otrow { border: 1px solid var(--border); border-radius: 8px; padding: 5px 7px; }
 .p3-otrow.on { border-color: #2f9bff; box-shadow: 0 0 0 1px #2f9bff; }
+/* OT details (plan3d-otform.js) */
+.p3-go.p3-ok { background: #e3f6ea; border-color: #1e9e5a; }
+.p3-otform h3 { margin: 14px 0 6px; font-size: 14px; }
+.p3-ffgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 12px; align-items: end; }
+.p3-ff { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.p3-itemrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 5px; }
+.p3-itemrow select, .p3-itemrow input { width: auto; flex: 1 1 140px; min-width: 0; }
+.p3-itemrow .btn { flex: 0 0 auto; }
+.p3-ffgrid > .p3-check { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; }
+.p3-walllist { margin: 0; padding-left: 18px; font-size: 13px; }
+.p3-warnline { color: #a35a00; background: #fff4e0; border-radius: 6px; padding: 5px 8px; font-size: 13px; }
+.p3-checked { display: block; margin-top: 14px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
 .p3-otline { display: flex; align-items: center; gap: 6px; }
 .p3-otname { flex: 1; min-width: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; padding: 0; }
 .p3-otname b { font-size: 12px; } .p3-otname small { display: block; color: var(--muted); }

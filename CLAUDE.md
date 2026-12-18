@@ -37,6 +37,9 @@ memory do not move between computers).
   `js/views/plan3d-boq.js`. Takeoff in `js/duct-boq.js` (size labels "600X350 SAD" → nearest line on a DUCT layer of that type; trunk before the
   first label takes its size; lengths to 100 mm). Sq.m = 2(W+H) × (L + 180 mm) × qty; gauge by the larger side ≤750 24 G, ≤1500 22 G, ≤2250 20 G, else 18 G.
   Saved per drawing `data/uploads/plans/<id>.boq.json` (`/api/files/:id/boq`), Excel with formulas by `server/ductboq.js`.
+- OT details (Dec 2026, step A of `docs/ot-3d-from-drawing-proposal.md`): 📋 per OT in the CAD 3D (`views/plan3d-otform.js`, data rules in `js/otrecord.js`):
+  size, shape, door, North, items per wall (walls 1–4 from the main door: 1 door, 2 left, 3 facing, 4 right). Saved as `rec` in `<id>.finishes.json`;
+  once "Checked", the client film follows it (`filmFromRecord`) and "Send to the detailed form" fills the form's fields (`briefFields`). Next steps B/C: 3D and film built from it.
 - Company stamp and signatures: `server/signatures.js`, `js/signs.js`; printed only where an approval exists (`js/views/print.js`).
 
 ## Decisions already made (do not undo without asking)

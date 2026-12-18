@@ -13,6 +13,8 @@ import { createFilm } from './plan3d-film.js';
 import { planViews, notPlan } from '../plan-views.js';
 import { isDuctLayer, layerKind, looksLikeDuct } from '../duct-boq.js';
 import { ductGeometry, DUCT_COLOURS } from './plan3d-ducts.js';
+import { guessRecord, filmFromRecord, briefFields, drawingChanged } from '../otrecord.js';
+import { otDetailsDialog } from './plan3d-otform.js';
 
 const ROLES = [['wall', 'Wall'], ['glass', 'Glass'], ['column', 'Column'], ['door', 'Door'], ['furniture', 'Furniture / fittings'], ['floor', 'Lines on floor'], ['duct', 'Duct (above the ceiling)'], ['hide', 'Hide']];
 const COLOR = { wall: 0xe9edf2, glass: 0x9fd0f2, column: 0x707b8c, door: 0x9a5b22, furniture: 0x52627a, floor: 0x9aa7b6 };
@@ -178,7 +180,12 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
   let corridors = []; // corridor / passage names in the drawing, for the explainer tour
   let fx = {}; // the drawing's doors, plenums and return-air grilles in scene x / z, so each OT is fitted as drawn
   let filmHero = null; // the OT the client film is about: fitted round its main door
-  const filmPartsOf = o => finishes[o.key]?.film || {};
+  // an OT's details (otrecord.js): once checked by a person, its film follows them instead of the drawing
+  const recOf = o => finishes[o.key]?.rec || null;
+  const checked = o => !!recOf(o)?.checked;
+  const filmPartsOf = o => (checked(o) ? filmFromRecord(recOf(o), finishes[o.key]?.film || {}) : finishes[o.key]?.film || {});
+  const drawnSize = o => ({ w: o.size?.w || o.x1 - o.x0, d: o.size?.d || o.z1 - o.z0 });
+  const sizeOf = o => (checked(o) ? { w: recOf(o).length, d: recOf(o).width } : drawnSize(o)); // the checked size wins
 
   // vertical faces for a list of plan segments (x1, y1, x2, y2 …), darker at the foot (reads as contact shadow)
   const faces = (s, X, Z, y0, y1, foot = 0.8) => {
@@ -552,7 +559,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => api(`/files/${fileId}/finishes`, { method: 'PUT', body: { finishes } }).catch(fail), 500);
   }
-  const openStudio = o => openOtStudio({ name: o.name, w: o.size?.w || o.x1 - o.x0, d: o.size?.d || o.z1 - o.z0 }, finishOf(o), {
+  const openStudio = o => openOtStudio({ name: o.name, ...sizeOf(o) }, finishOf(o), {
     canSave: canSave(),
     change: f => { finishes[o.key] = f; finishesChanged(); },
     all: f => { for (const x of ots) finishes[x.key] = { ...f }; finishesChanged(); toast(`Applied to all ${ots.length} OTs`); },
@@ -575,13 +582,34 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     const count = {}, FT = 3.28084, rooms = [];
     for (const o of [...ots].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
       count[o.name] = (count[o.name] || 0) + 1;
-      if (!hasFinish(o)) continue;
-      const f = finishes[o.key], w = o.size?.w || o.x1 - o.x0, d = o.size?.d || o.z1 - o.z0;
-      rooms.push({ name: count[o.name] > 1 ? `${o.name} (${count[o.name]})` : o.name, length: w * FT, width: d * FT, height: wallH * FT, wall: BRIEF_NAMES.wall[f.wall], wall_colour: f.wall_colour, floor_type: BRIEF_NAMES.floor_type[f.floor_type], floor_main: f.floor_main, floor_border: f.floor_border, door: BRIEF_NAMES.door[f.door] });
+      if (!hasFinish(o) && !checked(o)) continue;
+      const f = finishes[o.key] || {}, { w, d } = sizeOf(o);
+      rooms.push({ name: count[o.name] > 1 ? `${o.name} (${count[o.name]})` : o.name, length: w * FT, width: d * FT, height: wallH * FT,
+        ...(hasFinish(o) ? { wall: BRIEF_NAMES.wall[f.wall], wall_colour: f.wall_colour, floor_type: BRIEF_NAMES.floor_type[f.floor_type], floor_main: f.floor_main, floor_border: f.floor_border, door: BRIEF_NAMES.door[f.door] } : {}),
+        ...(checked(o) ? briefFields(recOf(o)) : {}) }); // the checked details: size, door, North, items on each wall
     }
-    if (!rooms.length) { toast('Choose the finishes of at least one OT first'); return; }
+    if (!rooms.length) { toast('Choose the finishes of at least one OT, or check its details (📋), first'); return; }
     const r = await api(`/enquiries/${meta.record_id}/brief-rooms`, { method: 'POST', body: { file_id: meta.id, rooms } });
     toast(`Detailed form: ${r.added} OT(s) added, ${r.updated} updated`);
+  }
+  // 📋 an OT's details: the saved ones, else a first guess from the drawing (its label's size, its walls, or a guess)
+  function openDetails(o) {
+    const d = drawnSize(o), source = o.size ? 'label' : o.walls ? 'walls' : 'guess';
+    const rec = recOf(o) || guessRecord({ name: o.name, ...d }, wallH, finishes[o.key]?.film || {}, finishes[o.key] || {}, source);
+    const keep = (x, r) => { finishes[x.key] = { ...finishes[x.key], rec: r }; };
+    otDetailsDialog(rec, d, {
+      canSave: canSave(), count: ots.length,
+      save: r => { keep(o, r); finishesChanged(); toast(r.checked ? `${o.name}: details checked` : `${o.name}: details saved (not yet checked)`); },
+      all: r => {
+        keep(o, r);
+        for (const x of ots) {
+          if (x === o) continue;
+          const own = recOf(x) || guessRecord({ name: x.name, ...drawnSize(x) }, wallH, finishes[x.key]?.film || {}, finishes[x.key] || {}, x.size ? 'label' : x.walls ? 'walls' : 'guess');
+          keep(x, { ...own, door: { ...r.door }, doors: r.doors.map(q => ({ ...q })), north: r.north, items: r.items.map(q => ({ ...q })), ceiling: { ...r.ceiling } }); // each keeps its name, size and Checked
+        }
+        finishesChanged(); toast(`Door, North, items and ceiling copied to all ${ots.length} OTs: check each one's size`);
+      },
+    }).catch(fail);
   }
   // the top of the side panel: every OT of the drawing with its 3D button, and what was chosen for it
   function finishBox() {
@@ -590,17 +618,19 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       const on = o === selected, done = hasFinish(o);
       return h('div.p3-otrow' + (on ? '.on' : ''),
         h('div.p3-otline',
-          h('button.p3-otname', { type: 'button', title: 'Show it in the drawing', onclick: () => showOt(o) }, done ? '✅ ' : '', h('b', o.name), h('small', `${(o.size?.w || o.x1 - o.x0).toFixed(1)} × ${(o.size?.d || o.z1 - o.z0).toFixed(1)} m`)),
+          h('button.p3-otname', { type: 'button', title: 'Show it in the drawing', onclick: () => showOt(o) }, done ? '✅ ' : '', h('b', o.name), h('small', `${sizeOf(o).w.toFixed(1)} × ${sizeOf(o).d.toFixed(1)} m${checked(o) ? ' · checked' : ''}`)),
+          h('button.btn.small.p3-go' + (checked(o) ? '.p3-ok' : ''), { type: 'button', title: checked(o) ? 'Details checked: size, door, North, items on each wall' : 'Details not checked yet: size, door, North, items on each wall', 'aria-label': `Details of ${o.name}`, onclick: () => openDetails(o) }, checked(o) ? '📋✔' : '📋'),
           h('button.btn.small.p3-go', { type: 'button', title: 'Walk into this OT', 'aria-label': `Walk into ${o.name}`, onclick: () => { selected = o; drawHighlight(); startWalk(spotInOt(o)); } }, '🚶'),
           h('button.btn.small.primary.p3-go', { type: 'button', title: 'Choose its walls, floor and door', onclick: () => selectOt(o) }, '🧊 3D')),
         on && done ? h('ul.p3-finlist', finishText(finishes[o.key]).map(t => h('li', t))) : null,
+        on && checked(o) && drawingChanged(recOf(o), drawnSize(o).w, drawnSize(o).d) ? h('p.p3-warnline', '⚠ The drawing changed since these details were checked: open 📋') : null,
         on && done && canSave() ? h('button.btn.small', { type: 'button', style: { marginTop: '6px' }, onclick: () => { delete finishes[o.key]; finishesChanged(); } }, 'Remove finishes') : null);
     };
     return h('div.p3-box.p3-pickbox',
       h('b', `🏥 Operation theatres (${ots.length})`),
-      h('p.muted', ots.length ? 'Shown fitted out in the drawing (WIESPL standard until you choose). 🚶 walks into one; 🧊 3D chooses its walls, floor and door.' : 'No operation theatre labels found in this part of the drawing.'),
+      h('p.muted', ots.length ? `Shown fitted out in the drawing (WIESPL standard until you choose). 📋 its details: size, door, North, items on each wall (${ots.filter(checked).length} of ${ots.length} checked). 🚶 walks into one; 🧊 3D chooses its walls, floor and door.` : 'No operation theatre labels found in this part of the drawing.'),
       ots.length ? h('div.p3-otlist', sorted.map(row)) : null,
-      canSend() && ots.some(hasFinish) ? h('button.btn.small.p3-otbtn', { type: 'button', onclick: () => sendChosen().catch(fail) }, '➕ Send chosen OTs to the detailed form') : null);
+      canSend() && ots.some(o => hasFinish(o) || checked(o)) ? h('button.btn.small.p3-otbtn', { type: 'button', onclick: () => sendChosen().catch(fail) }, '➕ Send chosen OTs to the detailed form') : null);
   }
 
   async function openQuantities() {
@@ -681,10 +711,10 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     if (!o) return h('div.p3-box', h('b', 'In the client film'), h('p.muted', 'Tap an OT to choose what its client film shows and on which walls.'));
     const film = filmPartsOf(o), walls = film.walls || {}, busy = touring || tour.on, ro = !meta?.canWrite;
     const set = patch => { const cur = filmPartsOf(o); finishes[o.key] = { ...finishes[o.key], film: { ...cur, ...patch, walls: { ...(cur.walls || {}), ...(patch.walls || {}) } } }; saveSoon(); drawSide(); };
-    return h('div.p3-box', h('b', 'In the client film'), h('p.muted', `${o.name}: untick what it should not have, and choose the wall for each. The film shows, and the voice tells, only what is there.`),
+    return h('div.p3-box', h('b', 'In the client film'), h('p.muted', checked(o) ? `${o.name}: the items and their walls follow its checked details (📋); change them there.` : `${o.name}: untick what it should not have, and choose the wall for each. The film shows, and the voice tells, only what is there.`),
       h('div.p3-filmparts', FILM_PARTS.map(([k, label, wk]) => h('div.p3-filmpart',
-        h('label.p3-check', h('input', { type: 'checkbox', ...(film[k] !== false ? { checked: true } : {}), disabled: busy || ro, onchange: e => set({ [k]: e.target.checked }) }), ' ' + label),
-        wk && film[k] !== false ? h('select', { disabled: busy || ro, title: 'The wall it goes on, as seen coming in at the door', onchange: e => set({ walls: { [wk]: e.target.value } }) },
+        h('label.p3-check', h('input', { type: 'checkbox', ...(film[k] !== false ? { checked: true } : {}), disabled: busy || ro || (checked(o) && k !== 'winFilm' && k !== 'display'), onchange: e => set({ [k]: e.target.checked }) }), ' ' + label),
+        wk && film[k] !== false ? h('select', { disabled: busy || ro || checked(o), title: 'The wall it goes on, as seen coming in at the door', onchange: e => set({ walls: { [wk]: e.target.value } }) },
           FILM_WALLS.map(([v, l]) => h('option', { value: v, ...((walls[wk] || FILM_WALL_DEFAULT[wk]) === v ? { selected: true } : {}) }, l))) : null))),
       (() => { // the finishes the film shows: walls (OT and passage) and the floor's two colours
         const wk = film.wall || 'kleenclad', W = FILM_WALL_FINISHES.find(x => x[0] === wk) || FILM_WALL_FINISHES[0], dis = busy || ro;

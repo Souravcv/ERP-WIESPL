@@ -100,6 +100,9 @@ export const ROOM = [
   ['Doors, glazing & storage', [
     { key: 'door', label: 'Main door', type: 'select', options: ['Hermetic sliding (automatic)', 'Automatic swing', 'Double leaf swing', 'Single leaf swing'], def: () => 'Hermetic sliding (automatic)' },
     { key: 'door_size', label: 'Door size', type: 'select', options: ['1200 × 2100 mm', '1500 × 2100 mm', '1800 × 2100 mm'], def: () => '1500 × 2100 mm' },
+    { key: 'shape', label: 'Shape of the OT', hint: 'Rectangle, a corner cut, L-shape …' },
+    { key: 'door_at', label: 'Main door position', hint: 'Wall 1 is the door wall; walls 2, 3, 4 go clockwise (left, facing, right) seen from the door' },
+    { key: 'wall_items', label: 'What is on each wall', type: 'textarea', hint: 'Filled from the OT details checked in the CAD 3D' },
     { key: 'passbox', label: 'Pass boxes', type: 'number', def: () => 1 },
     { key: 'storage', label: 'SS storage cabinets', type: 'number', def: () => 2 },
     { key: 'xray', label: 'X-ray viewer', type: 'select', options: ['2-plate LED', '3-plate LED', 'Digital (PACS) screen', 'None'], def: () => '2-plate LED' },

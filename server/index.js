@@ -18,6 +18,7 @@ import { listRows, getRow, insertRow, updateRow, deleteRow, canRemove, options, 
 import * as notify from './notify.js';
 import { publicRouter, unfinishedLeads, briefFor } from './public.js';
 import { newRoom, cleanBrief } from '../public/js/brief-fields.js';
+import { cleanRecord } from '../public/js/otrecord.js';
 import * as designDesk from './designdesk.js';
 import * as itemLinks from './itemlinks.js';
 import { migratePhotos, listPhotos, addPhoto, removePhoto } from './photos.js';
@@ -1456,6 +1457,8 @@ const cleanFinishes = body => {
       if (Object.keys(walls).length) film.walls = walls;
       r.film = film;
     }
+    // the OT's details (size, door, items on each wall), checked by a person: what the 3D and the film are built from
+    const rec = cleanRecord(f.rec); if (rec) r.rec = rec;
     out[k] = r;
   }
   return out;
@@ -1507,12 +1510,14 @@ api.get('/files/:id/meta', wrap(req => {
   } catch { place = null; }
   return { id: a.id, entity: a.entity, record_id: a.record_id, filename: a.filename, place: place ? String(place).trim() : null, canWrite: canWrite(a.entity, req.user.role) || designFile(a, req.user.role), design: designFile(a, req.user.role) };
 }));
+// the detailed form's fields filled from an OT's checked details in the CAD 3D (otrecord.js briefFields)
+const BRIEF_FROM_RECORD = ['shape', 'north', 'door_size', 'door_at', 'laf', 'ot_light', 'pendant_surgeon', 'pendant_anaes', 'passbox', 'storage', 'writing_board', 'picture_glass', 'control', 'xray', 'wall_items'];
 // OT names and sizes read from a CAD drawing → the enquiry's detailed requirement form (same name = updated, new = added)
 api.post('/enquiries/:id/brief-rooms', (req, res, next) => (canWrite('enquiries', req.user.role) || hasFunction(req.user.role, 'design_desk') ? next() : res.status(403).json({ error: 'You do not have permission for this action' })), express.json({ limit: '200kb' }), wrap(req => {
   const e = db.prepare('SELECT id FROM enquiries WHERE id = ?').get(Number(req.params.id));
   if (!e) throw new HttpError(404, 'Enquiry not found');
   const incoming = (Array.isArray(req.body?.rooms) ? req.body.rooms : []).slice(0, 30)
-    .map(r => ({ name: String(r.name || '').trim().slice(0, 60), length: Number(r.length), width: Number(r.width), height: Number(r.height), finish: Object.fromEntries(['wall', 'wall_colour', 'floor_type', 'floor_main', 'floor_border', 'door'].filter(k => typeof r[k] === 'string' && r[k]).map(k => [k, r[k]])) }))
+    .map(r => ({ name: String(r.name || '').trim().slice(0, 60), length: Number(r.length), width: Number(r.width), height: Number(r.height), finish: Object.fromEntries(['wall', 'wall_colour', 'floor_type', 'floor_main', 'floor_border', 'door', ...BRIEF_FROM_RECORD].filter(k => (typeof r[k] === 'string' && r[k]) || (typeof r[k] === 'number' && Number.isFinite(r[k]))).map(k => [k, r[k]])) }))
     .filter(r => r.name && r.length > 0 && r.width > 0);
   if (!incoming.length) throw new HttpError(400, 'No rooms with sizes to add');
   let lead = {}; try { lead = JSON.parse(db.prepare('SELECT data FROM web_leads WHERE enquiry_id = ?').get(e.id)?.data || '{}'); } catch { /* none */ }
