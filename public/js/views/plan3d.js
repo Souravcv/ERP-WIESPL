@@ -184,7 +184,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
   const recOf = o => finishes[o.key]?.rec || null;
   const checked = o => !!recOf(o)?.checked;
   const filmPartsOf = o => (checked(o) ? filmFromRecord(recOf(o), finishes[o.key]?.film || {}) : finishes[o.key]?.film || {});
-  const drawnSize = o => ({ w: o.size?.w || o.x1 - o.x0, d: o.size?.d || o.z1 - o.z0 });
+  const drawnSize = o => ({ w: o.size?.w || o.base.x1 - o.base.x0, d: o.size?.d || o.base.z1 - o.base.z0 });
   const sizeOf = o => (checked(o) ? { w: recOf(o).length, d: recOf(o).width } : drawnSize(o)); // the checked size wins
 
   // vertical faces for a list of plan segments (x1, y1, x2, y2 …), darker at the foot (reads as contact shadow)
@@ -524,8 +524,10 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
   }
 
   function placeOt(o) {
-    const b = o.base;
-    Object.assign(o, { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1 }); o.v.set((b.x0 + b.x1) / 2, 0.15, (b.z0 + b.z1) / 2);
+    const b = o.base, cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+    if (checked(o)) { const { length: L, width: W } = recOf(o); Object.assign(o, { x0: cx - L / 2, x1: cx + L / 2, z0: cz - W / 2, z1: cz + W / 2 }); } // its checked size, where the drawing has it
+    else Object.assign(o, { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1 });
+    o.v.set(cx, 0.15, cz);
   }
   const clearGroup = g => { for (const c of [...g.children]) { disposeGroup(c); g.remove(c); } };
   const hasFinish = o => !!finishes[o.key]?.floor_main;
@@ -541,7 +543,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       if (filmHero && !o.walls && o !== filmHero) continue;
       const film = o === filmHero, fp = film ? filmPartsOf(o) : {};
       const f = film ? { ...finishOf(o), ...FILM_FINISH, ...(fp.wall ? { wall: fp.wall, wall_colour: fp.wallColour } : {}), ...(fp.floorMain ? { floor_main: fp.floorMain } : {}), ...(fp.floorBorder ? { floor_border: fp.floorBorder } : {}) } : finishOf(o);
-      const { group: g, ceiling, spots } = fitOtRoom(T, kit, o, f, wallH, rayDist, { fx, chosen: hasFinish(o) && !film, layout: film ? 'entry' : null, otherDoors, parts: film ? filmPartsOf(o) : null });
+      const { group: g, ceiling, spots } = fitOtRoom(T, kit, o, f, wallH, rayDist, { fx, chosen: hasFinish(o) && !film, layout: film ? 'entry' : null, otherDoors, parts: film ? filmPartsOf(o) : null, rec: checked(o) ? recOf(o) : null }); // checked details: built from them, not from the drawing's lines
       mergeStatic(T, g); mergeStatic(T, ceiling); // a few meshes per OT instead of hundreds
       fitLayer.add(g); ceilLayer.add(ceiling); o.fit = { spots, group: g, ceiling };
     }
@@ -595,19 +597,22 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
   // 📋 an OT's details: the saved ones, else a first guess from the drawing (its label's size, its walls, or a guess)
   function openDetails(o) {
     const d = drawnSize(o), source = o.size ? 'label' : o.walls ? 'walls' : 'guess';
-    const rec = recOf(o) || guessRecord({ name: o.name, ...d }, wallH, finishes[o.key]?.film || {}, finishes[o.key] || {}, source);
+    // the door wall's side of the plan: where the fit-out found the main door (scene z0 is the top of the plan)
+    const sideFound = x => { const m = x.fit?.spots?.doors?.find(q => q.main)?.side; if (!m) return 'bottom'; return m.along === 'x' ? (Math.abs(m.fixed - x.z0) < Math.abs(m.fixed - x.z1) ? 'top' : 'bottom') : (Math.abs(m.fixed - x.x0) < Math.abs(m.fixed - x.x1) ? 'left' : 'right'); };
+    const rec = recOf(o) || guessRecord({ name: o.name, ...d }, wallH, finishes[o.key]?.film || {}, finishes[o.key] || {}, source, sideFound(o));
     const keep = (x, r) => { finishes[x.key] = { ...finishes[x.key], rec: r }; };
     otDetailsDialog(rec, d, {
       canSave: canSave(), count: ots.length,
-      save: r => { keep(o, r); finishesChanged(); toast(r.checked ? `${o.name}: details checked` : `${o.name}: details saved (not yet checked)`); },
+      save: r => { keep(o, r); placeOt(o); finishesChanged(); drawHighlight(); toast(r.checked ? `${o.name}: details checked` : `${o.name}: details saved (not yet checked)`); },
       all: r => {
         keep(o, r);
         for (const x of ots) {
           if (x === o) continue;
-          const own = recOf(x) || guessRecord({ name: x.name, ...drawnSize(x) }, wallH, finishes[x.key]?.film || {}, finishes[x.key] || {}, x.size ? 'label' : x.walls ? 'walls' : 'guess');
+          const own = recOf(x) || guessRecord({ name: x.name, ...drawnSize(x) }, wallH, finishes[x.key]?.film || {}, finishes[x.key] || {}, x.size ? 'label' : x.walls ? 'walls' : 'guess', sideFound(x));
           keep(x, { ...own, door: { ...r.door }, doors: r.doors.map(q => ({ ...q })), north: r.north, items: r.items.map(q => ({ ...q })), ceiling: { ...r.ceiling } }); // each keeps its name, size and Checked
         }
-        finishesChanged(); toast(`Door, North, items and ceiling copied to all ${ots.length} OTs: check each one's size`);
+        for (const x of ots) placeOt(x);
+        finishesChanged(); drawHighlight(); toast(`Door, North, items and ceiling copied to all ${ots.length} OTs: check each one's size`);
       },
     }).catch(fail);
   }

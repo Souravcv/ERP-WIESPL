@@ -30,10 +30,57 @@ const r2 = v => Math.round(v * 100) / 100;
 const pick = (v, list) => (list.includes(v) ? v : undefined);
 const keys = list => list.map(x => x[0]);
 
+// Where the door wall is on the plan as drawn (top, right, bottom, left): walls 1–4 then go round clockwise on the
+// plan, because standing at the door looking in, the left hand is the next side clockwise.
+export const PLAN_SIDES = [['bottom', 'Bottom of the plan'], ['top', 'Top of the plan'], ['left', 'Left of the plan'], ['right', 'Right of the plan']];
+const CW = ['top', 'right', 'bottom', 'left'];
+export const sideOfWall = (doorSide, n) => CW[(CW.indexOf(CW.includes(doorSide) ? doorSide : 'bottom') + n - 1) % 4];
+// the length of wall n: length runs left–right on the plan, width top–bottom
+export const wallLen = (rec, n) => (['top', 'bottom'].includes(sideOfWall(rec.side, n)) ? rec.length : rec.width);
+// what each item is like on the wall: width along it, height, and the height of its middle above the floor (metres)
+export const ITEM_SIZE = { panel: [1.15, 0.78, 1.45], xray: [0.86, 0.6, 1.5], board: [1.24, 0.94, 1.45], passbox: [0.6, 0.6, 1.1], store: [2.29, 1.9, 1.15], picture: [2.4, 0, 0], monitor: [1.1, 0.65, 1.65] };
+export const doorWidth = size => (Number(String(size || '').match(/^(\d{3,4})/)?.[1]) || 1500) / 1000;
+const anchorT = (at, L, w, edge = 0.45) => (at === 'left' ? edge + w / 2 : at === 'right' ? L - edge - w / 2 : L / 2);
+// The doors and items of wall n, each with t = the middle of it measured from the wall's left end as seen from inside
+// the OT. Items at the same place stand side by side; none is put across a door (it moves to the nearer side of it).
+// The 3D (plan3d-otfit.js) and the wall sheet (wallSheet) both use this, so they always agree.
+export function layoutWall(rec, n, H = rec.height) {
+  const L = wallLen(rec, n), GAP = 0.25, doors = [], items = [];
+  if (n === 1) { const w = doorWidth(rec.door.size); doors.push({ main: true, type: rec.door.type, w, t: anchorT(rec.door.at, L, w, 0.35), h: 2.1 }); }
+  for (const d of rec.doors) if (d.wall === n) { const w = d.type === 'swing2' ? 1.5 : 1.0; doors.push({ main: false, type: d.type, w, to: d.to, t: anchorT(d.at, L, w, 0.35), h: 2.1 }); }
+  for (const at of ['left', 'middle', 'right']) {
+    const here = rec.items.filter(x => x.wall === n && x.at === at).map(x => { const [w, h, y] = ITEM_SIZE[x.k]; return x.k === 'picture' ? { k: x.k, w, h: H - 0.14, y: 0.1 + (H - 0.14) / 2 } : { k: x.k, w, h, y }; });
+    if (!here.length) continue;
+    const total = here.reduce((a, x) => a + x.w, 0) + GAP * (here.length - 1);
+    let t0 = at === 'left' ? 0.45 : at === 'right' ? L - 0.45 - total : L / 2 - total / 2;
+    for (const x of here) { items.push({ ...x, t: t0 + x.w / 2 }); t0 += x.w + GAP; }
+  }
+  // the stretches of wall between the doors; each item goes to the nearest stretch with room left for it
+  let free = [[0.05, L - 0.05]];
+  for (const d of doors) { const lo = d.t - d.w / 2 - 0.15, hi = d.t + d.w / 2 + 0.15; free = free.flatMap(([a, b]) => (hi <= a || lo >= b ? [[a, b]] : [[a, lo], [hi, b]].filter(([x, y]) => y - x > 0.3))); }
+  const segs = free.map(([a, b]) => ({ a, b, items: [], room: b - a + GAP }));
+  items.sort((p, q) => p.t - q.t);
+  for (const it of items) {
+    const dist = sg => (it.t < sg.a ? sg.a - it.t : it.t > sg.b ? it.t - sg.b : 0);
+    const byNear = [...segs].sort((p, q) => dist(p) - dist(q)), sg = byNear.find(q => q.room >= it.w + GAP) || byNear[0];
+    if (!sg) { it.fits = false; continue; }
+    sg.items.push(it); sg.room -= it.w + GAP;
+  }
+  // within a stretch: items that overlap are pushed apart, and all kept inside it
+  for (const sg of segs) {
+    const list = sg.items.sort((p, q) => p.t - q.t), fits = sg.room >= 0;
+    for (let i = 0; i < list.length; i++) { const q = list[i], start = i ? list[i - 1].t + list[i - 1].w / 2 + GAP : sg.a; q.t = Math.max(q.t, start + q.w / 2); }
+    for (let i = list.length - 1; i >= 0; i--) { const q = list[i], end = i === list.length - 1 ? sg.b : list[i + 1].t - list[i + 1].w / 2 - GAP; q.t = Math.min(q.t, end - q.w / 2); }
+    for (const q of list) q.fits = fits;
+  }
+  for (const it of items) { it.t = Math.max(it.w / 2 + 0.05, Math.min(L - it.w / 2 - 0.05, it.t)); it.fits ??= false; }
+  return { L, doors, items };
+}
+
 // The first guess for an OT: its size from the drawing (label or walls), its door as chosen in the finishes, and the
 // items where the client film puts them by default (or where they were chosen for the film).
 // o: { name, w, d } metres; height: metres; film: the film's parts and walls; finish: the chosen finishes
-export function guessRecord({ name: nm, w, d }, height, film = {}, finish = {}, source = 'drawing') {
+export function guessRecord({ name: nm, w, d }, height, film = {}, finish = {}, source = 'drawing', side = 'bottom') {
   const fw = film.walls || {}, on = k => film[k] !== false;
   const items = [];
   if (on('panel')) items.push({ k: 'panel', wall: WALL_OF_FILM[fw.surgeon || 'left'], at: 'middle' });
@@ -45,7 +92,7 @@ export function guessRecord({ name: nm, w, d }, height, film = {}, finish = {}, 
   return {
     name: String(nm || 'OT').slice(0, 60), length: r2(w), width: r2(d), height: r2(Math.min(height || 3, 4.5)), shape: 'rect',
     door: { at: 'middle', type: { sliding: 'sliding', swing: 'swing', autoswing: 'autoswing' }[finish.door] || 'sliding', size: '1500 × 2100 mm' },
-    doors: [], north: 0, items,
+    side: CW.includes(side) ? side : 'bottom', doors: [], north: 0, items,
     ceiling: { laf: '', light: 'Double dome', pendant_surgeon: on('pendants') ? 'Double arm' : 'None', pendant_anaes: on('pendants') ? 'Single arm' : 'None', risers: on('risers') },
     source, drawn: { w: r2(w), d: r2(d) }, checked: false,
   };
@@ -65,7 +112,7 @@ export function cleanRecord(r) {
     shape: pick(r.shape, keys(SHAPES)) || 'rect', shape_note: text(r.shape_note, 120),
     door: { at: at(dr.at), type: pick(dr.type, keys(DOORS)) || 'sliding', size: pick(dr.size, DOOR_SIZES) || '1500 × 2100 mm' },
     doors: (Array.isArray(r.doors) ? r.doors : []).slice(0, 4).map(x => x && wall(x.wall) && { wall: wall(x.wall), at: at(x.at), type: pick(x.type, keys(DOORS)) || 'swing', to: text(x.to, 40) }).filter(Boolean),
-    north: wall(r.north) || 0,
+    side: pick(r.side, CW) || 'bottom', north: wall(r.north) || 0,
     items: (Array.isArray(r.items) ? r.items : []).slice(0, 24).map(x => x && pick(x.k, keys(ITEMS)) && wall(x.wall) && { k: x.k, wall: wall(x.wall), at: at(x.at) }).filter(Boolean),
     ceiling: { laf: pick(c.laf, LAF) || '', light: pick(c.light, LIGHTS) || 'Double dome', pendant_surgeon: pick(c.pendant_surgeon, PENDANT_SURGEON) || 'Double arm', pendant_anaes: pick(c.pendant_anaes, PENDANT_ANAES) || 'Single arm', risers: c.risers !== false },
     source: pick(r.source, ['drawing', 'label', 'walls', 'guess', 'form']) || 'form',
@@ -123,4 +170,32 @@ export function briefFields(rec) {
     control: count('panel') ? 'Yes' : 'No', ...(count('xray') ? {} : { xray: 'None' }),
     wall_items: wallLines(rec).join('; '),
   };
+}
+
+// The wall sheet: each wall of the OT drawn flat as seen from inside, with its doors and items to scale and their
+// distances, for the client and the site team to check. An HTML string (SVG per wall); no DOM needed.
+export function wallSheet(rec) {
+  const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const H = rec.height, mm = v => Math.round(v * 1000);
+  const COL = { panel: '#24303d', xray: '#5d6b7a', board: '#f4f6f8', passbox: '#b8c3cf', store: '#dfe5ea', picture: '#9cc7e8', monitor: '#24303d' };
+  const walls = WALLS.map(([n, label]) => {
+    const { L, doors, items } = layoutWall(rec, n), S = 640 / Math.max(L, 3), W = L * S, Hh = H * S, pad = 30, y = v => pad + Hh - v * S;
+    const parts = [`<rect x="${pad}" y="${pad}" width="${W}" height="${Hh}" fill="#fbfcfd" stroke="#333" stroke-width="1.5"/>`];
+    for (const d of doors) parts.push(`<rect x="${pad + (d.t - d.w / 2) * S}" y="${y(d.h)}" width="${d.w * S}" height="${d.h * S}" fill="#e8d9c4" stroke="#7a5a2e"/>`,
+      `<text x="${pad + d.t * S}" y="${y(d.h / 2)}" font-size="11" text-anchor="middle">${esc(d.main ? 'Main door' : `Door${d.to ? ` to ${d.to}` : ''}`)}</text>`,
+      `<text x="${pad + d.t * S}" y="${y(d.h / 2) + 13}" font-size="10" text-anchor="middle">${mm(d.w)} × ${mm(d.h)}</text>`);
+    for (const it of items) {
+      const x = pad + (it.t - it.w / 2) * S, top = y(it.y + it.h / 2), name = (ITEMS.find(q => q[0] === it.k) || [, it.k])[1];
+      parts.push(`<rect x="${x}" y="${top}" width="${it.w * S}" height="${it.h * S}" fill="${COL[it.k]}" stroke="${it.fits ? '#333' : '#c62828'}" stroke-width="${it.fits ? 1 : 2}"/>`,
+        `<text x="${pad + it.t * S}" y="${top - 4}" font-size="11" text-anchor="middle">${esc(name)}${it.fits ? '' : ' (does not fit)'}</text>`,
+        `<text x="${pad + it.t * S}" y="${pad + Hh + 14}" font-size="10" text-anchor="middle" fill="#555">${mm(it.t - it.w / 2)}</text>`);
+    }
+    parts.push(`<text x="${pad}" y="${pad + Hh + 26}" font-size="10" fill="#555">Distances in mm from the left end · wall ${mm(L)} mm long · ${mm(H)} mm high</text>`);
+    return `<div class="ws-wall"><h3>${esc(label)}${rec.north === n ? ' · North' : ''}</h3><svg viewBox="0 0 ${W + pad * 2} ${Hh + pad + 34}" width="100%" style="max-width:${W + pad * 2}px">${parts.join('')}</svg></div>`;
+  });
+  const c = rec.ceiling;
+  return `<h2>${esc(rec.name)} · walls as seen from inside</h2>
+<p>${rec.length} × ${rec.width} m, ${H} m high · door wall at the ${esc(rec.side)} of the plan · walls 1–4 clockwise from the main door (1 door wall, 2 left, 3 facing, 4 right)${rec.checked ? ` · checked${rec.checked_by ? ` by ${esc(rec.checked_by)}` : ''}${rec.checked_at ? `, ${esc(rec.checked_at)}` : ''}` : ' · NOT YET CHECKED'}</p>
+<p>Ceiling: plenum ${esc(c.laf || 'as drawn / WIESPL standard')} · OT light ${esc(c.light)} · surgeon's pendant ${esc(c.pendant_surgeon)} · anaesthesia pendant ${esc(c.pendant_anaes)}${c.risers ? ' · return-air risers in the corners' : ''}</p>
+${walls.join('\n')}`;
 }

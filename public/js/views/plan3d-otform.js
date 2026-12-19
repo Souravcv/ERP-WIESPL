@@ -2,7 +2,7 @@
 // wall and on the ceiling. Filled in first from the drawing; a person corrects it and ticks "Checked", and from then
 // on the 3D and the client film follow it instead of guessing from the drawing's lines.
 import { h, state } from '../ui.js';
-import { cleanRecord, drawingChanged, wallLines, WALLS, AT, SHAPES, ITEMS, DOORS, DOOR_SIZES, LAF, LIGHTS, PENDANT_SURGEON, PENDANT_ANAES } from '../otrecord.js';
+import { cleanRecord, drawingChanged, wallLines, wallSheet, PLAN_SIDES, WALLS, AT, SHAPES, ITEMS, DOORS, DOOR_SIZES, LAF, LIGHTS, PENDANT_SURGEON, PENDANT_ANAES } from '../otrecord.js';
 
 const SOURCE = { label: 'the size written in the drawing’s label', walls: 'the walls found in the drawing', guess: 'a guess around the label (no walls found: please measure)', drawing: 'the drawing', form: 'typed in' };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -19,6 +19,7 @@ export function otDetailsDialog(rec0, drawn, on = {}) {
     const back = h('div.modal-back', { style: { zIndex: 80 }, onclick: e => e.target === back && close() },
       h('div.modal.wide', h('h2', `📋 ${r.name}: OT details`), body, msg,
         h('div.foot',
+          h('button.btn', { type: 'button', title: 'Each wall drawn flat with its doors and items, to print or save as PDF', onclick: () => printSheet() }, '🖨 Wall sheet'),
           !ro && on.all && on.count > 1 ? h('button.btn', { type: 'button', title: 'Door, North, items and ceiling to every OT of this drawing; each keeps its own name and size', onclick: () => done('all') }, `Same items for all ${on.count} OTs`) : null,
           h('button.btn', { type: 'button', onclick: () => close() }, ro ? 'Close' : 'Cancel'),
           ro ? null : h('button.btn.primary', { type: 'button', onclick: () => done('save') }, 'Save'))));
@@ -26,6 +27,13 @@ export function otDetailsDialog(rec0, drawn, on = {}) {
     const esc = e => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', esc);
     function close(v = null) { back.remove(); document.removeEventListener('keydown', esc); resolve(v); }
+    // the wall sheet in a window of its own, to print (A4 landscape)
+    function printSheet() {
+      const rec = cleanRecord(r) || r, win = window.open('', '_blank');
+      if (!win) { msg.replaceChildren(h('p.error', 'The browser blocked the new window: allow pop-ups for the CRM and try again.')); return; }
+      win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${rec.name.replace(/</g, '')} · wall sheet</title><style>@page { size: A4 landscape; margin: 10mm } body { font: 13px "Segoe UI", system-ui, sans-serif; color: #222; margin: 16px } h2 { margin: 0 0 4px } p { margin: 2px 0 } .ws-wall { break-inside: avoid; margin-top: 12px } .ws-wall h3 { margin: 6px 0 2px; font-size: 14px } svg text { font-family: "Segoe UI", sans-serif }</style></head><body>${wallSheet(rec)}<script>setTimeout(() => print(), 300)<\/script></body></html>`);
+      win.document.close();
+    }
     function done(how) {
       const clean = cleanRecord({ ...r, source: r.source || 'form' });
       if (!clean) { msg.replaceChildren(h('p.error', 'Give the length and width (1–30 m) first.')); return; }
@@ -48,11 +56,12 @@ export function otDetailsDialog(rec0, drawn, on = {}) {
         h('p.muted', `Walls are numbered as seen standing at the main door, looking in: 1 = the door wall, 2 = left, 3 = facing the door, 4 = right. Filled in from ${SOURCE[r.source] || 'the drawing'}; correct what is wrong and tick Checked. Once checked, the 3D and the client film follow these details.`),
         changed ? h('p.p3-warnline', `⚠ ${changed} Check the size.`) : null,
         h('div.p3-ffgrid',
-          field('Length (m)', num(r.length, v => { r.length = v; }, 1, 30)), field('Width (m)', num(r.width, v => { r.width = v; }, 1, 30)),
+          field('Length (m)', num(r.length, v => { r.length = v; }, 1, 30), 'left to right on the plan'), field('Width (m)', num(r.width, v => { r.width = v; }, 1, 30), 'top to bottom on the plan'),
           field('Height, finished ceiling (m)', num(r.height, v => { r.height = v; }, 2, 6)),
           field('Shape', sel(SHAPES, r.shape, v => { r.shape = v; })),
           r.shape !== 'rect' ? field('Shape details', h('input', { value: r.shape_note || '', disabled: ro, placeholder: 'e.g. corner 1.2 × 1.2 m cut at wall 3 / 4', onchange: e => { r.shape_note = e.target.value; } })) : null,
-          field('North is', sel([[0, 'Not known'], ...WALLS], r.north, v => { r.north = Number(v); }))),
+          field('North is', sel([[0, 'Not known'], ...WALLS], r.north, v => { r.north = Number(v); })),
+          field('The door wall is at the', sel(PLAN_SIDES, r.side || 'bottom', v => { r.side = v; }), 'as the plan is drawn: walls 2, 3, 4 follow clockwise')),
         h('h3', 'Main door (on wall 1)'),
         h('div.p3-ffgrid',
           field('Position', sel(AT, r.door.at, v => { r.door.at = v; })), field('Type', sel(DOORS, r.door.type, v => { r.door.type = v; })),

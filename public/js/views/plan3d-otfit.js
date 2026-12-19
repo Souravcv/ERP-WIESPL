@@ -5,7 +5,8 @@
 // flush in it and LED panels round it; OT light, pendants, table, anaesthesia machine, trolley, storage cabinet,
 // surgeon's control panel, X-ray viewer, return-air risers and a picture-glass panel. Kept light (shared materials and
 // textures, soft painted shadows under the equipment) so a floor with twenty OTs still turns smoothly on an office PC.
-import { OT_FINISHES, FLOOR_COLOURS } from '../ot3d.js';
+import { OT_FINISHES, FLOOR_COLOURS, LAF_SIZES } from '../ot3d.js';
+import { sideOfWall, layoutWall } from '../otrecord.js';
 import { artTexture, drawAvenue, drawLake, drawForest, drawVision, drawGrille, drawPanelScreen, drawXray, drawPerforated, drawCeilingTile, brushed, drawVinyl, drawBlob, drawLedPanel, drawVitals, drawScope, drawScrubTimer, drawSky } from './plan3d-art.js';
 
 // the printed picture-glass scenes a client can choose from
@@ -185,10 +186,53 @@ function doorLeaf(T, kit, mat, w, h, handle = false) {
 // opt.parts: what the OT has, each on unless false (FILM_PARTS in plan3d.js): picture, store, panel, xray, board, risers,
 // pendants (winFilm and display are for the film itself); parts.walls: the wall for the picture, the storage and the
 // surgeon's wall: front (facing the door), left, right or door (the door's own wall).
+// The OT's checked details (opt.rec, otrecord.js) as a drawing of its own: four walls round the room with the doors
+// where the details put them, no windows, the plenum of the chosen size. The fit-out then reads that instead of the
+// client's drawing, so the OT comes out the same whatever the drawing's lines are. Returns what fitOtRoom works from.
+function fromRecord(opt, finish, rayDist, room) {
+  const rec = opt.rec, { x0, x1, z0, z1 } = room;
+  // each side of the plan as a line in the scene; at(t): t metres from that wall's left end as seen from inside
+  const SIDE = {
+    top: { along: 'x', fixed: z0, at: t => x0 + t }, bottom: { along: 'x', fixed: z1, at: t => x1 - t },
+    left: { along: 'z', fixed: x0, at: t => z1 - t }, right: { along: 'z', fixed: x1, at: t => z0 + t },
+  };
+  const segs = [], doorSegs = []; let mainAt = null;
+  const line = (S, a, b, off = 0) => (S.along === 'x' ? [a, S.fixed + off, b, S.fixed + off] : [S.fixed + off, a, S.fixed + off, b]);
+  for (const n of [1, 2, 3, 4]) {
+    const S = SIDE[sideOfWall(rec.side, n)], lo = S.along === 'x' ? x0 : z0, hi = S.along === 'x' ? x1 : z1;
+    const gaps = layoutWall(rec, n).doors.map(dd => { const a = S.at(dd.t - dd.w / 2), b = S.at(dd.t + dd.w / 2); return [Math.max(lo, Math.min(a, b)), Math.min(hi, Math.max(a, b)), dd]; }).sort((p, q) => p[0] - q[0]);
+    let cur = lo;
+    for (const [a, b, dd] of gaps) {
+      if (a > cur + 0.01) segs.push(...line(S, cur, a)); cur = Math.max(cur, b);
+      const mid = (a + b) / 2, [mx, mz] = S.along === 'x' ? [mid, S.fixed] : [S.fixed, mid];
+      if (dd.main) mainAt = [mx, mz];
+      if (dd.type === 'sliding') doorSegs.push(...line(S, a, Math.min(hi, b + (b - a)), 0.08)); // the leaf's track, parked past the opening
+      else doorSegs.push(...(S.along === 'x' ? [a, S.fixed, a + 0.3, S.fixed + 0.3, b, S.fixed, b - 0.3, S.fixed + 0.3] : [S.fixed, a, S.fixed + 0.3, a + 0.3, S.fixed, b, S.fixed + 0.3, b - 0.3])); // swing arcs
+    }
+    if (hi > cur + 0.01) segs.push(...line(S, cur, hi));
+  }
+  let plenum = opt.fx?.plenum;
+  const laf = LAF_SIZES[rec.ceiling.laf];
+  if (laf) { // the chosen plenum, its long side along the room's long side, in the middle
+    const w = x1 - x0 >= z1 - z0, [sx, sz] = w ? laf : [laf[1], laf[0]], cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    plenum = [cx - sx / 2, cz - sz / 2, cx + sx / 2, cz - sz / 2, cx + sx / 2, cz - sz / 2, cx + sx / 2, cz + sz / 2, cx + sx / 2, cz + sz / 2, cx - sx / 2, cz + sz / 2, cx - sx / 2, cz + sz / 2, cx - sx / 2, cz - sz / 2];
+  }
+  const c = rec.ceiling, synth = new Float32Array(segs);
+  return {
+    opt: { ...opt, chosen: true, otherDoors: true, mainAt, sides: SIDE,
+      fx: { walls: synth, furniture: opt.fx?.furniture, door: doorSegs, plenum, grille: [], tags: [], passages: [] },
+      parts: { ...(opt.parts || {}), pendants: c.pendant_surgeon !== 'None' || c.pendant_anaes !== 'None', risers: c.risers !== false } },
+    finish: { ...finish, door: rec.door.type === 'sliding' ? 'sliding' : 'swing' },
+    rayDist: (ox, oz, dx, dz, max) => rayDist(ox, oz, dx, dz, max, synth),
+  };
+}
+
 export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
+  if (opt.rec) ({ opt, finish, rayDist } = fromRecord(opt, finish, rayDist, room));
+  const rec = opt.rec || null;
   const group = new T.Group(), ceiling = new T.Group();
   const { x0, x1, z0, z1 } = room, w = x1 - x0, d = z1 - z0, cx0 = (x0 + x1) / 2, cz0 = (z0 + z1) / 2;
-  const H = Math.min(wallH, 3.0), long = w >= d, span = long ? w : d, across = long ? d : w;
+  const H = rec ? Math.min(rec.height, 4.5) : Math.min(wallH, 3.0), long = w >= d, span = long ? w : d, across = long ? d : w;
   const fx = opt.fx || {}, parts = opt.parts || {}, has = k => parts[k] !== false;
   const within = (segs, m) => { const out = []; if (!segs) return out; for (let i = 0; i < segs.length; i += 4) { const a = segs[i], b = segs[i + 1], c = segs[i + 2], e = segs[i + 3]; if (Math.min(a, c) > x1 + m || Math.max(a, c) < x0 - m || Math.min(b, e) > z1 + m || Math.max(b, e) < z0 - m) continue; out.push(a, b, c, e); } return out; };
   const doorSegs = within(fx.door, 0.6);
@@ -306,6 +350,7 @@ export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
       main = doorOps.reduce((p, q) => (score(q) < score(p) ? q : p));
       if (score(main) > 10) main = null;
     }
+    if (opt.mainAt && doorOps.length) { const dist = o => { const mid = (o.g0 + o.g1) / 2, [x, z] = o.s.along === 'x' ? [mid, o.s.fixed] : [o.s.fixed, mid]; return Math.hypot(x - opt.mainAt[0], z - opt.mainAt[1]); }; main = doorOps.reduce((p, q) => (dist(q) < dist(p) ? q : p)); }
     main ||= doorOps.find(o => o.drawn?.kind === 'sliding' && !o.tag) || doorOps.reduce((p, q) => (!p || q.g1 - q.g0 > p.g1 - p.g0 ? q : p), null);
     for (const o of doorOps) { if (o === main || opt.otherDoors) door(o.s, o.g0, o.g1, o.plane, o.drawn, o === main); else closeOff(o); }
     for (const o of openings) if (o.kind === 'window') windowAt(o);
@@ -481,7 +526,9 @@ export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
   E(Cy(0.17, 0.17, 0.05, 32), kit.white, 0, H - 0.025, 0, false);
   E(Cy(0.04, 0.04, 0.45), kit.white, 0, H - 0.27, 0);
   const domeShape = [[0.001, 0.13], [0.12, 0.13], [0.25, 0.11], [0.32, 0.06], [0.34, 0.01], [0.33, -0.005], [0.001, -0.005]].map(([r, y]) => new T.Vector2(r, y));
-  [[0.45, 0.85, 1.92], [Math.PI + 0.35, 0.72, 2.02]].forEach(([ang, len, hy], n) => {
+  const DOMES = [[0.45, 0.85, 1.92], [Math.PI + 0.35, 0.72, 2.02], [Math.PI / 2 + 0.2, 0.62, 2.1]];
+  const domes = !rec ? DOMES.slice(0, 2) : { 'Single dome': 1, 'Double dome': 2, 'Triple dome': 3 }[rec.ceiling.light] ?? 0;
+  (Array.isArray(domes) ? domes : DOMES.slice(0, domes)).forEach(([ang, len, hy], n) => {
     const arm = new T.Group(); arm.position.set(0, H - 0.5, 0); arm.rotation.y = ang; kitGroup.add(arm);
     const tube = (r, l, x, y, z, rz = 0) => { const m = new T.Mesh(Cy(r, r, l, 14), kit.white); m.position.set(x, y, z); m.rotation.z = rz; m.castShadow = true; arm.add(m); };
     tube(0.03, len, len / 2, 0, 0, Math.PI / 2);
@@ -501,7 +548,7 @@ export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
   // monitor on its own arm (the endoscope picture for the surgeon, the patient's vitals for the anaesthetist)
   const bar = (a, b, y, r, mat = kit.white) => { const du = b[0] - a[0], dv = b[1] - a[1], L = Math.hypot(du, dv) || 0.01, g = new T.Group(); g.position.set((a[0] + b[0]) / 2, y, (a[1] + b[1]) / 2); g.rotation.y = Math.atan2(-dv, du); const m = new T.Mesh(Cy(r, r, L, 18), mat); m.rotation.z = Math.PI / 2; m.castShadow = true; g.add(m); kitGroup.add(g); };
   const sideOff = Math.min(1.55, across / 2 - 0.45);
-  if (sideOff > 0.9 && has('pendants')) for (const [v, kind] of [[sideOff, 'surgeon'], [-sideOff, 'anaes']]) {
+  if (sideOff > 0.9 && has('pendants')) for (const [v, kind] of [[sideOff, 'surgeon'], [-sideOff, 'anaes']].filter(([, k]) => !rec || rec.ceiling[k === 'surgeon' ? 'pendant_surgeon' : 'pendant_anaes'] !== 'None')) {
     const u = kind === 'anaes' ? -0.75 : 0.35, sv = Math.sign(v), du = kind === 'anaes' ? -1 : 1;
     { const [px, pz] = at(u, v); spots.pendants.push({ x: px, z: pz, kind, u, v }); }
     shadow(0.8, 0.8, u, v, true);
@@ -676,7 +723,37 @@ export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
     if (near && near.dist < 1.2) { const sd = near.sd, t = Math.max(sd.a + 0.3, Math.min(sd.b - 0.3, sd.along === 'x' ? gpt.x : gpt.z)); flushRiser(sd, t, Math.max(0.3, Math.min(0.8, sd.along === 'x' ? gpt.sx : gpt.sz))); }
   }
 
-  if (opt.layout === 'entry' && spots.doors.length) {
+  // ---- the checked details: every door and item where they put it (otrecord.js layoutWall gives the places)
+  const placeFromRecord = () => {
+    const NAME = { 1: 'door', 2: 'left', 3: 'front', 4: 'right' };
+    spots.entry = spots.doors.find(dd => dd.main) || spots.doors[0] || null;
+    const sideObj = n => { const S = opt.sides[sideOfWall(rec.side, n)]; return { S, sd: sides.find(q => q.along === S.along && Math.abs(q.fixed - S.fixed) < 1e-6) }; };
+    for (const n of [1, 2, 3, 4]) {
+      const { S, sd } = sideObj(n); if (!sd) continue;
+      for (const it of layoutWall(rec, n, H).items) {
+        const t = S.at(it.t), run = allRuns.find(r => r.s === sd && t >= r.from - 0.05 && t <= r.to + 0.05);
+        if (!run) continue;
+        used.add(run); const W2 = onRun(run), [x, z] = W2.xz(t, 0.01), here = { x, z, inX: W2.inX, inZ: W2.inZ, wall: NAME[n] };
+        if (it.k === 'panel') { W2.box(1.15, 0.78, 0.02, kit.dark, t, 1.45, 0.01); W2.plane2(1.02, 0.62, kit.panelUi, t, 1.45, 0.022); spots.panel = { ...here, y: 1.45 }; spots.surgeonWall = NAME[n]; }
+        else if (it.k === 'xray') { W2.box(0.86, 0.6, 0.02, kit.ssDark, t, 1.5, 0.01); W2.plane2(0.8, 0.55, kit.xray, t, 1.5, 0.022); spots.xray = true; }
+        else if (it.k === 'board') boardAt(W2, t);
+        else if (it.k === 'store') cabinetsOn(run, Math.max(2, Math.round((it.w - 0.1) / 0.73)), t, NAME[n]);
+        else if (it.k === 'picture') { W2.plane2(it.w, it.h, kit.pictureTall(finish.picture || 'lake'), t, it.y, 0.01).userData.part = 'pictureTall'; spots.picture = { ...here, y: it.y, w: it.w }; }
+        else if (it.k === 'passbox') { // stainless frame, glass door with its handle, interlock light
+          W2.box(0.68, 0.68, 0.03, kit.ss, t, it.y, 0.015); W2.box(0.52, 0.52, 0.01, kit.cabGlass, t, it.y, 0.032); W2.box(0.03, 0.16, 0.03, kit.ssDark, t + 0.2, it.y, 0.05);
+          W2.box(0.05, 0.02, 0.01, kit.ledCool, t, it.y + 0.3, 0.032); (spots.passboxes ||= []).push({ ...here, y: it.y });
+        } else if (it.k === 'monitor') { W2.box(1.1, 0.65, 0.04, kit.dark, t, it.y, 0.02); W2.plane2(1.02, 0.57, kit.scope, t, it.y, 0.042); spots.monitor = { ...here, y: it.y }; }
+      }
+    }
+    if (opt.layout === 'entry') { // the film: the wall facing the door is glass
+      const { sd: front } = sideObj(3);
+      if (front?.meshes) for (const m of front.meshes) if (m.userData.part === 'wallLow' || m.userData.part === 'wallHigh') { m.material = kit.frontGlass; m.userData.part = 'wallFront'; }
+      for (const c of corners) if (c.A === front || c.Bs === front) for (const m of c.meshes) { m.material = kit.frontGlass; m.userData.part = 'wallFront'; }
+      const fr = front && bestRun(front); if (fr) { const W2 = onRun(fr), [x, z] = W2.xz(W2.mid, 0.01); spots.front = { x, z, y: 1.5, w: W2.len, inX: W2.inX, inZ: W2.inZ }; }
+    }
+  };
+  if (rec) placeFromRecord();
+  else if (opt.layout === 'entry' && spots.doors.length) {
     // ---- laid out round the main door: the wall facing it is glass; the picture, the storage and the surgeon's wall
     // go on the walls chosen for them (front, front and left unless chosen otherwise)
     const entry = spots.doors.find(dd => dd.main) || spots.doors.reduce((p, q) => (q.gap > p.gap ? q : p));

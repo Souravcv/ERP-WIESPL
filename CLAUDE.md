@@ -39,7 +39,9 @@ memory do not move between computers).
   Saved per drawing `data/uploads/plans/<id>.boq.json` (`/api/files/:id/boq`), Excel with formulas by `server/ductboq.js`.
 - OT details (Dec 2026, step A of `docs/ot-3d-from-drawing-proposal.md`): 📋 per OT in the CAD 3D (`views/plan3d-otform.js`, data rules in `js/otrecord.js`):
   size, shape, door, North, items per wall (walls 1–4 from the main door: 1 door, 2 left, 3 facing, 4 right). Saved as `rec` in `<id>.finishes.json`;
-  once "Checked", the client film follows it (`filmFromRecord`) and "Send to the detailed form" fills the form's fields (`briefFields`). Next steps B/C: 3D and film built from it.
+  once "Checked", the OT is built from it, not from the drawing's lines (`fitOtRoom` opt.rec → `fromRecord`: its own four walls at the checked size, doors where set; items placed by
+  `layoutWall`, which the 🖨 wall sheet `wallSheet` also uses), the film follows it (`filmFromRecord`), "Send to the detailed form" fills the form (`briefFields`).
+  `side` = where wall 1 is on the plan; walls 2–4 go clockwise. Next: step C (film script and surgery video from it).
 - Company stamp and signatures: `server/signatures.js`, `js/signs.js`; printed only where an approval exists (`js/views/print.js`).
 
 ## Decisions already made (do not undo without asking)
