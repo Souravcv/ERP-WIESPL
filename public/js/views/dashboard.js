@@ -149,7 +149,8 @@ async function crmDashboard(root, views) {
       h('div.card', h('h2', 'Waiting for approval'), d.approvals.length ? h('table.data', h('tbody', d.approvals.map(a => h('tr.clickable', { onclick: () => (location.hash = `#/view/approvals/${a.id}`) },
         h('td', a.doc_type), h('td', a.doc_ref), h('td.num', money(a.amount)), h('td', a.requested_by))))) : h('div.muted', 'No pending approvals')),
       h('div.card', h('h2', 'Projects by stage'), hbars(d.projects, r => r.stage, r => r.n)),
-      h('div.card', h('h2', 'Low stock'), d.low_stock.length ? h('table.data', h('tbody', d.low_stock.map(i => h('tr.clickable', { onclick: () => (location.hash = `#/view/items/${i.id}`) },
+      // the store list only for roles that see the store (the server leaves it out for the others)
+      d.low_stock && h('div.card', h('h2', 'Low stock'), d.low_stock.length ? h('table.data', h('tbody', d.low_stock.map(i => h('tr.clickable', { onclick: () => (location.hash = `#/view/items/${i.id}`) },
         h('td', i.name), h('td.num', `${i.stock} ${i.uom || ''}`), h('td.num.muted', `min ${i.reorder_level}`))))) : h('div.muted', 'All items above reorder level')),
     ),
     webLeadsCard(),

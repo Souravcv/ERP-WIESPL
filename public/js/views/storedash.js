@@ -46,26 +46,29 @@ function statusBars(title, rows, href) {
 export async function storeDashboard(box) {
   const d = await api('/dashboard/store');
   const t = d.totals, a = d.attention;
+  // values are left out for roles that do not see stock value: show quantities only (it showed "₹ NaN")
+  const val = t.closing_value != null && Number.isFinite(Number(t.closing_value));
+  const rv = v => (val && v != null ? rs(v) : null);
   const kpi = (label, value, sub, href) => h(href ? 'a.kpi' : 'div.kpi', href ? { href } : {}, h('div.label', label), h('div.value', value), sub ? h('div.sub', sub) : null);
   const fy = `${d.from.slice(0, 4)}-${d.to.slice(2, 4)}`;
   const tips = [
     a.negative && [`${a.negative} item(s) show negative stock – an inward or opening entry is missing; check and correct them.`, '#/stock-summary?only=negative'],
     a.low && [`${a.low} item(s) are at or below their minimum level – raise a requisition.`, '#/stock-summary?only=low'],
-    a.non_moving && [`${a.non_moving} item(s) worth ${rs(a.non_moving_value)} have not been issued this year (non-moving). Use them on projects, return to vendor or scrap.`, '#/stock-summary'],
+    a.non_moving && [`${a.non_moving} item(s)${val && a.non_moving_value != null ? ` worth ${rs(a.non_moving_value)}` : ''} have not been issued this year (non-moving). Use them on projects, return to vendor or scrap.`, '#/stock-summary'],
     a.no_price && [`${a.no_price} item(s) in stock have no price, so the stock value is understated – enter their price in the item master.`, '#/list/items'],
     a.no_min_level && [`${a.no_min_level} fast-moving item(s) have no minimum stock level – set one so low stock is flagged in time.`, '#/min-levels'],
     d.pending_grn && [`${d.pending_grn} approved PO(s) still have material to receive – check with the vendors.`, '#/po-tracker?state=pending'],
   ].filter(Boolean);
   box.replaceChildren(
-    h('p.muted', `Financial year ${fy}: ${d.from.split('-').reverse().join('/')} to ${d.to.split('-').reverse().join('/')}. Values at item price.`),
+    h('p.muted', `Financial year ${fy}: ${d.from.split('-').reverse().join('/')} to ${d.to.split('-').reverse().join('/')}.${val ? ' Values at item price.' : ''}`),
     h('div.kpis',
       kpi('Total items', t.items, `${t.in_stock} in stock`, '#/list/items'),
-      kpi('Opening stock (1 April)', qn(t.opening_qty), rs(t.opening_value), '#/stock-summary'),
-      kpi('Inward this FY', qn(t.inward_qty), rs(t.inward_value), '#/stock-movements?type=INWARD'),
-      kpi('Outward this FY', qn(t.outward_qty), `${rs(t.outward_value)} · issue + transfer`, '#/stock-movements?type=OUTWARD'),
-      kpi('Closing stock', qn(t.closing_qty), rs(t.closing_value), '#/stock-summary'),
+      kpi('Opening stock (1 April)', qn(t.opening_qty), rv(t.opening_value), '#/stock-summary'),
+      kpi('Inward this FY', qn(t.inward_qty), rv(t.inward_value), '#/stock-movements?type=INWARD'),
+      kpi('Outward this FY', qn(t.outward_qty), [rv(t.outward_value), 'issue + transfer'].filter(Boolean).join(' · '), '#/stock-movements?type=OUTWARD'),
+      kpi('Closing stock', qn(t.closing_qty), rv(t.closing_value), '#/stock-summary'),
       kpi('Returns / scrap', `${qn(t.return_qty)} / ${qn(t.scrap_qty)}`, 'qty this FY')),
-    h('div.grid.cols-2', pairChart(d.monthly, 'in_qty', 'out_qty', qn, 'Last 6 months – quantity'), pairChart(d.monthly, 'in_value', 'out_value', v => rs(v), 'Last 6 months – value (₹)')),
+    h('div.grid.cols-2', pairChart(d.monthly, 'in_qty', 'out_qty', qn, 'Last 6 months – quantity'), val ? pairChart(d.monthly, 'in_value', 'out_value', v => rs(v), 'Last 6 months – value (₹)') : null),
     h('div.grid.cols-3',
       statusBars('Delivery challans', d.challans, s => `#/list/challans?status=${encodeURIComponent(s)}`),
       statusBars('Material requisitions', d.requisitions, s => `#/list/requisitions?status=${encodeURIComponent(s)}`),

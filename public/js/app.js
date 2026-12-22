@@ -42,7 +42,7 @@ const EXTRA_LINKS = {
   Service: [['#/service', '📊', 'Service Dashboard', 'service_tickets'], ['#/service-plan', '🗓️', 'Service Planner', 'amc_contracts'], ['#/my-visits', '🧰', 'My Service Visits', 'service_reports']],
   HR: [['#/hr', '👥', 'HR & Attendance Dashboard', 'attendance']],
   Production: [['#/lots?tab=iqc', '🔍', 'IQC – incoming inspection (GRN)', 'fn:iqc_inspect'], ['#/production/orders', '🏭', 'Production Dashboard (plan & daily review)', 'production_orders'], ['#/production/daily', '📅', 'Finished Goods Output (daily)', 'production_entries'], ['#/production/stock', '📦', 'Production Stock (finished goods held)', 'production_entries'], ['#/project-qc', '✅', 'Project QC', 'project_qc']],
-  Store: [['#/stock-entry', '🔁', 'Stock Entry (GRN / Issue)', 'stock_moves'], ['#/stock-movements', '🗂️', 'Stock Movements (by GRN / slip)', 'stock_moves'], ['#/project-store', '🏗️', 'Project Store (in store / pending per project)', 'fn:see_store_stock'], ['#/dept-stores', '🏬', 'Department Stores (what each department holds)', 'fn:see_store_stock'], ['#/site-material', '🧾', 'Site Material (per site)', 'stock_moves'], ['#/list/scrap_register', '♻️', 'Scrap Register (weighed in / sold)', 'scrap_register'], ['#/lots', '🏷️', 'Lots, IQC & FIFO', 'fn:see_store_stock'], ['#/stock-summary', '📊', 'Stock Summary', 'fn:see_store_stock'], ['#/item-families', '🧩', 'Item Families (similar items together)', 'items'], ['#/min-levels', '📉', 'Minimum Stock Levels (set quickly)', 'fn:see_store_stock'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/store-check', '📦', 'BOQ Store Check', 'fn:see_store_stock']],
+  Store: [['#/stock-entry', '🔁', 'Stock Entry (GRN / Issue)', 'stock_moves'], ['#/stock-movements', '🗂️', 'Stock Movements (by GRN / slip)', 'stock_moves'], ['#/project-store', '🏗️', 'Project Store (in store / pending per project)', 'fn:see_store_stock'], ['#/dept-stores', '🏬', 'Department Stores (what each department holds)', 'fn:see_store_stock'], ['#/site-material', '🧾', 'Site Material (per site)', 'stock_moves'], ['#/list/scrap_register', '♻️', 'Scrap Register (weighed in / sold)', 'scrap_register'], ['#/lots', '🏷️', 'Lots, IQC & FIFO', 'stock_moves'], ['#/stock-summary', '📊', 'Stock Summary', 'fn:see_store_stock'], ['#/item-families', '🧩', 'Item Families (similar items together)', 'items'], ['#/min-levels', '📉', 'Minimum Stock Levels (set quickly)', 'fn:see_store_stock'], ['#/item-links', '🔗', 'Store Item Links (BOQ & work-order lines)', 'boms'], ['#/store-check', '📦', 'BOQ Store Check', 'boms&fn:see_store_stock']],
 };
 // [href, icon, label, who: 'admin' or a function key]
 const ADMIN_LINKS = [
@@ -95,7 +95,8 @@ function buildNav(pending = 0) {
   // each screen once (the first place that has it), with its short name; the explanation in brackets shows on hover
   const seen = new Set();
   const once = href => !seen.has(href) && seen.add(href);
-  const may = who => (who === 'cost' ? hasFunction(role, 'see_business') && (role === 'admin' || String(state.settings?.project_cost_on || '') === '1') : who.startsWith('set:') ? String(state.settings?.[who.slice(4)] || '') === '1' : who.startsWith('fn:') ? hasFunction(role, who.slice(3)) : canView(who, role));
+  // "a&b": both are needed (a link the server would refuse is not shown, 22 Dec 2026)
+  const may = who => (who.includes('&') ? who.split('&').every(w => may(w)) : who === 'cost' ? hasFunction(role, 'see_business') && (role === 'admin' || String(state.settings?.project_cost_on || '') === '1') : who.startsWith('set:') ? String(state.settings?.[who.slice(4)] || '') === '1' : who.startsWith('fn:') ? hasFunction(role, who.slice(3)) : canView(who, role));
   const personal = [/technician|mot_installer|site_installation/.test(role) ? h('a', { href: '#/my-visits' }, '🧰 My service visits') : null, h('a.nav-ai', { href: '#/ai' }, '🤖 WIESPL AI'), WORKER_ROLES.includes(role) ? null : h('a', { href: '#/drafts' }, '📝 My drafts'), h('a', { href: '#/policies' }, '📜 Company Policies'),
     h('a', { href: '#/performance' }, '📈 Performance'), hasFunction(role, 'screen_taskboard') ? h('a', { href: '#/taskboard' }, '🗂️ Task board') : null, hasFunction(role, 'screen_news') ? h('a', { href: '#/news' }, '📰 News') : null].filter(Boolean);
   if (family) {
@@ -174,7 +175,7 @@ function highlightNav() {
 
 export async function refreshPending() {
   try {
-    const [rows, n] = await Promise.all([api('/approvals?status=Pending&limit=200'), taskCount()]);
+    const [rows, n] = await Promise.all([canView('approvals', state.user?.role) ? api('/approvals?status=Pending&limit=200') : [], taskCount()]);
     // the menu is redrawn only when a count changed: a redraw under the mouse could turn a click into another link
     const key = `${state.user?.role}|${rows.length}|${n}`;
     if (key === navKey && document.querySelector('#nav a')) return;
@@ -309,7 +310,15 @@ async function openNotifications() {
     { label: 'Close', cls: 'primary', value: true }]);
 }
 
+// one password box at a time: a sign-in sent twice (double tap, Enter + tap) opened two, and the second said
+// "Current password is wrong" after the first had saved the new one (owner, 22 Dec 2026)
+let pwOpen = false;
 async function changePassword(force = false) {
+  if (pwOpen) return;
+  pwOpen = true;
+  try { return await passwordBox(force); } finally { pwOpen = false; }
+}
+async function passwordBox(force) {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' });
   const pw = h('input', { type: 'password', autocomplete: 'new-password' });
   const pw2 = h('input', { type: 'password', autocomplete: 'new-password' });
@@ -323,12 +332,15 @@ async function changePassword(force = false) {
   } }];
   if (!force) buttons.unshift({ label: 'Cancel' });
   const ok = await modal('Change password', body, buttons);
-  if (force && !ok) return changePassword(true);
+  if (force && !ok) return passwordBox(true);
 }
 
 // Phones open on My Attendance: its file comes together with the rest, not after the sign-in check.
 if (location.hash.startsWith('#/attend')) import('./views/attend.js').catch(() => {});
-async function start() {
+let starting = null;
+// a second call while the first is still running waits for it (the sign-in screen and a quick second tap)
+function start() { return (starting ||= startOnce().finally(() => { starting = null; })); }
+async function startOnce() {
   try {
     const people = api('/people');
     people.catch(() => {});
@@ -364,15 +376,21 @@ async function start() {
 
 // the 👁 on the login screen shows the password while typing (and hides it again)
 $('pw-eye')?.addEventListener('click', () => { const i = $('login-form').password; const show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('pw-eye').textContent = show ? '🙈' : '👁'; $('pw-eye').setAttribute('aria-label', show ? 'Hide password' : 'Show password'); i.focus(); });
+let signingIn = false;
 $('login-form').addEventListener('submit', async e => {
   e.preventDefault();
+  if (signingIn) return; // sent once only: a double tap signed in twice and opened two password boxes
+  signingIn = true;
+  const btn = e.target.querySelector('button[type=submit], button:not([type])');
+  if (btn) btn.disabled = true;
   const fd = new FormData(e.target);
   $('login-error').textContent = '';
   try {
     await api('/login', { method: 'POST', body: { username: fd.get('username'), password: fd.get('password') } });
     e.target.reset();
-    start();
+    await start();
   } catch (err) { $('login-error').textContent = err.message; }
+  finally { signingIn = false; if (btn) btn.disabled = false; }
 });
 $('btn-logout').onclick = async () => { await forgetPhone().catch(() => {}); await api('/logout', { method: 'POST' }).catch(() => {}); location.hash = ''; location.reload(); };
 $('btn-password').onclick = () => changePassword(false).catch(fail);

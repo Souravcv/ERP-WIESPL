@@ -174,7 +174,8 @@ api.use(authenticate);
 
 // Least-access roles (shop floor, site): only what is listed here and the modules their role is given; every other route
 // is refused, also routes added later. /:entity/options: only for fields of the modules they see (their forms need the lists).
-const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'reminders', 'push', 'performance', 'hr', 'logout', 'ai', 'version', 'my-visits', 'my-work']);
+// 'site-expenses' (own vouchers & advance) and 'policies' (filtered by role) are in their menu too (22 Dec 2026: refused)
+const WORKER_ROUTES = new Set(['me', 'people', 'notifications', 'my-tasks', 'reminders', 'push', 'performance', 'hr', 'logout', 'ai', 'version', 'my-visits', 'my-work', 'site-expenses', 'policies']);
 // The pick lists a role's forms need: the modules it sees and every module their fields point to (labels only).
 const pickable = (entity, role) => canView(entity, role) || Object.entries(ENTITIES).some(([k, e]) => canView(k, role)
   && e.fields.some(f => f.ref === entity || (f.itemRef && entity === 'items') || (f.columns || []).some(c => c.ref === entity)));
@@ -193,6 +194,8 @@ api.use((req, res, next) => {
   if (!WORKER_ROLES.includes(role)) return next();
   const [, seg, sub] = req.path.split('/');
   if (WORKER_ROUTES.has(seg)) return next();
+  // a file of a policy sent to them (each file is checked against the record it belongs to)
+  if (seg === 'files' && req.method === 'GET' && /^\d+$/.test(sub || '')) return next();
   // the item list is for picking materials: no prices or values
   if (seg === 'items' && canView('items', role)) {
     const send = res.json.bind(res);
@@ -289,7 +292,10 @@ api.get('/me', wrap(req => {
 }));
 api.post('/me/password', wrap(req => {
   const { current, password } = req.body || {};
+  // the same change sent again (a second box, a double tap): the new password is already the one saved
+  if (!verifyPassword(current, req.user.pass_hash) && password && verifyPassword(password, req.user.pass_hash)) return { ok: true, already: true };
   if (!verifyPassword(current, req.user.pass_hash)) throw new HttpError(400, 'Current password is wrong');
+  if (String(password) === String(current)) throw new HttpError(400, 'The new password must be different from the current one');
   if (!password || String(password).length < 8) throw new HttpError(400, 'New password must be at least 8 characters');
   db.prepare('UPDATE users SET pass_hash = ?, must_change = 0 WHERE id = ?').run(hashPassword(password), req.user.id);
   audit(req.user.name, 'users', req.user.id, 'password change');
