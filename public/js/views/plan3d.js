@@ -14,6 +14,7 @@ import { planViews, notPlan } from '../plan-views.js';
 import { isDuctLayer, layerKind, looksLikeDuct } from '../duct-boq.js';
 import { ductGeometry, DUCT_COLOURS } from './plan3d-ducts.js';
 import { guessRecord, filmFromRecord, briefFields, drawingChanged } from '../otrecord.js';
+import { recordsFromDrawing, inside } from '../otdrawing.js';
 import { otDetailsDialog } from './plan3d-otform.js';
 
 const ROLES = [['wall', 'Wall'], ['glass', 'Glass'], ['column', 'Column'], ['door', 'Door'], ['furniture', 'Furniture / fittings'], ['floor', 'Lines on floor'], ['duct', 'Duct (above the ceiling)'], ['hide', 'Hide']];
@@ -117,6 +118,8 @@ const KIND = t => (/THEAT|\bOT\b|OPERATION|CATH|PROCEDURE/i.test(t) ? 'ot' : /CO
 function build(stage, side, plan, meta, finishes, fileId, title) {
   const T = window.THREE;
   const roles = loadRoles();
+  // a drawing made to the WIESPL standard: each OT's record written from its outline and WI- blocks (otdrawing.js)
+  const fromDwg = recordsFromDrawing(plan, new Date().toISOString().slice(0, 10));
   const roleOf = l => roles[l] || (isDuctLayer(l) && looksLikeDuct(plan.layers[l]?.segs || []) ? 'duct' : guessRole(l));
   // the views of each part of the sheet: side views (sections) and the legend are not built (plan-views.js)
   const viewsOf = [];
@@ -181,7 +184,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
   let fx = {}; // the drawing's doors, plenums and return-air grilles in scene x / z, so each OT is fitted as drawn
   let filmHero = null; // the OT the client film is about: fitted round its main door
   // an OT's details (otrecord.js): once checked by a person, its film follows them instead of the drawing
-  const recOf = o => finishes[o.key]?.rec || null;
+  const recOf = o => finishes[o.key]?.rec || o.dwg || null; // details saved by hand win over the standard drawing's
   const checked = o => !!recOf(o)?.checked;
   const filmPartsOf = o => (checked(o) ? filmFromRecord(recOf(o), finishes[o.key]?.film || {}) : finishes[o.key]?.film || {});
   const drawnSize = o => ({ w: o.size?.w || o.base.x1 - o.base.x0, d: o.size?.d || o.base.z1 - o.base.z0 });
@@ -297,7 +300,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     sun.shadow.camera.updateProjectionMatrix(); renderer.shadowMap.needsUpdate = true;
     // room names (texts with words, not numbers or dimensions), colour-coded by kind
     if (showLabels) for (const t of plan.texts) {
-      if (!inA(t.x, t.y) || !/[A-Za-z]{3,}/.test(t.t) || /\b(CFM|FPM)\b|^\s*REFER\b|\bDUCTING\b/i.test(t.t)) continue; // duct sizes, section marks and the sheet title are not room names
+      if (!inA(t.x, t.y) || (!/[A-Za-z]{3,}/.test(t.t) && !/^WI-ROOM-NAME$/i.test(t.layer || '')) || /\b(CFM|FPM)\b|^\s*REFER\b|\bDUCTING\b/i.test(t.t)) continue; // duct sizes, section marks and the sheet title are not room names
       const lines = t.t.split('\n').filter(Boolean).slice(0, 2);
       const ot = isOt(lines[0]);
       const open = () => { const o = ots.find(x => x.t === t); if (o) selectOt(o); };
@@ -315,6 +318,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       const sc = new Float32Array(edges.length);
       for (let i = 0; i < edges.length; i += 4) sc.set([X(edges[i]), Z(edges[i + 1]), X(edges[i + 2]), Z(edges[i + 3])], i);
       const was = selected?.key; ots = [];
+      const dwgBase = dw => ({ x0: X(dw.box.x0), x1: X(dw.box.x1), z0: Z(dw.box.y1), z1: Z(dw.box.y0), walls: true, err: 0, drawing: true });
       for (const t of plan.texts) {
         const first = t.t.split('\n').filter(Boolean)[0] || '';
         if (!inA(t.x, t.y) || !/[A-Za-z]{2,}/.test(first) || !isOt(first)) continue;
@@ -323,8 +327,19 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
         // the size is in the label, or in its own text just under it ("22'-0"X19'-1½"")
         const nearSize = () => { const q = plan.texts.filter(u => u !== t && Math.abs(u.x - t.x) < 2.5 && Math.abs(u.y - t.y) < 1.2).map(u => ({ u, s: otSize(roomSize(u.t)) })).filter(v => v.s).sort((a, b) => Math.hypot(a.u.x - t.x, a.u.y - t.y) - Math.hypot(b.u.x - t.x, b.u.y - t.y))[0]; return q ? { ...q.s, name: first.trim() } : null; };
         const sz = otSize(roomSize(t.t)) || nearSize(), cx = X(t.x + (t.w || 0) / 2), cz = Z(t.y), hh = t.h || 0.25;
-        const base = findRoom(sc, [[cx, cz], [cx, cz + hh * 3], [cx, cz - hh * 3]], sz ? [sz.w, sz.d] : null);
-        const o = { key, t, size: sz, name: sz?.name || first.trim(), base, walls: base.walls, v: new T.Vector3() };
+        // a WIESPL standard drawing: the OT's own outline is its room, its record comes from the drawing
+        const dw = fromDwg.find(r => inside(r.pts, t.x, t.y));
+        if (dw && ots.some(o => o.dwg === dw.rec)) continue; // one OT per outline
+        const base = dw ? dwgBase(dw) : findRoom(sc, [[cx, cz], [cx, cz + hh * 3], [cx, cz - hh * 3]], sz ? [sz.w, sz.d] : null);
+        const o = { key, t, size: dw ? null : sz, name: dw ? dw.rec.name : sz?.name || first.trim(), base, walls: base.walls, v: new T.Vector3(), dwg: dw?.rec };
+        placeOt(o); ots.push(o);
+      }
+      // OT outlines with no OT name inside them: still OTs
+      for (const dw of fromDwg) {
+        const mx = (dw.box.x0 + dw.box.x1) / 2, my = (dw.box.y0 + dw.box.y1) / 2;
+        if (ots.some(o => o.dwg === dw.rec) || !inA(mx, my)) continue;
+        const t = { x: mx, y: my, t: dw.rec.name, h: 0.3, layer: 'WI-ROOM-NAME' }, base = dwgBase(dw);
+        const o = { key: `${Math.round(mx * 10)}_${Math.round(my * 10)}`, t, size: null, name: dw.rec.name, base, walls: true, v: new T.Vector3(), dwg: dw.rec };
         placeOt(o); ots.push(o);
       }
       selected = ots.find(o => o.key === was) || null;
@@ -633,7 +648,8 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     };
     return h('div.p3-box.p3-pickbox',
       h('b', `🏥 Operation theatres (${ots.length})`),
-      h('p.muted', ots.length ? `Shown fitted out in the drawing (WIESPL standard until you choose). 📋 its details: size, door, North, items on each wall (${ots.filter(checked).length} of ${ots.length} checked). 🚶 walks into one; 🧊 3D chooses its walls, floor and door.` : 'No operation theatre labels found in this part of the drawing.'),
+      h('p.muted', ots.length ? `Shown fitted out in the drawing (WIESPL standard until you choose). 📋 its details: size, door, North, items on each wall (${ots.filter(checked).length} of ${ots.length} checked${ots.some(o => o.dwg) ? `, ${ots.filter(o => o.dwg && recOf(o) === o.dwg).length} read from the WIESPL standard drawing` : ''}). 🚶 walks into one; 🧊 3D chooses its walls, floor and door.` : 'No operation theatre labels found in this part of the drawing.'),
+      h('p.muted.p3-std', 'Drawings made to the WIESPL standard fill every OT\'s details by themselves: ', h('a', { href: '/downloads/WIESPL-drawing-standard.html', target: '_blank', rel: 'noopener' }, '📐 the standard, the AutoCAD template and a sample')),
       ots.length ? h('div.p3-otlist', sorted.map(row)) : null,
       canSend() && ots.some(o => hasFinish(o) || checked(o)) ? h('button.btn.small.p3-otbtn', { type: 'button', onclick: () => sendChosen().catch(fail) }, '➕ Send chosen OTs to the detailed form') : null);
   }

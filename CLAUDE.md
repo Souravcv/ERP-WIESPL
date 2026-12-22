@@ -45,6 +45,10 @@ memory do not move between computers).
   the voice joined from `film_w_*` (the wall) + `film_i_*` (each item) clips, the caption naming each item as it is said; the surgery plays on the record's wall monitor (`film_monitor` shot),
   else on the control panel during `film_digital`: a video from data/media/or, else drawn. New voice lines: add to `plan3d-tour-lines.js`, then `tools/tour-voice.mjs <keys>`.
   Wall items keep 0.6 m clear of the corners when the OT has corner risers. Columns in the drawing still show inside a checked OT (step E).
+- WIESPL drawing standard (step D): `public/downloads/` (WIESPL-OT.dwt template, sample DWG/DXF, one-page WIESPL-drawing-standard.html), all made by `tools/wiespl-drawing-template.mjs`
+  (layers and blocks defined there; DXF written by it, DWG by ODA). `plan-extract.js` keeps `plan.wi`: closed outlines on WI-OT-ROOM / WI-ROOM and every WI- block (place, turn, attributes;
+  DXF attributes kept by `plan-dxf.js`). `js/otdrawing.js` `recordsFromDrawing` writes each OT's record from them (nearest outline edge = its wall), counted as checked;
+  in the 3D `recOf` = saved record, else the drawing's. Plan reader version 4 (`planworker.js`): older ODA plans are read again once.
 - Company stamp and signatures: `server/signatures.js`, `js/signs.js`; printed only where an approval exists (`js/views/print.js`).
 
 ## Decisions already made (do not undo without asking)

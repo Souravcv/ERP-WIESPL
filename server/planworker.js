@@ -24,7 +24,7 @@ try {
   }
   const plan = extractPlan(db);
   if (workerData.via) plan.via = workerData.via;
-  plan.reader = 3; // last in the file: plans.js reads older plans again (2: parts drawn in metres made full size; 3: one part per floor)
+  plan.reader = 4; // last in the file: plans.js reads older plans again (2: parts drawn in metres made full size; 3: one part per floor; 4: WIESPL standard blocks and room outlines)
   if (!plan.segments) throw new Error('No drawing lines were found');
   fs.mkdirSync(path.dirname(workerData.out), { recursive: true });
   fs.writeFileSync(workerData.out, JSON.stringify(plan));

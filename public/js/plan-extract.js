@@ -167,6 +167,7 @@ export function extractPlan(db, { maxSegments = 600000 } = {}) {
   const layerColors = Object.fromEntries((db.tables?.LAYER?.entries || []).map(l => [l.name, l.colorIndex]));
   const layers = {};   // name → number[] (x1, y1, x2, y2, …) in metres
   const texts = [];
+  const wi = { rooms: [], blocks: [] }; // the WIESPL drawing standard's room outlines and WI- blocks (js/otdrawing.js reads them)
   let count = 0, skipped = 0;
   const far = v => !Number.isFinite(v) || Math.abs(v) > 1e9; // garbled numbers: lines thousands of km off the sheet
   const seg = (layer, m, x1, y1, x2, y2) => {
@@ -206,7 +207,11 @@ export function extractPlan(db, { maxSegments = 600000 } = {}) {
         case 'LINE': seg(layer, m, e.startPoint.x, e.startPoint.y, e.endPoint.x, e.endPoint.y); break;
         case 'LWPOLYLINE': case 'POLYLINE2D': case 'POLYLINE3D': {
           const v = e.vertices || []; if (v.length < 2) break;
-          const closed = (e.flag & 1) || e.closed;
+          const closed = (e.flag & 1) || (e.type === 'LWPOLYLINE' && e.flag & 512) || e.closed; // the DWG reader marks a closed LWPOLYLINE with 512
+          if (closed && v.length >= 3 && WI_ROOM.test(layer)) { // WIESPL standard: a room's outline, kept whole (corners in metres)
+            const pts = v.map(p => ap(mm, p.x, p.y)).filter(([x, y]) => !far(x) && !far(y)).map(([x, y]) => [x * scale, y * scale]);
+            if (pts.length >= 3) wi.rooms.push({ ot: /OT/i.test(layer), layer, pts });
+          }
           const list = closed ? [...v, v[0]] : v;
           for (let i = 0; i < list.length - 1; i++) {
             const p = list[i], q = list[i + 1], bulge = p.bulge || 0;
@@ -234,7 +239,14 @@ export function extractPlan(db, { maxSegments = 600000 } = {}) {
         }
         case 'INSERT': {
           if (!e.name || path.has(e.name) || !okScale(e.xScale) || !okScale(e.yScale) || !okPoint(e.insertionPoint)) { broken++; break; }
-          const b = blocks.get(e.name); if (!b) break;
+          const b = blocks.get(e.name);
+          if (/^WI-/i.test(e.name) && wi.blocks.length < 5000) { // WIESPL standard: the block itself, with where it is, which way it turns and its data
+            const M = mul(m, insertMatrix(e, { x: 0, y: 0 })), [x, y] = ap(m, e.insertionPoint?.x || 0, e.insertionPoint?.y || 0);
+            const attrs = {};
+            for (const a of e.attribs || []) { const k = String(a.tag || '').trim().toUpperCase(), t = typeof a.text === 'string' ? a.text : a.text?.text; if (k) attrs[k] = cleanText(t).slice(0, 80); }
+            if (!far(x) && !far(y)) wi.blocks.push({ name: e.name.toUpperCase(), layer, x: x * scale, y: y * scale, rot: Math.atan2(M[1], M[0]), sx: Math.hypot(M[0], M[1]), sy: Math.hypot(M[2], M[3]), attrs });
+          }
+          if (!b) break;
           path.add(e.name);
           walk(b.entities, mul(m, insertMatrix(e, b.basePoint)), layer, depth + 1);
           path.delete(e.name);
@@ -273,12 +285,20 @@ export function extractPlan(db, { maxSegments = 600000 } = {}) {
     layers: Object.fromEntries(Object.entries(layers).map(([k, v]) => [k, { color: layerColors[k] ?? 7, segs: round(v) }])),
     texts: texts.map(t => ({ ...t, x: Math.round(t.x * 1000) / 1000, y: Math.round(t.y * 1000) / 1000 })),
     areas: areas.slice(0, 12),
+    ...(wi.rooms.length || wi.blocks.length ? { wi: {
+      rooms: wi.rooms.map(r => ({ ...r, pts: r.pts.map(round) })),
+      blocks: wi.blocks.map(b => ({ ...b, x: Math.round(b.x * 1000) / 1000, y: Math.round(b.y * 1000) / 1000, rot: Math.round(b.rot * 1e4) / 1e4, sx: Math.round(b.sx * 1e4) / 1e4, sy: Math.round(b.sy * 1e4) / 1e4 })),
+    } } : {}),
   };
 }
+const WI_ROOM = /^WI-(OT-)?ROOM$/i;
 
 // First guess of what each layer is (the user can change it in the viewer)
 export function guessRole(name) {
   const n = String(name).toUpperCase();
+  // the WIESPL drawing standard's layers: exact names, no guessing (a room's outline is its inside face, not a wall)
+  const WI = { 'WI-OT-ROOM': 'hide', 'WI-ROOM': 'hide', 'WI-ROOM-NAME': 'hide', 'WI-WALL': 'wall', 'WI-GLASS': 'glass', 'WI-DOOR': 'door', 'WI-EQUIP': 'furniture', 'WI-CEIL': 'hide', 'WI-NOTE': 'hide' }[n];
+  if (WI) return WI;
   if (/DIM|DEFPOINT|HATCH|VIEWPORT|TITLE|BORDER|GRID|ANNO-SYMB|TICK|^0$/.test(n)) return 'hide';
   if (/TEXT|ANNO|TAG|NOTE|LABEL/.test(n)) return 'hide';
   if (/GLASS|GLAZ|WFRM|WINDOW|WIN\b|CURTAIN WALL/.test(n)) return 'glass';

@@ -90,6 +90,17 @@ export function readDxf(text) {
     }
     const e = readEntity(type);
     if (e) list.push(e);
+    // a block insert with attributes: ATTRIB … SEQEND follow it. Kept with the insert (WIESPL standard blocks carry
+    // their data in them: TYPE, SIZE, MAIN …); the visible ones are still shown as texts, as before
+    if (e?.type === 'INSERT') {
+      e.attribs = [];
+      while (i < lines.length && parseInt(lines[i], 10) === 0) {
+        const t = lines[i + 1]?.trim();
+        if (t === 'ATTRIB') { next(); const a = readEntity('ATTRIB'); e.attribs.push({ tag: a.tag, text: a.text }); if (!(a.flags & 1)) list.push(a); }
+        else if (t === 'SEQEND') { next(); readEntity('SEQEND'); break; }
+        else break;
+      }
+    }
   }
 
   return {
@@ -117,7 +128,8 @@ function toEntity(type, g) {
     case 'VERTEX': return { x: n(10), y: n(20), bulge: n(42), flags: parseInt(get(70, '0'), 10) };
     case 'ARC': return { ...base, center: { x: n(10), y: n(20) }, radius: n(40), startAngle: n(50) * RAD, endAngle: n(51) * RAD };
     case 'CIRCLE': return { ...base, center: { x: n(10), y: n(20) }, radius: n(40) };
-    case 'TEXT': case 'ATTRIB': return { ...base, type: 'TEXT', insertionPoint: { x: n(10), y: n(20) }, textHeight: n(40, 1), text: get(1, '') };
+    case 'TEXT': return { ...base, insertionPoint: { x: n(10), y: n(20) }, textHeight: n(40, 1), text: get(1, '') };
+    case 'ATTRIB': return { ...base, type: 'TEXT', insertionPoint: { x: n(10), y: n(20) }, textHeight: n(40, 1), text: get(1, ''), tag: (get(2, '') || '').trim(), flags: parseInt(get(70, '0'), 10) || 0 };
     case 'MTEXT': {
       const parts = g.filter(x => x[0] === 3).map(x => x[1]); // long texts come in 250-character pieces
       return { ...base, insertionPoint: { x: n(10), y: n(20) }, textHeight: n(40, 1), rectWidth: n(41), text: parts.join('') + get(1, '') };
