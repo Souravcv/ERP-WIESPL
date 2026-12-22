@@ -22,6 +22,30 @@ const INTENTS = [
 ];
 export const workIntent = text => (INTENTS.find(([, re]) => re.test(text)) || [])[0] || null;
 
+// "Where is clock out?", "how do I apply for leave?": the way to the screen, at once (owner, 22 Dec 2026: the model
+// answered "Where is clock out" from the attendance records and said nothing useful). Only for "where / how" questions.
+const ASK_WAY = /\b(where|how)\b|\bkaha|\bkahan|कहाँ|कहां|कुठे|कसे|कैसे/i;
+const HOWTO = [
+  [/clock[ -]?out|check[ -]?out|punch[ -]?out|logout from (work|attendance)/i, '#/attend', '🕘 My attendance', 'Open **🕘 My attendance** in the menu. While you are working, the red **📍 Clock out** button is the first button on the screen. If it says "🔒 Clock out opens at …", your hours are not complete yet: ask for a short leave or half day first.'],
+  [/clock[ -]?in|check[ -]?in|punch[ -]?in|attendance|mark (my )?present/i, '#/attend', '🕘 My attendance', 'Open **🕘 My attendance**, switch on the phone location, choose where you are and press the blue **📍 Clock in** button.'],
+  [/leave|half[ -]?day|short leave|holiday|comp[ -]?off/i, '#/attend', '🕘 My attendance', 'Open **🕘 My attendance** and scroll to **🌴 Leave**: choose full day, half day or short leave, the dates and the reason, then **Apply for leave**.'],
+  [/expense|bill|voucher|advance|reimburse|conveyance|petrol|fuel/i, '#/site-expense', '💵 My expenses & advance', 'Open **💵 My expenses & advance**: enter the amount, what it was for, take a photo of the bill and press **Send to Accounts for approval**. Your advance and balance are on the same screen.'],
+  [/(daily|today'?s?|my) (work|report)|work (done|report|entry)|site report|dpr/i, '#/my-work', '🗓️ My work', 'Open **🗓️ My work** (or **Enter today’s work** on My attendance): choose the project, write what you did, add photos and press **Save**.'],
+  [/password|pin\b/i, '', '', 'Press **your name (top right) → 🔑 Password**. Enter the current password once and the new one twice.'],
+  [/approv/i, '#/list/approvals', '✅ Approvals', 'Open **✅ Approvals**: “Waiting for me” has everything for your decision. Press **✓ Decide** on a line.'],
+  [/task|to-?do|pending work/i, '#/tasks', '✅ My tasks', 'Open **✅ My tasks**: everything waiting for you, late first. Press a line to open it.'],
+  [/complaint|service (call|ticket)|breakdown/i, '#/service', '🛠️ Service', 'Open **Service → Service Dashboard** and press **+ Complaint**. The **Complaint register** lists all of them.'],
+  [/purchase (request|requisition)|requisition|indent|need material|ask for material/i, '#/list/requisitions', '📝 Requisitions', 'Open **Purchase → Requisitions** and press **+ New Requisition**: choose the project, add the items and quantities, and save. It goes for approval.'],
+  [/stock|grn|issue slip|inward|outward/i, '#/stock-entry', '🔁 Stock Entry', 'Open **Store → Stock Entry**: choose the tab (Inward / GRN, Outward, Transfer, Return), add the items and press **💾 Save draft**.'],
+  [/policy|policies|rules|hr manual/i, '#/policies', '📜 Company Policies', 'Open **📜 Company Policies** under **Me & help** in the menu.'],
+];
+export function wayAnswer(text) {
+  if (!ASK_WAY.test(text)) return null;
+  const hit = HOWTO.find(([re]) => re.test(text)); if (!hit) return null;
+  const [, link, label, how] = hit;
+  return link ? `${how}\n\n👉 [Open ${label}](${link})` : how;
+}
+
 export async function workAnswer(user, text, screen, sources) {
   const kind = workIntent(text); if (!kind) return null;
   const first = String(user.name || '').split(' ')[0];

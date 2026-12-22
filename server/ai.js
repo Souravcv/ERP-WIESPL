@@ -21,7 +21,7 @@ import { ENTITIES, canView, WORKER_ROLES, STOCK_SQL, hasFunction, isStoreStockFi
 import { listRows, getRow, HttpError, options } from './crud.js';
 import { PART_UI, DOOR_TYPES, FLOOR_TYPES } from '../public/js/parts.js';
 import { VIDEOS } from '../public/js/explainers.js';
-import { workAnswer } from './aiwork.js';
+import { workAnswer, wayAnswer } from './aiwork.js';
 import { NABH_SOURCE, otNorms } from '../public/js/nabh.js';
 
 export const DOCS_DIR = path.join(DATA_DIR, 'ai-docs');
@@ -1068,7 +1068,7 @@ export async function chat(req, res) {
   const extra = {}; // extra.table: records the CRM shows under the answer
   if (!file) try {
     // the day's work (My tasks, approvals, POs to chase, material, late steps): written by the CRM at once
-    quick = await workAnswer(user, text, screen, sources);
+    quick = wayAnswer(text) || await workAnswer(user, text, screen, sources);
     // a summary of one record, or a message drafted from it: the record and its linked records go with the question
     if (!quick) { focus = await focusContext(user, text, screen, sources); if (focus?.direct) quick = focus.direct; }
   } catch (e) { console.error('AI: quick answer failed', e.message); quick = null; focus = null; }

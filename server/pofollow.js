@@ -46,7 +46,9 @@ export function followItems() {
     if (!promised && p.date <= addDays(t, -2)) why.push('no delivery date from the vendor');
     if (f && BAD.includes(f.vendor_status) && !why.length) why.push(`vendor said: ${f.vendor_status.toLowerCase()}`);
     if (!why.length) continue;
-    out.push({ id: p.id, po_no: p.po_no, vendor: p.vendor, prepared_by: p.prepared_by, promised, lines: pending.length, why, last: f || null,
+    // old: over 45 days, no date, never chased: mostly orders from before the CRM whose receipts were not entered
+    const old = !f && !promised && p.date < addDays(t, -45) && why.length === 1;
+    out.push({ id: p.id, po_no: p.po_no, vendor: p.vendor, prepared_by: p.prepared_by, promised, lines: pending.length, why, last: f || null, old,
       late: !!promised && promised < t, sort: promised && promised < t ? days(promised, t) + 1000 : 0 });
   }
   return out.sort((a, b) => b.sort - a.sort);
@@ -58,15 +60,19 @@ export function followItems() {
 export function myFollowItems(user, { all = false } = {}) {
   const buyer = hasFunction(user.role, 'po_check') && user.role !== 'admin';
   if (!buyer && !all && !canWrite('purchase_orders', user.role)) return [];
-  return followItems().filter(x => all || buyer || x.prepared_by === user.name).map(x => ({ title: `${x.late ? '🔴 ' : ''}PO ${x.po_no} · ${x.vendor || ''}`, sub: [x.why.join(', '), x.last ? `last: ${fmt(x.last.date)} ${String(x.last.note || '').slice(0, 60)}` : 'no follow-up yet'].join(' · '),
-    link: `#/view/purchase_orders/${x.id}`, late: x.late }));
+  // the old ones are one line (owner, 22 Dec 2026: 347 old POs made the Purchase Head's list 450 long)
+  const mine = followItems().filter(x => all || buyer || x.prepared_by === user.name), old = mine.filter(x => x.old);
+  const oldLine = old.length ? [{ title: `${old.length} older PO${old.length === 1 ? '' : 's'} (over 45 days) with no delivery date and nothing received`,
+    sub: 'Receive what came (GRN), close what will not come, or log a follow-up: open the PO tracker', link: '#/po-tracker' }] : [];
+  return mine.filter(x => !x.old).map(x => ({ title: `${x.late ? '🔴 ' : ''}PO ${x.po_no} · ${x.vendor || ''}`, sub: [x.why.join(', '), x.last ? `last: ${fmt(x.last.date)} ${String(x.last.note || '').slice(0, 60)}` : 'no follow-up yet'].join(' · '),
+    link: `#/view/purchase_orders/${x.id}`, late: x.late })).concat(oldLine);
 }
 
 // once a day (after 9): one pop-up to purchase with the POs to chase
 export function dailyPoFollowups() {
   const t = today();
   if (getSettings().po_follow_alerts === t) return 0;
-  const items = followItems();
+  const items = followItems().filter(x => !x.old);
   let sent = 0;
   if (items.length) {
     const late = items.filter(x => x.late).length;

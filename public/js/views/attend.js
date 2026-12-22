@@ -265,6 +265,11 @@ export async function attendView(root) {
         } catch (e) { tell('clock in', e); }
       }) }, needPhoto ? '📸 Clock in (selfie + location)' : '📍 Clock in')) : null,
     working ? h('div.grid', { style: { gap: '10px' } },
+      // Clock out first and in red (owner, 22 Dec 2026: “Where is clock out” — it was a pale button at the bottom)
+      me.out_wait_ms > 0 ? h('button.btn', { disabled: true, style: { fontSize: '17px', padding: '13px' } }, '🔒 Clock out opens at', ` ${me.out_from}`) : h('button.btn.danger.solid', { style: { fontSize: '18px', padding: '14px' }, onclick: busy(async () => {
+        if (!confirm('Clock out now?')) return;
+        try { const r = await send('/hr/clock-out'); toast(`Clocked out: ${r.attendance.hours} h, ${r.attendance.status}`); stop(); await app?.('stop').catch(() => {}); reload(); } catch (e) { tell('clock out', e); if (e.status === 409) reload(); }
+      }) }, needPhoto ? '📸 Clock out (selfie + location)' : '📍 Clock out'),
       needPhoto ? h('button.btn.good', { style: { fontSize: '17px', padding: '13px' }, onclick: busy(async () => {
         try { const r = await send('/hr/check', {}, true); toast('Presence check saved'); reload(); } catch (e) { fail(e); }
       }) }, '📸 Presence check (photo)') : null,
@@ -283,11 +288,7 @@ export async function attendView(root) {
       app ? null : h('label', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, h('input', { type: 'checkbox', style: { width: 'auto' }, onchange: async e => {
         if (e.target.checked) { try { wakeLock = await navigator.wakeLock.request('screen'); toast('Screen stays on: location is checked every ' + R.pingMinutes + ' min'); } catch { toast('This phone cannot keep the screen on', true); e.target.checked = false; } }
         else { try { await wakeLock?.release(); } catch { /* none */ } wakeLock = null; }
-      } }), 'Keep screen on at site (location checks keep running)'),
-      me.out_wait_ms > 0 ? h('button.btn', { disabled: true, style: { fontSize: '17px', padding: '13px' } }, '🔒 Clock out opens at', ` ${me.out_from}`) : h('button.btn.danger', { style: { fontSize: '17px', padding: '13px' }, onclick: busy(async () => {
-        if (!confirm('Clock out now?')) return;
-        try { const r = await send('/hr/clock-out'); toast(`Clocked out: ${r.attendance.hours} h, ${r.attendance.status}`); stop(); await app?.('stop').catch(() => {}); reload(); } catch (e) { tell('clock out', e); if (e.status === 409) reload(); }
-      }) }, needPhoto ? '📸 Clock out (selfie + location)' : '📍 Clock out')) : null,
+      } }), 'Keep screen on at site (location checks keep running)')) : null,
     h('p.muted', { style: { fontSize: '12px', marginTop: '10px' } }, app
       ? `Your location is taken when you clock in / out, press a check, and from clock-in to clock-out every ${R.pingMinutes} min and when you leave the site, also with the phone locked (a notification shows while it is shared). ${needPhoto ? `Field staff: a photo presence check about every ${R.checkEvery} h.` : ''}`
       : `Your location is taken when you clock in and clock out, when you press a check, and every ${R.pingMinutes} min while you are clocked in and the CRM is open on the phone (any screen). With the phone locked or the browser closed nothing is sent: open the CRM now and then. ${needPhoto ? `Field staff: a photo presence check about every ${R.checkEvery} h. ` : ''}Add this page to the home screen to open it like an app.`));

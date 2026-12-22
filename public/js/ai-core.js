@@ -7,7 +7,8 @@ import { ENTITIES, canView } from './schema.js';
 // ---- a little Markdown: **bold**, `code`, lists, tables, headings (everything escaped first)
 export function md(text) {
   const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
-  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\[([^\]]+)\]\((#\/[\w\-/?=&.]*)\)/g, '<a href="$2">$1</a>'); // links to CRM screens only
   const lines = String(text || '').split('\n'), out = []; let i = 0;
   while (i < lines.length) {
     const l = lines[i];

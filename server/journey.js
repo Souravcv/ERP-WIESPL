@@ -532,10 +532,15 @@ export function dailyJourney() {
 export function myJourneyItems(user) {
   if (!canSee(user.role)) return [];
   const me = String(user.name).toLowerCase();
-  return openWork().steps.filter(x => !x.task && !x.waiting && x.who.some(n => String(n).toLowerCase() === me) && (x.late || x.soon || x.next))
-    .sort((a, b) => b.days_late - a.days_late || String(a.due || '9').localeCompare(String(b.due || '9')))
-    .map(x => ({ title: `${x.late ? '🔴 ' : ''}${x.order}: ${x.no}. ${x.title}`, sub: x.due ? `${x.late ? `late ${x.days_late} day${x.days_late === 1 ? '' : 's'}, ` : ''}due ${x.due.split('-').reverse().join('-')}` : 'next step of the order',
-      link: `#/journey/${x.journey_id}`, due: x.due, late: x.late }));
+  const steps = openWork().steps.filter(x => !x.task && !x.waiting && x.who.some(n => String(n).toLowerCase() === me) && (x.late || x.soon || x.next))
+    .sort((a, b) => b.days_late - a.days_late || String(a.due || '9').localeCompare(String(b.due || '9')));
+  // one line per order: its most urgent step, and how many more wait in it (owner, 22 Dec 2026: 37 lines, 20 of one
+  // order, hid everything else in My tasks)
+  const byOrder = new Map();
+  for (const x of steps) { const g = byOrder.get(x.journey_id); if (g) { g.more++; if (x.late) g.moreLate++; } else byOrder.set(x.journey_id, { x, more: 0, moreLate: 0 }); }
+  return [...byOrder.values()].map(({ x, more, moreLate }) => ({ ...item(x), ...(more ? { sub: `${item(x).sub} · +${more} more step${more === 1 ? '' : 's'}${moreLate ? ` (${moreLate} late)` : ''}` } : {}) }));
+  function item(x) { return ({ title: `${x.late ? '🔴 ' : ''}${x.order}: ${x.no}. ${x.title}`, sub: x.due ? `${x.late ? `late ${x.days_late} day${x.days_late === 1 ? '' : 's'}, ` : ''}due ${x.due.split('-').reverse().join('-')}` : 'next step of the order',
+      link: `#/journey/${x.journey_id}`, due: x.due, late: x.late }); }
 }
 
 export function dashboard(user) {
