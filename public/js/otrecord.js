@@ -165,6 +165,11 @@ export function cleanRecord(r) {
     checked: r.checked === true, checked_by: text(r.checked_by, 60), checked_at: text(r.checked_at, 20),
   };
   const st = cleanStructure(r.structure); if (st) out.structure = st;
+  // carried over from an earlier revision of the drawing: what changed since it was checked (cleared once checked again)
+  if (r.revision && typeof r.revision === 'object') {
+    const changes = (Array.isArray(r.revision.changes) ? r.revision.changes : []).slice(0, 20).map(x => text(x, 160)).filter(Boolean);
+    const from = Number(r.revision.from); if (Number.isInteger(from) && from > 0) out.revision = { from, file: text(r.revision.file, 120), changes };
+  }
   if (r.drawn && typeof r.drawn === 'object') { const w = num(r.drawn.w, 0.5, 60), d = num(r.drawn.d, 0.5, 60); if (w && d) out.drawn = { w, d }; }
   if (!out.length || !out.width) return null;
   return out;
@@ -176,6 +181,73 @@ export function drawingChanged(rec, w, d) {
   const same = (a, b) => Math.abs(a - b) < 0.1;
   if ((same(rec.drawn.w, w) && same(rec.drawn.d, d)) || (same(rec.drawn.w, d) && same(rec.drawn.d, w))) return '';
   return `The drawing now gives ${r2(w)} × ${r2(d)} m (it gave ${rec.drawn.w} × ${rec.drawn.d} m when these details were filled in).`;
+}
+
+// ---------------------------------------------------------------- a new revision of the drawing (step G)
+// An OT's name as a matching key across revisions: "OPERATION THEATER 10 7750 x 7800 MM", "OT-10" and "O.T. 10" are one
+export function otMatchKey(name) {
+  return String(name || '').toUpperCase()
+    .replace(/\s*\d{3,5}\s*-?\s*[X×*]\s*\d{3,5}\s*(MM)?\.?\s*$/, '') // the size on the label
+    .replace(/OPERATION\s+THEAT(?:ER|RE)S?|MODULAR\s+OT|\bO\.\s*T\.?/g, 'OT')
+    .replace(/[^A-Z0-9]+/g, ' ').replace(/\b0+(\d)/g, '$1').trim().replace(/\s+/g, '');
+}
+// pairs of [earlier, now] by name; a name used more than once is paired in the order given (left to right, top down)
+export function matchOts(before, now) {
+  const by = list => { const m = new Map(); for (const x of list) { const k = otMatchKey(x.name); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
+  const A = by(before), B = by(now), pairs = [], gone = [], added = [];
+  for (const [k, xs] of A) { const ys = B.get(k) || []; xs.forEach((x, i) => (ys[i] ? pairs.push([x, ys[i]]) : gone.push(x))); }
+  for (const [k, ys] of B) { const xs = A.get(k) || []; ys.slice(xs.length).forEach(y => added.push(y)); }
+  return { pairs, gone, added };
+}
+const ITEM_NAME = Object.fromEntries(ITEMS), WALL_WORD = { 1: 'door wall', 2: 'left wall', 3: 'wall facing the door', 4: 'right wall' };
+const DOOR_NAME = Object.fromEntries(DOORS), sizeTxt = (w, d) => `${r2(w).toFixed(2)} × ${r2(d).toFixed(2)} m`;
+// What the new drawing says that differs from the checked details, as short lines for people.
+// old: the checked record; now: { w, d } the OT's size in the new drawing, rec: the new drawing's own record (a WIESPL
+// standard drawing, else null), structure: its columns / beams / slab
+export function revisionChanges(old, now) {
+  const out = [], was = old.drawn || { w: old.length, d: old.width };
+  const same = (a, b) => Math.abs(a - b) < 0.1;
+  if (now.w > 0 && now.d > 0 && !((same(was.w, now.w) && same(was.d, now.d)) || (same(was.w, now.d) && same(was.d, now.w))))
+    out.push(`Size ${sizeTxt(was.w, was.d)} → ${sizeTxt(now.w, now.d)}`);
+  const st = now.structure, os = old.structure;
+  if (st && (!os || os.from !== 'form')) { // what was typed in 📋 stands; what came from the drawing is compared
+    const a = os || { columns: [], beams: [], slab: 0 };
+    if ((a.columns?.length || 0) !== st.columns.length) out.push(`Columns inside ${a.columns?.length || 0} → ${st.columns.length}`);
+    if ((a.beams?.length || 0) !== st.beams.length) out.push(`Beams inside ${a.beams?.length || 0} → ${st.beams.length}`);
+    if ((a.slab || 0) !== (st.slab || 0) && st.slab) out.push(`Slab height ${a.slab ? a.slab + ' m' : 'not given'} → ${st.slab} m`);
+  }
+  const r = now.rec;
+  if (!r) return out; // a drawing not to the standard says nothing more about doors and items
+  if (r.side !== old.side) out.push(`Main door moved: ${old.side} → ${r.side} of the plan`);
+  else if (r.door.at !== old.door.at) out.push(`Main door moved along its wall: ${old.door.at} → ${r.door.at}`);
+  if (r.door.type !== old.door.type) out.push(`Main door ${DOOR_NAME[old.door.type] || old.door.type} → ${DOOR_NAME[r.door.type] || r.door.type}`);
+  if (r.doors.length !== old.doors.length) out.push(`Other doors ${old.doors.length} → ${r.doors.length}`);
+  if ((r.north || 0) !== (old.north || 0) && r.north) out.push(`North ${old.north ? 'on the ' + WALL_WORD[old.north] : 'not set'} → on the ${WALL_WORD[r.north]}`);
+  // items: the same kind on the same wall is the same item; one that changed wall is "moved"
+  const left = [...old.items], fresh = [];
+  for (const x of r.items) { const i = left.findIndex(y => y.k === x.k && y.wall === x.wall); if (i >= 0) left.splice(i, 1); else fresh.push(x); }
+  for (const x of fresh) {
+    const i = left.findIndex(y => y.k === x.k);
+    if (i >= 0) { out.push(`${ITEM_NAME[x.k]} moved: ${WALL_WORD[left[i].wall]} → ${WALL_WORD[x.wall]}`); left.splice(i, 1); }
+    else out.push(`Added: ${ITEM_NAME[x.k]} on the ${WALL_WORD[x.wall]}`);
+  }
+  for (const y of left) out.push(`Removed: ${ITEM_NAME[y.k]} (was on the ${WALL_WORD[y.wall]})`);
+  const c0 = old.ceiling || {}, c1 = r.ceiling || {};
+  for (const [k, label] of [['laf', 'Laminar plenum'], ['light', 'OT light'], ['pendant_surgeon', "Surgeon's pendant"], ['pendant_anaes', 'Anaesthesia pendant']])
+    if ((c0[k] || '') !== (c1[k] || '') && c1[k]) out.push(`${label} ${c0[k] || 'not set'} → ${c1[k]}`);
+  return out;
+}
+// The checked details carried to the new revision: the new drawing's size; unchanged ones stay checked, changed ones
+// wait for a person to check them again (with the list of changes)
+export function carryRecord(old, now, changes, fromFile) {
+  const r = { ...old, items: old.items.map(x => ({ ...x })), doors: old.doors.map(x => ({ ...x })), door: { ...old.door }, ceiling: { ...old.ceiling } };
+  if (now.w > 0 && now.d > 0) r.drawn = { w: r2(now.w), d: r2(now.d) };
+  if (changes.some(x => x.startsWith('Size '))) { const flip = Math.abs(old.length - old.width) > 0.1 && (old.length > old.width) !== (now.w > now.d); [r.length, r.width] = flip ? [r2(now.d), r2(now.w)] : [r2(now.w), r2(now.d)]; }
+  if (r.structure && r.structure.from !== 'form') delete r.structure; // read again from this drawing
+  if (now.rec) Object.assign(r, { side: now.rec.side, door: { ...now.rec.door }, doors: now.rec.doors.map(x => ({ ...x })), items: now.rec.items.map(x => ({ ...x })), north: now.rec.north || r.north, ceiling: { ...now.rec.ceiling } });
+  if (changes.length) Object.assign(r, { checked: false, revision: { from: fromFile.id, file: fromFile.filename, changes } });
+  else delete r.revision;
+  return r;
 }
 
 // The checked record → the client film's parts and walls (plan3d.js filmPartsOf): the film shows what the record has.

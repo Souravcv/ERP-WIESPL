@@ -39,6 +39,7 @@ export function otDetailsDialog(rec0, drawn, on = {}) {
       if (!clean) { msg.replaceChildren(h('p.error', 'Give the length and width (1–30 m) first.')); return; }
       if (clean.checked && !rec0.checked) { clean.checked_by = state.user?.name || ''; clean.checked_at = today(); }
       if (!clean.checked) { clean.checked_by = ''; clean.checked_at = ''; }
+      else delete clean.revision; // checked again on this revision
       (how === 'all' ? on.all : on.save)?.(clean);
       close(clean);
     }
@@ -81,6 +82,8 @@ export function otDetailsDialog(rec0, drawn, on = {}) {
       body.replaceChildren(
         h('p.muted', `Walls are numbered as seen standing at the main door, looking in: 1 = the door wall, 2 = left, 3 = facing the door, 4 = right. Filled in from ${SOURCE[r.source] || 'the drawing'}; correct what is wrong and tick Checked. Once checked, the 3D and the client film follow these details.`),
         changed ? h('p.p3-warnline', `⚠ ${changed} Check the size.`) : null,
+        r.revision?.changes?.length ? h('div.p3-revnote', h('b', `⚠ Changed in this revision of the drawing (since ${r.revision.file || 'the earlier drawing'}):`),
+          h('ul', r.revision.changes.map(t => h('li', t))), h('small.muted', 'Correct what is needed and tick Checked: this list then goes away.')) : null,
         h('div.p3-ffgrid',
           field('Length (m)', num(r.length, v => { r.length = v; }, 1, 30), 'left to right on the plan'), field('Width (m)', num(r.width, v => { r.width = v; }, 1, 30), 'top to bottom on the plan'),
           field('Height, finished ceiling (m)', num(r.height, v => { r.height = v; }, 2, 6)),

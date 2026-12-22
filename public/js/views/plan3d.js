@@ -13,7 +13,7 @@ import { createFilm } from './plan3d-film.js';
 import { planViews, notPlan } from '../plan-views.js';
 import { isDuctLayer, layerKind, looksLikeDuct } from '../duct-boq.js';
 import { ductGeometry, DUCT_COLOURS } from './plan3d-ducts.js';
-import { guessRecord, filmFromRecord, briefFields, drawingChanged } from '../otrecord.js';
+import { guessRecord, filmFromRecord, briefFields, drawingChanged, matchOts, revisionChanges, carryRecord } from '../otrecord.js';
 import { recordsFromDrawing, inside } from '../otdrawing.js';
 import { columnsFrom, beamsFrom, structureFor } from '../otstructure.js';
 import { otDetailsDialog } from './plan3d-otform.js';
@@ -585,6 +585,9 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
   const finishesChanged = () => { saveSoon(); drawOtMarks(); drawFitted(); drawSide(); };
   function drawHighlight() { clearGroup(hlLayer); if (selected) hlLayer.add(highlightMeshes(T, selected, wallH)); }
   const canSave = () => !!meta?.canWrite;
+  // step G: the earlier drawings of this enquiry / project with checked OT details (newest first), to compare with
+  let revs = null;
+  api(`/files/${fileId}/revisions`).then(r => { revs = r.revisions || []; if (revs.length) drawSide(); }).catch(() => { revs = []; });
   const canSend = () => meta?.entity === 'enquiries' && canSave();
   function saveSoon() {
     if (!canSave()) return;
@@ -674,6 +677,38 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
         h('button.btn.small', { type: 'button', title: 'Make the floor film as a 4K MP4 and a 1080p copy. It takes a while: keep this tab open.', onclick: () => play(true, '4k') }, '🎞 Save 4K')),
       h('small.muted', `Goes into ${chosen().map(o => o.name).join(', then ')} (tick up to 3, in the order to visit).`));
   }
+  // 📐 a new revision of the drawing (step G): each OT compared by name with its checked details in the latest earlier
+  // drawing; the details carried over in one go (unchanged ones stay checked, changed ones wait for a fresh check)
+  function revisionBox() {
+    const rv = revs?.[0];
+    if (!rv || !ots.length) return null;
+    const { pairs, gone, added } = matchOts(rv.ots.map(x => ({ ...x, name: x.rec.name })), [...ots].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })));
+    const rows = pairs.map(([old, o]) => { const now = { ...drawnSize(o), rec: o.dwg || null, structure: drawnStructure(o) }; return { old, o, now, changes: revisionChanges(old.rec, now) }; });
+    const pending = rows.filter(x => !finishes[x.o.key]?.rec), toCheck = ots.filter(o => !checked(o) && recOf(o)?.revision?.from === rv.id);
+    const date = String(rv.at || '').slice(0, 10), same = rows.filter(x => !x.changes.length), diff = rows.filter(x => x.changes.length);
+    const carry = () => {
+      for (const x of pending) {
+        const { adj, ...finish } = x.old.finish || {}; // the finishes and film go along; the label's nudge belonged to the old drawing
+        finishes[x.o.key] = { ...finish, ...finishes[x.o.key], rec: carryRecord(x.old.rec, x.now, x.changes, rv) };
+        placeOt(x.o);
+      }
+      finishesChanged(); drawHighlight();
+      const n = pending.filter(x => x.changes.length).length;
+      toast(`${pending.length} OT(s) carried over from ${rv.filename}: ${pending.length - n} unchanged and still checked${n ? `, ${n} to check again in 📋` : ''}`);
+    };
+    if (!pending.length) // all carried: a short line while some still wait for their check
+      return toCheck.length ? h('div.p3-box.p3-revbox', h('b', '📐 New revision of the drawing'), h('p.muted', `Carried over from ${rv.filename}. To check again in 📋: ${toCheck.map(o => o.name).join(', ')}.`)) : null;
+    return h('div.p3-box.p3-revbox',
+      h('b', '📐 New revision of the drawing'),
+      h('p.muted', `Compared with ${rv.filename}${date ? ` (${date})` : ''}, where ${rv.ots.length} OT(s) were checked.`),
+      diff.length ? h('div', diff.map(x => h('div.p3-revot', h('b', x.o.name), h('ul', x.changes.map(t => h('li', t)))))) : null,
+      same.length ? h('p', `✓ No change: ${same.map(x => x.o.name).join(', ')}`) : null,
+      added.length ? h('p', `New in this drawing: ${added.map(o => o.name).join(', ')} (fill their details in 📋)`) : null,
+      gone.length ? h('p', `Not in this drawing: ${gone.map(x => x.name).join(', ')}`) : null,
+      !ots.some(o => o.dwg) ? null : h('small.muted', 'This drawing is to the WIESPL standard: doors, items and ceiling were compared too.'),
+      canSave() ? h('button.btn.small.primary', { type: 'button', title: 'Copy the checked details (and finishes) of the earlier drawing to these OTs. Unchanged ones stay checked; changed ones take this drawing\'s size and wait for a fresh check.', onclick: carry },
+        `Carry over the checked details (${pending.length} OT${pending.length === 1 ? '' : 's'})`) : null);
+  }
   // the top of the side panel: every OT of the drawing with its 3D button, and what was chosen for it
   function finishBox() {
     const sorted = [...ots].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -687,6 +722,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
           h('button.btn.small.primary.p3-go', { type: 'button', title: 'Choose its walls, floor and door', onclick: () => selectOt(o) }, '🧊 3D')),
         on && done ? h('ul.p3-finlist', finishText(finishes[o.key]).map(t => h('li', t))) : null,
         on && checked(o) && drawingChanged(recOf(o), drawnSize(o).w, drawnSize(o).d) ? h('p.p3-warnline', '⚠ The drawing changed since these details were checked: open 📋') : null,
+        !checked(o) && recOf(o)?.revision?.changes?.length ? h('p.p3-warnline', `⚠ Changed in this revision: ${recOf(o).revision.changes.slice(0, on ? 20 : 2).join('; ')}${!on && recOf(o).revision.changes.length > 2 ? ' …' : ''}. Open 📋 and check.`) : null,
         on && done && canSave() ? h('button.btn.small', { type: 'button', style: { marginTop: '6px' }, onclick: () => { delete finishes[o.key]; finishesChanged(); } }, 'Remove finishes') : null);
     };
     return h('div.p3-box.p3-pickbox',
@@ -736,6 +772,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       return h('tr', h('td.p3-lname', { title: lname }, lname), h('td.num', Math.round(L.segs.length / 4)), h('td', sel));
     });
     side.replaceChildren(
+      revisionBox(),
       finishBox(),
       h('div.p3-box', h('b', 'View'),
         touring || tour.on

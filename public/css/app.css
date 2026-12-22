@@ -386,6 +386,11 @@ dl.detail-grid dd { margin: 0; font-size: 13px; white-space: pre-line; overflow-
 .p3-ffgrid > .p3-check { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; }
 .p3-walllist { margin: 0; padding-left: 18px; font-size: 13px; }
 .p3-warnline { color: #a35a00; background: #fff4e0; border-radius: 6px; padding: 5px 8px; font-size: 13px; }
+.p3-revbox { border-left: 4px solid #e39a2d; }
+.p3-revbox p { margin: 6px 0; font-size: 13px; }
+.p3-revot { margin: 6px 0; font-size: 13px; }
+.p3-revot ul, .p3-revnote ul { margin: 2px 0 0; padding-left: 18px; }
+.p3-revnote { color: #7a4300; background: #fff4e0; border-radius: 6px; padding: 6px 10px; font-size: 13px; margin: 6px 0; }
 .p3-checked { display: block; margin-top: 14px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
 .p3-otline { display: flex; align-items: center; gap: 6px; }
 .p3-otname { flex: 1; min-width: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; padding: 0; }

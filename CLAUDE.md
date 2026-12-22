@@ -56,6 +56,9 @@ memory do not move between computers).
 - Floor film (step F): with 2+ OTs the CAD 3D side panel has "Floor film" (tick up to 3 OTs, in the order to visit; play / save 1080p / 4K). `plan3d-film.js` plays it in chapters:
   the whole floor (every OT rises and is named, `film_floor_all`), a flight over the OTs (`film_floor_pass`, at most 9 stops), then into each ticked OT; later OTs open on `film_next` and skip scrub /
   entrance / Digital OR. Times are fixed for the whole film first; each OT is fitted again when its chapter starts (the picture fades through white). An OT with no door onto a passage is left out (toast).
+- New drawing revision (step G): `GET /files/:id/revisions` lists the earlier DWG / DXF of the same record with checked OT details. The CAD 3D shows "📐 New revision of the drawing"
+  (`revisionBox` in plan3d.js): each OT matched by name (`otMatchKey`: "OPERATION THEATER 10 …MM" = "OT-10"), changes from `revisionChanges` (size; columns / beams / slab unless typed in 📋;
+  doors, North, items, ceiling for a standard drawing), new and gone OTs. "Carry over" (`carryRecord`): unchanged stay checked, changed ones come unchecked with `rec.revision.changes`, cleared when checked again.
 - Company stamp and signatures: `server/signatures.js`, `js/signs.js`; printed only where an approval exists (`js/views/print.js`).
 
 ## Decisions already made (do not undo without asking)

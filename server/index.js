@@ -1468,6 +1468,21 @@ api.get('/files/:id/finishes', wrap(req => {
   if (!canView(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
   try { return { finishes: JSON.parse(fs.readFileSync(finishFile(a.id), 'utf8')) }; } catch { return { finishes: {} }; }
 }));
+// step G: earlier drawings of the same enquiry / project with checked OT details, newest first (up to 5), so a new
+// revision can be compared with them and the details carried over
+api.get('/files/:id/revisions', wrap(req => {
+  const a = cadFile(req.params.id);
+  if (!canView(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You do not have access to this file');
+  const out = [];
+  for (const r of db.prepare('SELECT id, filename, at FROM attachments WHERE entity = ? AND record_id = ? AND id < ? ORDER BY id DESC').all(a.entity, a.record_id, a.id)) {
+    if (out.length >= 5) break;
+    if (!isCad(r.filename)) continue;
+    let f; try { f = JSON.parse(fs.readFileSync(finishFile(r.id), 'utf8')); } catch { continue; }
+    const ots = Object.entries(f || {}).filter(([, v]) => v?.rec?.checked).map(([key, v]) => { const { rec, ...finish } = v; return { key, rec, finish }; });
+    if (ots.length) out.push({ id: r.id, filename: r.filename, at: r.at, ots });
+  }
+  return { revisions: out };
+}));
 api.put('/files/:id/finishes', express.json({ limit: '500kb' }), wrap(req => {
   const a = cadFile(req.params.id);
   if (!canWrite(a.entity, req.user.role) && !designFile(a, req.user.role)) throw new HttpError(403, 'You cannot change this record');
