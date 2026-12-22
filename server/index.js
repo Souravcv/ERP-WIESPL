@@ -1511,7 +1511,7 @@ api.get('/files/:id/meta', wrap(req => {
   return { id: a.id, entity: a.entity, record_id: a.record_id, filename: a.filename, place: place ? String(place).trim() : null, canWrite: canWrite(a.entity, req.user.role) || designFile(a, req.user.role), design: designFile(a, req.user.role) };
 }));
 // the detailed form's fields filled from an OT's checked details in the CAD 3D (otrecord.js briefFields)
-const BRIEF_FROM_RECORD = ['shape', 'north', 'door_size', 'door_at', 'laf', 'ot_light', 'pendant_surgeon', 'pendant_anaes', 'passbox', 'storage', 'writing_board', 'picture_glass', 'control', 'xray', 'wall_items'];
+const BRIEF_FROM_RECORD = ['shape', 'north', 'slab_height', 'beams', 'beam_depth', 'periphery_beams', 'periphery_depth', 'door_size', 'door_at', 'laf', 'ot_light', 'pendant_surgeon', 'pendant_anaes', 'passbox', 'storage', 'writing_board', 'picture_glass', 'control', 'xray', 'wall_items'];
 // OT names and sizes read from a CAD drawing → the enquiry's detailed requirement form (same name = updated, new = added)
 api.post('/enquiries/:id/brief-rooms', (req, res, next) => (canWrite('enquiries', req.user.role) || hasFunction(req.user.role, 'design_desk') ? next() : res.status(403).json({ error: 'You do not have permission for this action' })), express.json({ limit: '200kb' }), wrap(req => {
   const e = db.prepare('SELECT id FROM enquiries WHERE id = ?').get(Number(req.params.id));

@@ -729,6 +729,7 @@ export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
     spots.entry = spots.doors.find(dd => dd.main) || spots.doors[0] || null;
     const sideObj = n => { const S = opt.sides[sideOfWall(rec.side, n)]; return { S, sd: sides.find(q => q.along === S.along && Math.abs(q.fixed - S.fixed) < 1e-6) }; };
     spots.rec = rec; spots.walls = {}; // for the film: each wall's middle and what is on it, in the record's order
+    structure();
     for (const n of [1, 2, 3, 4]) {
       const { S, sd } = sideObj(n); if (!sd) continue;
       const lay = layoutWall(rec, n, H), [inX, inZ] = inOf(sd), mt = S.at(lay.L / 2), pl = sd.plane ?? sd.fixed, wall = spots.walls[n] = { n, name: NAME[n], items: [], x: sd.along === 'x' ? mt : pl, z: sd.along === 'x' ? pl : mt, inX, inZ, len: lay.L };
@@ -756,6 +757,27 @@ export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
       else if (front && spots.walls[3]) { const w = spots.walls[3]; spots.front = { x: w.x, z: w.z, y: 1.5, w: w.len, inX: w.inX, inZ: w.inZ }; } // its stretches all taken by items
     }
   };
+  // ---- the columns and beams of the checked details (otstructure.js): each column boxed in with the wall panels from
+  // the floor to the ceiling, round the part of it that stands in the room (the drawing's own column stays inside the
+  // box); a beam whose bottom comes below the false ceiling (slab − depth < ceiling) as a bulkhead in the ceiling
+  function structure() {
+    const st = rec.structure; if (!st) return;
+    spots.columns = [];
+    for (const c of st.columns) {
+      const x = RX + c.x, z = RZ - c.y, w = c.w + 0.04, dd = c.d + 0.04;
+      add(group, B(w, DADO, dd), P.low, x, DADO / 2, z).userData.part = 'wallLow';
+      add(group, B(w, H - DADO, dd), P.high, x, (DADO + H) / 2, z).userData.part = 'wallHigh';
+      add(group, B(w + 0.012, 0.1, dd + 0.012), kit.floor(finish.floor_border), x, 0.05, z).userData.part = 'floorBorder'; // coved skirting round it
+      spots.columns.push({ x, z, w, d: dd }); spots.kit.push([x, z]); // the tour and the film keep it out of their views
+    }
+    const deepest = st.beam_depth || 0;
+    if (st.slab) for (const b of st.beams) {
+      const bottom = st.slab - (b.depth || deepest) / 1000; if (!(b.depth || deepest) || bottom >= H - 0.01) continue;
+      const ax = RX + b.x1, az = RZ - b.y1, ex = RX + b.x2, ez = RZ - b.y2, len = Math.hypot(ex - ax, ez - az), drop = H - Math.max(bottom, 2.2);
+      const m = add(ceiling, B(len, drop, b.w + 0.1), kit.ceiling, (ax + ex) / 2, H - drop / 2, (az + ez) / 2, -Math.atan2(ez - az, ex - ax));
+      m.userData.part = 'bulkhead'; (spots.bulkheads ||= []).push({ x: (ax + ex) / 2, z: (az + ez) / 2, len, drop });
+    }
+  }
   if (rec) placeFromRecord();
   else if (opt.layout === 'entry' && spots.doors.length) {
     // ---- laid out round the main door: the wall facing it is glass; the picture, the storage and the surgeon's wall

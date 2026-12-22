@@ -40,6 +40,21 @@ export const wallLen = (rec, n) => (['top', 'bottom'].includes(sideOfWall(rec.si
 // what each item is like on the wall: width along it, height, and the height of its middle above the floor (metres)
 export const ITEM_SIZE = { panel: [1.15, 0.78, 1.45], xray: [0.86, 0.6, 1.5], board: [1.24, 0.94, 1.45], passbox: [0.6, 0.6, 1.1], store: [2.29, 1.9, 1.15], picture: [2.4, 0, 0], monitor: [1.1, 0.65, 1.65] };
 export const doorWidth = size => (Number(String(size || '').match(/^(\d{3,4})/)?.[1]) || 1500) / 1000;
+// rec.structure (otstructure.js): columns { x, y, w, d } and beams { x1, y1, x2, y2, w, depth?, edge? } in metres from the
+// OT's middle on the plan (x to the right, y up), slab = floor to the bottom of the slab (m, 0 = not known), beam_depth
+// = the deepest beam below the slab (mm, 0 = not known)
+// The columns standing against wall n: where along it (t0–t1 from its left end, seen from inside) and how far into the room
+export function columnsOnWall(rec, n) {
+  const hx = rec.length / 2, hy = rec.width / 2, side = sideOfWall(rec.side, n), out = [];
+  for (const c of rec.structure?.columns || []) {
+    const x0 = c.x - c.w / 2, x1 = c.x + c.w / 2, y0 = c.y - c.d / 2, y1 = c.y + c.d / 2;
+    const span = { top: [y1 >= hy - 0.1, x0 + hx, x1 + hx, hy - y0], bottom: [y0 <= -hy + 0.1, hx - x1, hx - x0, y1 + hy], left: [x0 <= -hx + 0.1, y0 + hy, y1 + hy, x1 + hx], right: [x1 >= hx - 0.1, hy - y1, hy - y0, hx - x0] }[side];
+    if (span[0]) out.push({ t0: Math.max(0, span[1]), t1: Math.min(wallLen(rec, n), span[2]), depth: Math.round(span[3] * 100) / 100 });
+  }
+  return out.filter(c => c.t1 - c.t0 > 0.02).sort((a, b) => a.t0 - b.t0);
+}
+// a column touching no wall: in the middle of the room
+export const freeColumns = rec => (rec.structure?.columns || []).filter(c => Math.abs(c.x) + c.w / 2 < rec.length / 2 - 0.1 && Math.abs(c.y) + c.d / 2 < rec.width / 2 - 0.1);
 const anchorT = (at, L, w, edge = 0.45) => (at === 'left' ? edge + w / 2 : at === 'right' ? L - edge - w / 2 : L / 2);
 // The doors and items of wall n, each with t = the middle of it measured from the wall's left end as seen from inside
 // the OT. Items at the same place stand side by side; none is put across a door (it moves to the nearer side of it).
@@ -58,7 +73,8 @@ export function layoutWall(rec, n, H = rec.height) {
   // the stretches of wall between the doors; each item goes to the nearest stretch with room left for it
   const m = rec.ceiling?.risers ? 0.6 : 0.05; // the return-air risers stand in the corners
   let free = [[m, L - m]];
-  for (const d of doors) { const lo = d.t - d.w / 2 - 0.15, hi = d.t + d.w / 2 + 0.15; free = free.flatMap(([a, b]) => (hi <= a || lo >= b ? [[a, b]] : [[a, lo], [hi, b]].filter(([x, y]) => y - x > 0.3))); }
+  const columns = columnsOnWall(rec, n);
+  for (const d of [...doors, ...columns.map(c => ({ t: (c.t0 + c.t1) / 2, w: c.t1 - c.t0 - 0.2 }))]) { const lo = d.t - d.w / 2 - 0.15, hi = d.t + d.w / 2 + 0.15; free = free.flatMap(([a, b]) => (hi <= a || lo >= b ? [[a, b]] : [[a, lo], [hi, b]].filter(([x, y]) => y - x > 0.3))); }
   const segs = free.map(([a, b]) => ({ a, b, items: [], room: b - a + GAP }));
   items.sort((p, q) => p.t - q.t);
   for (const it of items) {
@@ -75,8 +91,37 @@ export function layoutWall(rec, n, H = rec.height) {
     for (const q of list) q.fits = fits;
   }
   for (const it of items) { it.t = Math.max(it.w / 2 + m, Math.min(L - it.w / 2 - m, it.t)); it.fits ??= false; }
-  return { L, doors, items };
+  return { L, doors, items, columns };
 }
+
+// What the columns and beams mean for the OT: short warnings for the form and the wall sheet ([] when all is well)
+export function structureNotes(rec) {
+  const st = rec.structure, out = []; if (!st) return out;
+  const mm = v => Math.round(v * 1000);
+  for (const c of freeColumns(rec)) out.push(`A column (${mm(c.w)} × ${mm(c.d)} mm) stands inside the room, away from the walls: check it is not where the table, the pendants or the plenum go.`);
+  for (const n of [1, 2, 3, 4]) { const deep = columnsOnWall(rec, n).filter(c => c.depth >= 0.25); if (deep.length) out.push(`Wall ${n}: ${deep.length > 1 ? `${deep.length} columns stand up to` : 'a column stands'} ${mm(Math.max(...deep.map(c => c.depth)))} mm into the room (boxed in with the wall panels; less floor space there).`); }
+  const deepest = Math.max(st.beam_depth || 0, ...(st.beams || []).map(b => b.depth || 0)) / 1000;
+  if (st.slab) {
+    const above = st.slab - rec.height;
+    if (above < 0.6) out.push(`Only ${mm(above)} mm between the false ceiling and the slab: the plenum and the ducts need about 600 mm or more.`);
+    if (st.beams?.length && deepest) {
+      const under = st.slab - deepest - rec.height;
+      if (under < 0) out.push(`The beams come ${mm(-under)} mm below the false ceiling: they show as a boxed bulkhead in the OT (or lower the ceiling).`);
+      else if (under < 0.3) out.push(`Only ${mm(under)} mm under the beams above the false ceiling: ducts cannot cross under them; route them between the beams.`);
+    } else if (st.beams?.length) out.push('Beams cross the OT: give the deepest beam so the space above the ceiling can be checked.');
+  } else if (st.beams?.length) out.push('Beams cross the OT: give the slab height and the deepest beam so the space above the ceiling can be checked.');
+  return out;
+}
+const cleanStructure = st => {
+  if (!st || typeof st !== 'object') return undefined;
+  const n = (v, lo, hi) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x * 1000) / 1000 : null; };
+  const columns = (Array.isArray(st.columns) ? st.columns : []).slice(0, 12).map(c => c && { x: n(c.x, -30, 30), y: n(c.y, -30, 30), w: n(c.w, 0.03, 3), d: n(c.d, 0.03, 3) }).filter(c => c && Object.values(c).every(v => v != null));
+  const beams = (Array.isArray(st.beams) ? st.beams : []).slice(0, 12).map(b => {
+    if (!b) return null; const o = { x1: n(b.x1, -30, 30), y1: n(b.y1, -30, 30), x2: n(b.x2, -30, 30), y2: n(b.y2, -30, 30), w: n(b.w, 0.05, 2) };
+    if (Object.values(o).some(v => v == null)) return null; const d = n(b.depth, 100, 3000); if (d) o.depth = Math.round(d); if (b.edge) o.edge = true; return o;
+  }).filter(Boolean);
+  return { columns, beams, slab: n(st.slab, 2, 10) || 0, beam_depth: Math.round(n(st.beam_depth, 100, 3000) || 0), from: st.from === 'form' ? 'form' : 'drawing' };
+};
 
 // The first guess for an OT: its size from the drawing (label or walls), its door as chosen in the finishes, and the
 // items where the client film puts them by default (or where they were chosen for the film).
@@ -119,6 +164,7 @@ export function cleanRecord(r) {
     source: pick(r.source, ['drawing', 'label', 'walls', 'guess', 'form']) || 'form',
     checked: r.checked === true, checked_by: text(r.checked_by, 60), checked_at: text(r.checked_at, 20),
   };
+  const st = cleanStructure(r.structure); if (st) out.structure = st;
   if (r.drawn && typeof r.drawn === 'object') { const w = num(r.drawn.w, 0.5, 60), d = num(r.drawn.d, 0.5, 60); if (w && d) out.drawn = { w, d }; }
   if (!out.length || !out.width) return null;
   return out;
@@ -153,8 +199,21 @@ export function wallLines(rec) {
     if (n === 1) parts.push(`main door ${name(DOORS, rec.door.type).toLowerCase()} ${rec.door.size} (${name(AT, rec.door.at).toLowerCase()})`);
     for (const x of rec.doors) if (x.wall === n) parts.push(`door${x.to ? ` to ${x.to}` : ''} (${name(AT, x.at).toLowerCase()})`);
     for (const x of rec.items) if (x.wall === n) parts.push(`${name(ITEMS, x.k)} (${name(AT, x.at).toLowerCase()})`);
+    for (const c of columnsOnWall(rec, n)) parts.push(`column at ${Math.round(c.t0 * 1000)}–${Math.round(c.t1 * 1000)} mm, ${Math.round(c.depth * 1000)} mm into the room`);
     out.push(`${label}${rec.north === n ? ' · North' : ''}: ${parts.join(', ') || 'plain'}`);
   }
+  return out;
+}
+
+// the columns and beams in the detailed form's "Site & structure" fields (feet and inches), only what is known
+function structureBrief(st) {
+  if (!st) return {};
+  const IN = 39.3701, out = {}, deepest = Math.max(st.beam_depth || 0, ...st.beams.map(b => b.depth || 0));
+  if (st.slab) out.slab_height = Math.round(st.slab * 3.28084 * 10) / 10;
+  const inner = st.beams.filter(b => !b.edge), edge = st.beams.filter(b => b.edge);
+  if (inner.length) { out.beams = 'Yes, beams inside the OT'; if (deepest) out.beam_depth = Math.round((deepest / 1000) * IN); }
+  else if (st.from === 'form' || st.beams.length) out.beams = 'No beams';
+  if (edge.length) { out.periphery_beams = 'Yes'; const d = Math.max(0, ...edge.map(b => b.depth || 0)) || deepest; if (d) out.periphery_depth = Math.round((d / 1000) * IN); }
   return out;
 }
 
@@ -170,6 +229,7 @@ export function briefFields(rec) {
     passbox: count('passbox'), storage: count('store'), writing_board: count('board') ? 'Yes' : 'No', picture_glass: count('picture') ? 'Yes' : 'No',
     control: count('panel') ? 'Yes' : 'No', ...(count('xray') ? {} : { xray: 'None' }),
     wall_items: wallLines(rec).join('; '),
+    ...structureBrief(rec.structure),
   };
 }
 
@@ -182,6 +242,8 @@ export function wallSheet(rec) {
   const walls = WALLS.map(([n, label]) => {
     const { L, doors, items } = layoutWall(rec, n), S = 640 / Math.max(L, 3), W = L * S, Hh = H * S, pad = 30, y = v => pad + Hh - v * S;
     const parts = [`<rect x="${pad}" y="${pad}" width="${W}" height="${Hh}" fill="#fbfcfd" stroke="#333" stroke-width="1.5"/>`];
+    for (const c of columnsOnWall(rec, n)) parts.push(`<rect x="${pad + c.t0 * S}" y="${pad}" width="${(c.t1 - c.t0) * S}" height="${Hh}" fill="#c9ced5" stroke="#555" stroke-dasharray="4 2"/>`,
+      `<text x="${pad + ((c.t0 + c.t1) / 2) * S}" y="${pad + 14}" font-size="10" text-anchor="middle">Column ${mm(c.depth)} deep</text>`);
     for (const d of doors) parts.push(`<rect x="${pad + (d.t - d.w / 2) * S}" y="${y(d.h)}" width="${d.w * S}" height="${d.h * S}" fill="#e8d9c4" stroke="#7a5a2e"/>`,
       `<text x="${pad + d.t * S}" y="${y(d.h / 2)}" font-size="11" text-anchor="middle">${esc(d.main ? 'Main door' : `Door${d.to ? ` to ${d.to}` : ''}`)}</text>`,
       `<text x="${pad + d.t * S}" y="${y(d.h / 2) + 13}" font-size="10" text-anchor="middle">${mm(d.w)} × ${mm(d.h)}</text>`);
@@ -198,5 +260,6 @@ export function wallSheet(rec) {
   return `<h2>${esc(rec.name)} · walls as seen from inside</h2>
 <p>${rec.length} × ${rec.width} m, ${H} m high · door wall at the ${esc(rec.side)} of the plan · walls 1–4 clockwise from the main door (1 door wall, 2 left, 3 facing, 4 right)${rec.checked ? ` · checked${rec.checked_by ? ` by ${esc(rec.checked_by)}` : ''}${rec.checked_at ? `, ${esc(rec.checked_at)}` : ''}` : ' · NOT YET CHECKED'}</p>
 <p>Ceiling: plenum ${esc(c.laf || 'as drawn / WIESPL standard')} · OT light ${esc(c.light)} · surgeon's pendant ${esc(c.pendant_surgeon)} · anaesthesia pendant ${esc(c.pendant_anaes)}${c.risers ? ' · return-air risers in the corners' : ''}</p>
+${rec.structure ? `<p>Structure: ${rec.structure.columns.length} column(s), ${rec.structure.beams.length} beam(s)${rec.structure.slab ? ` · slab ${mm(rec.structure.slab)} mm` : ''}${rec.structure.beam_depth ? ` · deepest beam ${rec.structure.beam_depth} mm` : ''}</p>${structureNotes(rec).map(t => `<p style="color:#b26a00">⚠ ${esc(t)}</p>`).join('')}` : ''}
 ${walls.join('\n')}`;
 }

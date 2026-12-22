@@ -2,13 +2,13 @@
 // wall and on the ceiling. Filled in first from the drawing; a person corrects it and ticks "Checked", and from then
 // on the 3D and the client film follow it instead of guessing from the drawing's lines.
 import { h, state } from '../ui.js';
-import { cleanRecord, drawingChanged, wallLines, wallSheet, PLAN_SIDES, WALLS, AT, SHAPES, ITEMS, DOORS, DOOR_SIZES, LAF, LIGHTS, PENDANT_SURGEON, PENDANT_ANAES } from '../otrecord.js';
+import { cleanRecord, drawingChanged, wallLines, wallSheet, columnsOnWall, freeColumns, structureNotes, sideOfWall, PLAN_SIDES, WALLS, AT, SHAPES, ITEMS, DOORS, DOOR_SIZES, LAF, LIGHTS, PENDANT_SURGEON, PENDANT_ANAES } from '../otrecord.js';
 
 const SOURCE = { label: 'the size written in the drawing’s label', walls: 'the walls found in the drawing', guess: 'a guess around the label (no walls found: please measure)', drawing: 'the drawing', form: 'typed in' };
 const today = () => new Date().toISOString().slice(0, 10);
 
 // rec: the record to show (a guess or the saved one); drawn: { w, d } as the drawing gives it now
-// on: { canSave, save(rec), all(rec), count } → resolves when closed
+// on: { canSave, save(rec), all(rec), count, structure() → the drawing's columns and beams for this OT } → resolves when closed
 export function otDetailsDialog(rec0, drawn, on = {}) {
   return new Promise(resolve => {
     const r = JSON.parse(JSON.stringify(rec0)), ro = !on.canSave;
@@ -43,6 +43,32 @@ export function otDetailsDialog(rec0, drawn, on = {}) {
       close(clean);
     }
 
+    // columns and beams (otstructure.js): what the drawing shows, the slab height and the beam depth; warnings below
+    function structureBox() {
+      const st = r.structure ||= { columns: [], beams: [], slab: 0, beam_depth: 0, from: 'drawing' };
+      const mine = () => { st.from = 'form'; };
+      const mm = v => Math.round(v * 1000);
+      const rec = cleanRecord(r) || r;
+      // where a column is, in words: on which wall(s) and how far along, or in the room
+      const where = c => {
+        const one = { ...rec, structure: { ...st, columns: [c] } }, on = [1, 2, 3, 4].flatMap(n => columnsOnWall(one, n).map(q => `wall ${n} at ${mm(q.t0)}–${mm(q.t1)} mm, ${mm(q.depth)} mm into the room`));
+        return on.length ? on.join(' · ') : freeColumns(one).length ? 'in the room, away from the walls' : 'in a corner';
+      };
+      const across = b => { const horiz = Math.abs(b.y2 - b.y1) < Math.abs(b.x2 - b.x1), side = horiz ? 'top' : 'left'; const n = [1, 2, 3, 4].find(k => sideOfWall(rec.side, k) === side || sideOfWall(rec.side, k) === (horiz ? 'bottom' : 'right')); return `${b.edge ? 'along' : 'parallel to'} wall ${n}`; };
+      const notes = structureNotes({ ...rec, structure: st });
+      return h('div',
+        h('h3', 'Columns and beams'),
+        h('p.muted', st.from === 'drawing' ? 'Read from the drawing (layers taken as Column and Beam). The 3D boxes the columns in with the wall panels and keeps the wall items clear of them.' : 'As saved. The 3D boxes the columns in with the wall panels and keeps the wall items clear of them.'),
+        h('div.p3-ffgrid',
+          field('Slab height (m)', num(st.slab || '', v => { st.slab = v || 0; mine(); }, 2, 10), 'floor to the bottom of the slab'),
+          field('Deepest beam (mm)', h('input', { type: 'number', step: 10, min: 0, max: 3000, value: st.beam_depth || '', disabled: ro, style: { width: '90px' }, onchange: e => { st.beam_depth = Number(e.target.value) || 0; mine(); draw(); } }), 'below the slab')),
+        st.columns.length ? st.columns.map((c, i) => h('div.p3-itemrow', h('span', `Column ${mm(c.w)} × ${mm(c.d)} mm: ${where(c)}`),
+          ro ? null : h('button.btn.small', { type: 'button', title: 'Not a column: remove', 'aria-label': 'Remove', onclick: () => { st.columns.splice(i, 1); mine(); draw(); } }, '×'))) : h('p.muted', 'No columns inside this OT.'),
+        st.beams.length ? st.beams.map((b, i) => h('div.p3-itemrow', h('span', `Beam ${mm(b.w)} mm wide, ${(Math.hypot(b.x2 - b.x1, b.y2 - b.y1)).toFixed(1)} m, ${across(b)}${b.depth ? `, ${b.depth} mm deep` : ''}`),
+          ro ? null : h('button.btn.small', { type: 'button', title: 'Not a beam: remove', 'aria-label': 'Remove', onclick: () => { st.beams.splice(i, 1); mine(); draw(); } }, '×'))) : h('p.muted', 'No beams over this OT.'),
+        !ro && on.structure ? h('button.btn.small', { type: 'button', title: 'Take the columns and beams again from the drawing as it is now', onclick: () => { r.structure = on.structure(); draw(); } }, '↻ Read from the drawing again') : null,
+        notes.map(t => h('p.p3-warnline', `⚠ ${t}`)));
+    }
     function draw() {
       const changed = drawingChanged(r, drawn?.w, drawn?.d);
       const itemRow = (x, i) => h('div.p3-itemrow',
@@ -79,6 +105,7 @@ export function otDetailsDialog(rec0, drawn, on = {}) {
           field("Surgeon's pendant", sel(PENDANT_SURGEON, r.ceiling.pendant_surgeon, v => { r.ceiling.pendant_surgeon = v; })),
           field('Anaesthesia pendant', sel(PENDANT_ANAES, r.ceiling.pendant_anaes, v => { r.ceiling.pendant_anaes = v; })),
           h('label.p3-check', h('input', { type: 'checkbox', disabled: ro, ...(r.ceiling.risers !== false ? { checked: true } : {}), onchange: e => { r.ceiling.risers = e.target.checked; } }), ' Return-air risers in the corners')),
+        structureBox(),
         h('h3', 'Wall by wall'),
         h('ul.p3-walllist', wallLines(cleanRecord(r) || r).map(t => h('li', t))),
         h('label.p3-check.p3-checked', h('input', { type: 'checkbox', disabled: ro, ...(r.checked ? { checked: true } : {}), onchange: e => { r.checked = e.target.checked; draw(); } }),

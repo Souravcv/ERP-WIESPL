@@ -297,12 +297,13 @@ const WI_ROOM = /^WI-(OT-)?ROOM$/i;
 export function guessRole(name) {
   const n = String(name).toUpperCase();
   // the WIESPL drawing standard's layers: exact names, no guessing (a room's outline is its inside face, not a wall)
-  const WI = { 'WI-OT-ROOM': 'hide', 'WI-ROOM': 'hide', 'WI-ROOM-NAME': 'hide', 'WI-WALL': 'wall', 'WI-GLASS': 'glass', 'WI-DOOR': 'door', 'WI-EQUIP': 'furniture', 'WI-CEIL': 'hide', 'WI-NOTE': 'hide' }[n];
+  const WI = { 'WI-OT-ROOM': 'hide', 'WI-ROOM': 'hide', 'WI-ROOM-NAME': 'hide', 'WI-WALL': 'wall', 'WI-GLASS': 'glass', 'WI-DOOR': 'door', 'WI-EQUIP': 'furniture', 'WI-CEIL': 'hide', 'WI-NOTE': 'hide', 'WI-COLUMN': 'column', 'WI-BEAM': 'beam' }[n];
   if (WI) return WI;
   if (/DIM|DEFPOINT|HATCH|VIEWPORT|TITLE|BORDER|GRID|ANNO-SYMB|TICK|^0$/.test(n)) return 'hide';
   if (/TEXT|ANNO|TAG|NOTE|LABEL/.test(n)) return 'hide';
   if (/GLASS|GLAZ|WFRM|WINDOW|WIN\b|CURTAIN WALL/.test(n)) return 'glass';
   if (/DOOR/.test(n)) return 'door';
+  if (/BEAM|\bBM\b|B\.O\.B/.test(n)) return 'beam'; // beams under the slab (seen on the ceiling plan): not walls on the floor
   if (/COLUMN|COL\b|STR-R|STRUCT/.test(n)) return 'column';
   if (/WALL|BRWL|BWL|PARTI|PANEL|NICOMAC|HPL|SHAFT/.test(n)) return 'wall';
   if (/FURN|FRN|EQUP|MQUP|SANI|TFIX|FIXT|TOILET|SANITARY|CARP|CRTN|HVAC|GRILLE|FC\b|HUM|LIGHT/.test(n)) return 'furniture';

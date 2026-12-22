@@ -15,10 +15,11 @@ import { isDuctLayer, layerKind, looksLikeDuct } from '../duct-boq.js';
 import { ductGeometry, DUCT_COLOURS } from './plan3d-ducts.js';
 import { guessRecord, filmFromRecord, briefFields, drawingChanged } from '../otrecord.js';
 import { recordsFromDrawing, inside } from '../otdrawing.js';
+import { columnsFrom, beamsFrom, structureFor } from '../otstructure.js';
 import { otDetailsDialog } from './plan3d-otform.js';
 
-const ROLES = [['wall', 'Wall'], ['glass', 'Glass'], ['column', 'Column'], ['door', 'Door'], ['furniture', 'Furniture / fittings'], ['floor', 'Lines on floor'], ['duct', 'Duct (above the ceiling)'], ['hide', 'Hide']];
-const COLOR = { wall: 0xe9edf2, glass: 0x9fd0f2, column: 0x707b8c, door: 0x9a5b22, furniture: 0x52627a, floor: 0x9aa7b6 };
+const ROLES = [['wall', 'Wall'], ['glass', 'Glass'], ['column', 'Column'], ['beam', 'Beam (under the slab)'], ['door', 'Door'], ['furniture', 'Furniture / fittings'], ['floor', 'Lines on floor'], ['duct', 'Duct (above the ceiling)'], ['hide', 'Hide']];
+const COLOR = { wall: 0xe9edf2, glass: 0x9fd0f2, column: 0x707b8c, beam: 0xb08d57, door: 0x9a5b22, furniture: 0x52627a, floor: 0x9aa7b6 };
 const ROLE_KEY = 'plan3d-roles';
 const ROOM_RE = /THEAT|\bOT\b|CORRIDOR|STORE|ROOM|ICU|NICU|WARD|RECOVERY|PRE-?OP|POST-?OP|SCRUB|CSSD|LOBBY|TOILET|STAIR|LIFT|STATION|AREA|SHAFT|CATH|LAB|PANTRY|OFFICE/i;
 const loadRoles = () => { try { return JSON.parse(localStorage.getItem(ROLE_KEY) || '{}'); } catch { return {}; } };
@@ -185,6 +186,14 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
   let filmHero = null; // the OT the client film is about: fitted round its main door
   // an OT's details (otrecord.js): once checked by a person, its film follows them instead of the drawing
   const recOf = o => finishes[o.key]?.rec || o.dwg || null; // details saved by hand win over the standard drawing's
+  // columns and beams (otstructure.js): the drawing's, read once per build; an OT's own part of them goes into its
+  // details unless they already hold some (saved from 📋)
+  let structSrc = { columns: [], beams: [] };
+  const drawnStructure = o => {
+    const b = o.base || o, B = { x0: b.x0 + center[0], x1: b.x1 + center[0], y0: center[1] - b.z1, y1: center[1] - b.z0 };
+    return structureFor(structSrc, B, plan.texts, plan.drawingUnits);
+  };
+  const withStructure = (rec, o) => (!rec || rec.structure ? rec : { ...rec, structure: drawnStructure(o) });
   const checked = o => !!recOf(o)?.checked;
   const filmPartsOf = o => (checked(o) ? filmFromRecord(recOf(o), finishes[o.key]?.film || {}) : finishes[o.key]?.film || {});
   const drawnSize = o => ({ w: o.size?.w || o.base.x1 - o.base.x0, d: o.size?.d || o.base.z1 - o.base.z0 });
@@ -267,6 +276,11 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
         tags: plan.texts.filter(t => inA(t.x, t.y) && /^\s*(D|W|V|DW)\s*-?\s*\d{0,3}\s*[A-Z]?\s*$/i.test(t.t)).map(t => ({ t: t.t.trim().toUpperCase(), x: X(t.x + (t.w || 0) / 2), z: Z(t.y) })) };
     }
     const mesh = (g, m, cast = true) => { const o = new T.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; group.add(o); return o; };
+    structSrc = { columns: columnsFrom(buckets.column || []), beams: beamsFrom(buckets.beam || [], plan.texts.filter(t => inA(t.x, t.y)), n => roleOf(n) === 'beam') };
+    if (buckets.beam?.length) { // beams: their sides from 450 mm below the top of the walls, their underside (soffit) filled in
+      const bm = new T.MeshStandardMaterial({ color: 0xcdbfa8, roughness: 0.9, transparent: true, opacity: 0.55, depthWrite: false, side: T.DoubleSide });
+      mesh(faces(buckets.beam, X, Z, wallH - 0.45, wallH), bm, false); mesh(caps(buckets.beam, X, Z, wallH - 0.45), bm.clone(), false);
+    }
 
     // walls by material, with their dark tops; columns the same in grey
     for (const [tint, s] of Object.entries(wallsByTint)) mesh(faces(s, X, Z, 0, wallH), new T.MeshStandardMaterial({ color: Number(tint), vertexColors: true, roughness: 0.88, metalness: 0, side: T.DoubleSide, envMapIntensity: 0.15 }));
@@ -558,7 +572,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       if (filmHero && !o.walls && o !== filmHero) continue;
       const film = o === filmHero, fp = film ? filmPartsOf(o) : {};
       const f = film ? { ...finishOf(o), ...FILM_FINISH, ...(fp.wall ? { wall: fp.wall, wall_colour: fp.wallColour } : {}), ...(fp.floorMain ? { floor_main: fp.floorMain } : {}), ...(fp.floorBorder ? { floor_border: fp.floorBorder } : {}) } : finishOf(o);
-      const { group: g, ceiling, spots } = fitOtRoom(T, kit, o, f, wallH, rayDist, { fx, chosen: hasFinish(o) && !film, layout: film ? 'entry' : null, otherDoors, parts: film ? filmPartsOf(o) : null, rec: checked(o) ? recOf(o) : null }); // checked details: built from them, not from the drawing's lines
+      const { group: g, ceiling, spots } = fitOtRoom(T, kit, o, f, wallH, rayDist, { fx, chosen: hasFinish(o) && !film, layout: film ? 'entry' : null, otherDoors, parts: film ? filmPartsOf(o) : null, rec: checked(o) ? withStructure(recOf(o), o) : null }); // checked details: built from them, not from the drawing's lines
       mergeStatic(T, g); mergeStatic(T, ceiling); // a few meshes per OT instead of hundreds
       fitLayer.add(g); ceilLayer.add(ceiling); o.fit = { spots, group: g, ceiling };
     }
@@ -603,7 +617,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       const f = finishes[o.key] || {}, { w, d } = sizeOf(o);
       rooms.push({ name: count[o.name] > 1 ? `${o.name} (${count[o.name]})` : o.name, length: w * FT, width: d * FT, height: wallH * FT,
         ...(hasFinish(o) ? { wall: BRIEF_NAMES.wall[f.wall], wall_colour: f.wall_colour, floor_type: BRIEF_NAMES.floor_type[f.floor_type], floor_main: f.floor_main, floor_border: f.floor_border, door: BRIEF_NAMES.door[f.door] } : {}),
-        ...(checked(o) ? briefFields(recOf(o)) : {}) }); // the checked details: size, door, North, items on each wall
+        ...(checked(o) ? briefFields(withStructure(recOf(o), o)) : {}) }); // the checked details: size, door, North, items on each wall
     }
     if (!rooms.length) { toast('Choose the finishes of at least one OT, or check its details (📋), first'); return; }
     const r = await api(`/enquiries/${meta.record_id}/brief-rooms`, { method: 'POST', body: { file_id: meta.id, rooms } });
@@ -614,10 +628,10 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
     const d = drawnSize(o), source = o.size ? 'label' : o.walls ? 'walls' : 'guess';
     // the door wall's side of the plan: where the fit-out found the main door (scene z0 is the top of the plan)
     const sideFound = x => { const m = x.fit?.spots?.doors?.find(q => q.main)?.side; if (!m) return 'bottom'; return m.along === 'x' ? (Math.abs(m.fixed - x.z0) < Math.abs(m.fixed - x.z1) ? 'top' : 'bottom') : (Math.abs(m.fixed - x.x0) < Math.abs(m.fixed - x.x1) ? 'left' : 'right'); };
-    const rec = recOf(o) || guessRecord({ name: o.name, ...d }, wallH, finishes[o.key]?.film || {}, finishes[o.key] || {}, source, sideFound(o));
+    const rec = withStructure(recOf(o) || guessRecord({ name: o.name, ...d }, wallH, finishes[o.key]?.film || {}, finishes[o.key] || {}, source, sideFound(o)), o);
     const keep = (x, r) => { finishes[x.key] = { ...finishes[x.key], rec: r }; };
     otDetailsDialog(rec, d, {
-      canSave: canSave(), count: ots.length,
+      canSave: canSave(), count: ots.length, structure: () => drawnStructure(o),
       save: r => { keep(o, r); placeOt(o); finishesChanged(); drawHighlight(); toast(r.checked ? `${o.name}: details checked` : `${o.name}: details saved (not yet checked)`); },
       all: r => {
         keep(o, r);

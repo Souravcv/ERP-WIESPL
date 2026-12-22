@@ -26,6 +26,8 @@ export const LAYERS = [
   ['WI-DOOR', 30, 'Door blocks only'],
   ['WI-EQUIP', 3, 'Equipment blocks only'],
   ['WI-CEIL', 6, 'Plenum, OT light, pendants, risers seen on the ceiling: blocks'],
+  ['WI-COLUMN', 8, 'Columns: a closed outline of each, at its real size (the CRM boxes them in with the wall panels and keeps the wall items clear)'],
+  ['WI-BEAM', 40, 'Beams under the slab: both edge lines, and the size written on the beam, width x depth in mm (e.g. 230x600)'],
   ['WI-NOTE', 9, 'Notes, dimensions, hatch: not read for the 3D'],
 ];
 // blocks: insertion point on the wall face (doors: the middle of the opening), the room on the block's +Y side, the wall
@@ -157,6 +159,9 @@ function sample(w) {
   insert(w, 'WI-OTLIGHT', 3250, 3000, 0, { DOMES: '2' });
   insert(w, 'WI-PENDANT-SURG', 1700, 3600, 0, { ARMS: '2' });
   insert(w, 'WI-PENDANT-ANAES', 3250, 4700, 0, { ARMS: '1' });
+  // a beam across OT-01, 230 wide and 750 deep (it comes 150 mm below the 3 m ceiling under a 3.6 m slab), and the slab
+  const beam = w.draw('WI-BEAM'); beam.line(-100, 3885, 6600, 3885); beam.line(-100, 4115, 6600, 4115); beam.text(5000, 4180, 120, '230x750');
+  w.draw('WI-NOTE').text(400, 500, 150, 'SLAB 3600');
   // OT-02 (CARDIAC): 7000 x 6500, main door (double swing) in the middle of the left wall, a door to the scrub room
   const B = [7700, 0, 14700, 6500];
   room('WI-OT-ROOM', rect(B), 'OT-02 (CARDIAC)', 9800, 3300);
@@ -165,6 +170,7 @@ function sample(w) {
   insert(w, 'WI-DOOR-SWING1', 13200, 6500, 180, { TYPE: 'automatic swing' });
   insert(w, 'WI-PANEL', 11200, 6500, 180, { TAG: 'P2', VER: 'V1' });   // wall 2 (left, seen from the door): the top
   insert(w, 'WI-MONITOR', 14700, 3250, 90, { TAG: 'M2' });             // wall 3 (facing): the right side
+  w.draw('WI-COLUMN').poly([[10900, 6100], [11500, 6100], [11500, 6600], [10900, 6600]], true); // a 600 x 500 column on wall 2, 400 mm into the room: the panel moves clear of it
   // the scrub room above OT-02, the corridor below both
   const C = [11700, 6700, 14700, 9200];
   room('WI-ROOM', rect(C), 'SCRUB-1', 12600, 8000, 200);
@@ -204,7 +210,7 @@ th { background: #eef2f7; } code { font: 600 11.5px Consolas, monospace; } .file
 <p class="muted">A drawing made this way fills every OT's details in the CRM by itself: its size, the main door, the other doors, what is on each wall, the ceiling and North. The 3D and the client film are then built from it, with no guessing.</p>
 <p class="files">Files: <a href="WIESPL-OT.dwt" download>WIESPL-OT.dwt</a> (AutoCAD template) <a href="WIESPL-OT-sample.dwg" download>WIESPL-OT-sample.dwg</a> (two OTs drawn this way) <a href="WIESPL-OT-template.dxf" download>template .dxf</a> <a href="WIESPL-OT-sample.dxf" download>sample .dxf</a></p>
 <h2>Set-up</h2>
-<p>Start a new drawing from <b>WIESPL-OT.dwt</b> (it has the layers and blocks below). Units <b>mm</b>, drawn 1:1 (a 6 m wall is 6000 long). The <b>plan only</b> in model space; sections, details and the title block on layouts, or 50 m away. Turn the North arrow <code>WI-NORTH</code> to point North. Save as <b>AutoCAD 2018 DWG</b> (or DXF).</p>
+<p>Start a new drawing from <b>WIESPL-OT.dwt</b> (it has the layers and blocks below). Units <b>mm</b>, drawn 1:1 (a 6 m wall is 6000 long). The <b>plan only</b> in model space; sections, details and the title block on layouts, or 50 m away. Turn the North arrow <code>WI-NORTH</code> to point North. In each OT write the slab height as a text, e.g. <code>SLAB 3600</code> (floor to the bottom of the slab, mm), and draw its columns and beams on <code>WI-COLUMN</code> / <code>WI-BEAM</code>. Save as <b>AutoCAD 2018 DWG</b> (or DXF).</p>
 <h2>Layers (exact names)</h2>
 <table><tr><th>Layer</th><th>What goes on it</th></tr>${LAYERS.map(([n, , w]) => `<tr><td><code>${n}</code></td><td>${esc(w)}</td></tr>`).join('')}</table>
 <h2>Blocks (insert them; do not explode them)</h2>

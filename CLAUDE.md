@@ -44,11 +44,15 @@ memory do not move between computers).
   `side` = where wall 1 is on the plan; walls 2–4 go clockwise. The film of a checked OT (step C, `plan3d-film.js`): after the look round, one shot per wall with items (facing, left, right, door wall),
   the voice joined from `film_w_*` (the wall) + `film_i_*` (each item) clips, the caption naming each item as it is said; the surgery plays on the record's wall monitor (`film_monitor` shot),
   else on the control panel during `film_digital`: a video from data/media/or, else drawn. New voice lines: add to `plan3d-tour-lines.js`, then `tools/tour-voice.mjs <keys>`.
-  Wall items keep 0.6 m clear of the corners when the OT has corner risers. Columns in the drawing still show inside a checked OT (step E).
+  Wall items keep 0.6 m clear of the corners when the OT has corner risers.
 - WIESPL drawing standard (step D): `public/downloads/` (WIESPL-OT.dwt template, sample DWG/DXF, one-page WIESPL-drawing-standard.html), all made by `tools/wiespl-drawing-template.mjs`
   (layers and blocks defined there; DXF written by it, DWG by ODA). `plan-extract.js` keeps `plan.wi`: closed outlines on WI-OT-ROOM / WI-ROOM and every WI- block (place, turn, attributes;
   DXF attributes kept by `plan-dxf.js`). `js/otdrawing.js` `recordsFromDrawing` writes each OT's record from them (nearest outline edge = its wall), counted as checked;
   in the 3D `recOf` = saved record, else the drawing's. Plan reader version 4 (`planworker.js`): older ODA plans are read again once.
+- Columns and beams (step E): layers taken as Column / Beam (role `beam` new; WI-COLUMN / WI-BEAM in the standard) → `js/otstructure.js` (column boxes, beam strips with depth from "230x600" texts,
+  slab from "SLAB 3600" texts) → `rec.structure` per OT, filled from the drawing until saved in 📋 (`withStructure` in plan3d.js). Checked OT: columns boxed in with the wall panels,
+  wall items kept clear (`columnsOnWall` in `layoutWall`), a beam below the ceiling (slab − depth < height) a bulkhead; warnings `structureNotes`; slab / beams to the detailed form.
+  The proposal's "any shape" step is still to do.
 - Company stamp and signatures: `server/signatures.js`, `js/signs.js`; printed only where an approval exists (`js/views/print.js`).
 
 ## Decisions already made (do not undo without asking)
