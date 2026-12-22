@@ -53,6 +53,9 @@ memory do not move between computers).
   slab from "SLAB 3600" texts) → `rec.structure` per OT, filled from the drawing until saved in 📋 (`withStructure` in plan3d.js). Checked OT: columns boxed in with the wall panels,
   wall items kept clear (`columnsOnWall` in `layoutWall`), a beam below the ceiling (slab − depth < height) a bulkhead; warnings `structureNotes`; slab / beams to the detailed form.
   The proposal's "any shape" step is still to do.
+- Floor film (step F): with 2+ OTs the CAD 3D side panel has "Floor film" (tick up to 3 OTs, in the order to visit; play / save 1080p / 4K). `plan3d-film.js` plays it in chapters:
+  the whole floor (every OT rises and is named, `film_floor_all`), a flight over the OTs (`film_floor_pass`, at most 9 stops), then into each ticked OT; later OTs open on `film_next` and skip scrub /
+  entrance / Digital OR. Times are fixed for the whole film first; each OT is fitted again when its chapter starts (the picture fades through white). An OT with no door onto a passage is left out (toast).
 - Company stamp and signatures: `server/signatures.js`, `js/signs.js`; printed only where an approval exists (`js/views/print.js`).
 
 ## Decisions already made (do not undo without asking)

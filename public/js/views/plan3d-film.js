@@ -8,6 +8,11 @@
 // walls, antistatic vinyl, stainless steel only on the plenum. It plays on screen, or is made frame by frame as a
 // 4K 30 fps MP4 (H.264 + AAC, WebCodecs) without needing the PC to keep up in real time.
 // Voice clips: public/audio/tour/film_*.mp3 (plan3d-tour-lines.js, tools/tour-voice.mjs).
+// The floor film (step F of docs/ot-3d-from-drawing-proposal.md): many OTs in one film, in chapters. The first chapter
+// opens on the whole floor (every OT rises, each named), flies over the OTs one by one, then goes into the first chosen
+// OT; each further chosen OT (up to 3) is a chapter of its own, from above the drawing down into it. Between chapters
+// the picture fades through white while the next OT is fitted for the film. Timings are fixed for the whole film first
+// (voices, durations), so the sound and the MP4 stay in step.
 import { h } from '../ui.js';
 import { TOUR_LINES } from './plan3d-tour-lines.js';
 import { markImage } from './plan3d-art.js';
@@ -37,6 +42,8 @@ function posePath(keys) {
     return Object.fromEntries(comps.map(c => [c, h00 * P[i][c] + h10 * h * m[i][c] + h01 * P[i + 1][c] + h11 * h * m[i + 1][c]]));
   };
 }
+// the OT's name without the size its label often carries ("OPERATION THEATER 10 7750 x 7800 MM" → "Operation Theatre 10")
+const shortName = name => otTitle(String(name || '').replace(/\s*\d{3,5}\s*-?\s*[xX×]\s*\d{3,5}\s*(MM)?\.?\s*$/i, ''));
 const otTitle = name => String(name || 'Operation theatre').replace(/OPERATION\s+THEAT(?:ER|RE)/i, 'Operation Theatre').replace(/\b([A-Z])([A-Z]+)\b/g, (m, a, b) => a + b.toLowerCase());
 
 // soft shading where surfaces meet (the dark falls off away from the corner), so walls, floor and ceiling read apart
@@ -154,7 +161,7 @@ export function createFilm(ctx, parts) {
         const off = d.gap / 2 + 0.62, bx = d.x + lat[0] * k * off - d.inX * 1.0, bz = d.z + lat[1] * k * off - d.inZ * 1.0, dd = ctx.rayDist(bx, bz, d.inX, d.inZ, 1.6, ctx.walls());
         if (dd > 1.5) continue;
         const x = bx + d.inX * (dd - 0.07), z = bz + d.inZ * (dd - 0.07), rot = Math.atan2(-d.inX, -d.inZ);
-        const scr = document.createElement('canvas'); scr.width = 1024; scr.height = 576; drawEntrance(scr.getContext('2d'), 1024, 576, otTitle(o.name).replace(/Operation Theatre/i, 'OT'));
+        const scr = document.createElement('canvas'); scr.width = 1024; scr.height = 576; drawEntrance(scr.getContext('2d'), 1024, 576, shortName(o.name).replace(/Operation Theatre/i, 'OT'));
         const tex = new T.CanvasTexture(scr); tex.encoding = T.sRGBEncoding; tex.anisotropy = 8;
         const frameM = new T.MeshStandardMaterial({ color: 0x252c35, roughness: 0.4 }), scrM = new T.MeshBasicMaterial({ map: tex, toneMapped: false });
         const fr = new T.Mesh(new T.BoxGeometry(0.7, 0.42, 0.03), frameM); fr.position.set(x, 1.55, z); fr.rotation.y = rot; group.add(fr);
@@ -246,7 +253,7 @@ export function createFilm(ctx, parts) {
       ssglass: [['SS 304 dado · toughened glass above', 'Back-painted glass' + (wcol ? ' · ' + wcol : '')], 'SS 304 dado + glass' + (wcol ? ' · ' + wcol : '')],
     }[wallKey] || null;
     const project = String(ctx.title || '').replace(/\.(dwg|dxf)$/i, '').replace(/\s+(proposal|layout|drawing|plan)\b.*$/i, '').trim();
-    const name = otTitle(o.name);
+    const name = shortName(o.name);
     // scenes: key (its voice line), the shortest it may be, when the voice starts, labels [fraction, text], and go()
     // placing the camera at lt seconds into a scene dur long; st collects what the overlay draws
     const L = (k, a, b, hold = 0) => soft(seg(k, a, b)) * (1 - hold);
@@ -328,16 +335,128 @@ export function createFilm(ctx, parts) {
     ].filter(Boolean);
     // panels light up one by one from the start of the walk
     const order = [...corr.panels].sort((a, b) => b.t - a.t);
-    return { o, r, group, corr, air, roof, glowMat, ringMat, scenes, order, H, project, name, keys: { P_ot, P_obl, P_above, P_eye } };
+    return { o, r, group, corr, air, roof, glowMat, ringMat, scenes, order, H, project, name, keys: { P_full, P_ot, P_obl, P_above, P_eye } };
   }
 
+  // ---------------------------------------------------------------- chapters
+  // one OT's part of a film: 'single' (the film of one OT, as it always was), 'first' (the floor fly-over, then into
+  // this OT), 'next' (from above the drawing into this OT); only the last chapter pulls out to the end card
+  function chapter(o, ch) {
+    const B = build(o);
+    if (ch.mode === 'single') return B;
+    // a later OT: the scrub station, the entrance display and the Digital OR were shown in the first one
+    const again = ch.mode === 'next' ? /^film_(scrub|entrance|digital)$/ : /^$/;
+    let sc = B.scenes.filter(x => x.key !== 'film_rise' && x.key !== 'film_plan' && (ch.last || x.key !== 'film_close') && !again.test(x.key));
+    // where a scene was left out, the next one glides on from where the camera is (not a jump)
+    for (let i = 1; i < sc.length; i++) {
+      const prev = sc[i - 1], x = sc[i], k0 = B.scenes.indexOf(prev), k1 = B.scenes.indexOf(x);
+      if (k1 - k0 <= 1 || x.key === 'film_passage') continue;
+      const go = x.go; x.go = (lt, dur, s2) => { const p = go(lt, dur, s2); if (lt >= 1.4) return p; return lerpPose(prev.go(prev.dur, prev.dur, prev), p, ease(lt / 1.4)); };
+    }
+    const roofIn = (lt, dur) => ease(seg(lt, dur - 1.7, dur - 0.2)); // the ceiling closes over before we come down into the passage
+    if (ch.mode === 'first') sc = [...floorScenes(B, roofIn), ...sc];
+    else sc.unshift({ key: 'film_next', min: 7, vAt: 0.9, labels: [[0.12, shortName(B.o.name)]], pin: shortName(B.o.name), outside: true, roof: roofIn, go: (lt, dur) => lerpPose(B.keys.P_full, B.keys.P_ot, ease(seg(lt, 0.5, dur - 1.8))) });
+    B.scenes = sc; B.startPose = ch.mode === 'first' ? B.keys.P_above : B.keys.P_ot;
+    return B;
+  }
+  // the whole floor: every OT rises, each with its name; then a flight over them one by one (at most 9 stops, the
+  // nearest one after another), ending above the passage of the OT we go into
+  function floorScenes(B, roofIn) {
+    const K = B.keys, H = B.H, first = B.o, all = ctx.ots().filter(x => x.x1 > x.x0 && x.z1 > x.z0);
+    const mid = x => [(x.x0 + x.x1) / 2, (x.z0 + x.z1) / 2], span = x => Math.max(x.x1 - x.x0, x.z1 - x.z0), dist = (a, b) => Math.hypot(mid(a)[0] - mid(b)[0], mid(a)[1] - mid(b)[1]);
+    const hover = x => { const [ox, oz] = mid(x), sp = span(x); return look(ox + sp * 0.3, sp * 0.95 + H + 3.5, oz + sp * 0.9, ox, 0, oz); };
+    const tag = x => `${shortName(x.name)} · ${(x.x1 - x.x0).toFixed(1)} × ${(x.z1 - x.z0).toFixed(1)} m`;
+    let rest = all.filter(x => x !== first), chain = [];
+    for (let cur = [...rest].sort((a, b) => dist(b, first) - dist(a, first))[0]; cur; cur = [...rest].sort((a, b) => dist(a, cur) - dist(b, cur))[0]) { chain.push(cur); rest = rest.filter(x => x !== cur); }
+    if (chain.length > 8) chain = Array.from({ length: 8 }, (_, i) => chain[Math.round((i * (chain.length - 1)) / 7)]);
+    const stops = [...chain, first], P_low = look(K.P_full.x * 0.8, K.P_full.y * 0.72, K.P_full.y * 0.5, 0, 0, 0);
+    let path = null, pathDur = -1;
+    const pathFor = dur => { if (dur !== pathDur) { const st = (dur - 3.4) / stops.length; path = posePath([[0, P_low], ...stops.map((x, i) => [1.2 + st * (i + 0.5), hover(x)]), [dur - 0.2, K.P_above]]); pathDur = dur; } return path; };
+    const n = all.length, project = B.project || 'Your project';
+    return [
+      { key: 'film_floor_all', min: 12, vAt: 1.4, outside: true, shadows: true, labels: [[0.08, `${project} · ${n} operation theatre${n === 1 ? '' : 's'}`], [0.55, 'Self-standing modular system · No civil work']],
+        rise: lt => 0.03 + 0.97 * ease(seg(lt, 2.4, 7.5)), roof: () => 0, go: (lt, dur) => lerpPose(K.P_full, P_low, ease(seg(lt, 1.0, dur - 0.3))),
+        pins: lt => all.map(x => ({ x: mid(x)[0], z: mid(x)[1], text: shortName(x.name), a: clamp01((lt - 1.2) / 0.6) })) },
+      { key: 'film_floor_pass', min: Math.max(11, 2.6 * stops.length + 4), vAt: 0.8, outside: true, shadows: true, roof: roofIn, go: (lt, dur) => pathFor(dur)(lt),
+        pins: (lt, dur) => { const st = (dur - 3.4) / stops.length, i = Math.floor((lt - 1.2) / st), x = stops[i]; if (!x) return []; const k = (lt - 1.2 - st * i) / st; return [{ x: mid(x)[0], z: mid(x)[1], text: tag(x), a: clamp01(k / 0.18) * clamp01((1 - k) / 0.18), big: true }]; } },
+    ];
+  }
+  const chapterAt = t => run.chs.find(c => t < c.t0 + c.len) || run.chs[run.chs.length - 1];
+  // the things that rise in the opening: each thing standing above the floor (scaled from the floor), never the floors
+  function collectRisers(B) {
+    const risers = [], box3 = new T.Box3(), skip = new Set([B.roof, B.group.children.find(x => x.isLineLoop), B.group.children.find(x => x.material === B.glowMat)]);
+    const take = obj => { if (skip.has(obj) || obj.isLight) { if (obj.isLight) risers.push({ obj, y0: obj.position.y }); return; } box3.setFromObject(obj); if (box3.isEmpty() || box3.max.y <= 0.06) return; risers.push({ obj, y0: obj.position.y }); };
+    const Ls = ctx.layers(); for (const c of Ls.group.children) take(c); for (const ot of Ls.fitLayer.children) for (const c of ot.children) take(c);
+    for (const c of B.group.children) { if (c === B.corr.strip) { for (const k of c.children) take(k); } else take(c); }
+    return risers;
+  }
+  // the camera from high above down into the passage
+  function pathOf(B) {
+    const sc = B.scenes, rise = sc.find(x => x.key === 'film_rise'), pas = sc.find(x => x.key === 'film_passage'), K = B.keys;
+    if (!pas) return null;
+    return rise ? posePath([[rise.start, K.P_ot], [rise.start + rise.dur * 0.72, K.P_obl], [pas.start + pas.dur * 0.5, K.P_above], [pas.start + pas.dur, K.P_eye]])
+      : posePath([[pas.start, B.startPose || K.P_above], [pas.start + pas.dur * 0.5, K.P_above], [pas.start + pas.dur, K.P_eye]]);
+  }
+  // the voice of each scene and how long it lasts (scenes of several clips: one after another, a short pause between)
+  function timeScenes(scenes, voices, dec) {
+    for (const s of scenes) if (s.parts) { // a missing clip is a silence as long as its words
+      const GAP = 0.35, sr = dec.sampleRate, lens = s.parts.map(k => voices[k] ? voices[k].length : Math.round((TOUR_LINES[k].say.split(' ').length / 2.6) * sr));
+      s.at = []; let n = 0; lens.forEach(l => { s.at.push(n / sr); n += l + Math.round(GAP * sr); }); n -= Math.round(GAP * sr);
+      if (s.parts.some(k => voices[k])) {
+        const buf = dec.createBuffer(1, Math.max(1, n), sr), ch = buf.getChannelData(0);
+        s.parts.forEach((k, i) => { if (voices[k]) ch.set(voices[k].getChannelData(0), Math.round(s.at[i] * sr)); });
+        s.voice = buf;
+      } else s.voice = null;
+      s.vlen = n / sr;
+    }
+    let t = 0;
+    for (const s of scenes) {
+      if (!s.parts) s.voice = voices[s.key] || null;
+      const vd = s.voice ? s.voice.duration : s.vlen ?? TOUR_LINES[s.key].say.split(' ').length / 2.6;
+      s.start = t; s.dur = Math.max(s.min, s.vAt + vd + 0.9); t += s.dur;
+      if (s.parts) s.labels = s.texts.map((tx, i) => [Math.max(0.03, (s.vAt + s.at[i] - 0.15) / s.dur), tx]);
+    }
+    return t;
+  }
+  function dropChapter(B) { B.air?.dispose(); B.group.userData.dispose?.(); B.group.userData.disposeFilm?.(); ctx.scene.remove(B.group); }
+  function leaveChapter(R = run) {
+    R.r?.d?.setOpen?.(1);
+    for (const e of R.risers || []) { e.obj.scale.y = 1; e.obj.position.y = e.y0; }
+    R.screen?.dispose(); dropChapter(R); R.ch = null; R.screen = null; R.risers = [];
+  }
+  // make chapter c the one on screen: its OT fitted for the film (B0: already built), with the times fixed at the start
+  async function enter(c, B0 = null) {
+    if (run.ch) leaveChapter();
+    const B = B0 || chapter(c.o, c);
+    if (!B0) {
+      if (B.scenes.length !== c.scenes.length) throw new Error('The film changed while it was being made: start it again.');
+      B.scenes.forEach((x, i) => { const p = c.scenes[i]; Object.assign(x, { start: p.start, dur: p.dur, voice: p.voice, vlen: p.vlen, at: p.at }, x.parts ? { labels: p.labels } : {}); });
+    }
+    Object.assign(run, B, { ch: c, idx: -1, inside: null, riseWas: null, doorWas: null, scrOn: undefined, shadowNext: true });
+    run.risers = collectRisers(B);
+    run.walkStart = B.scenes.find(x => x.key === 'film_walk')?.start ?? 1e9;
+    run.path = pathOf(B);
+    ctx.smartFilm?.(false); run.smartWas = false; // windows start clear
+    run.screen = await surgeryScreen(T, B.o.fit.spots);
+    if (run.screen?.v && run.live) run.screen.v.play().catch(() => {});
+  }
+  async function ensureChapter(t) { const c = chapterAt(t); if (c !== run.ch) await enter(c); }
+
   // ---------------------------------------------------------------- one moment of the film
+  // t: seconds from the start of the whole film; the chapter on screen plays at its own time (white while the next one
+  // is being fitted)
   function apply(t, dt) {
+    const c = chapterAt(t);
+    if (c !== run.ch) { run.st = { fadeA: 1, label: null, pin: null, pins: null, endA: 0 }; return; }
+    applyLocal(t - c.t0, dt, t);
+    if (!c.last) { const left = c.t0 + c.len - t; if (left < 0.7) run.st.fadeA = Math.max(run.st.fadeA, 1 - left / 0.7); }
+  }
+  function applyLocal(t, dt, tg) {
     const R = run; R.air.step(dt);
     let i = R.scenes.findIndex(s => t < s.start + s.dur); if (i < 0) i = R.scenes.length - 1;
     const s = R.scenes[i], lt = Math.max(0, t - s.start), dur = s.dur;
     if (R.idx !== i) { R.idx = i; R.shadowNext = true; }
-    const st = { fadeA: t < 1.2 ? 1 - t / 1.2 : 0, label: null, pin: null, endA: clamp01((t - R.end) / 0.8) };
+    const st = { fadeA: t < 1.2 ? 1 - t / 1.2 : 0, label: null, pin: null, endA: clamp01((tg - R.end) / 0.8) };
     let pose = s.go(Math.min(lt, dur), dur, s);
     { const near = Math.max(0.05, Math.min(2.5, pose.y * 0.03)); if (Math.abs(camera.near - near) > 1e-4) { camera.near = near; camera.updateProjectionMatrix(); } }
     // inside or outside (a dip to white on the way down, a cut to white on the way out)
@@ -377,6 +496,10 @@ export function createFilm(ctx, parts) {
     }
     if (s.pin) { const v = new T.Vector3((R.o.x0 + R.o.x1) / 2, 0.3 * rise, (R.o.z0 + R.o.z1) / 2); camera.position.set(pose.x, pose.y, pose.z); camera.rotation.set(pose.pitch, pose.yaw, 0); camera.updateMatrixWorld(); v.project(camera);
       st.pin = { x: (v.x + 1) / 2, y: (1 - v.y) / 2, text: s.pin, a: clamp01((lt - (s.key === 'film_plan' ? 3 : 0)) / 0.6) * (s.key === 'film_rise' ? 1 - seg(lt, 3.5, 4.3) : 1) }; }
+    if (s.pins) { // several OTs named at once (the floor)
+      camera.position.set(pose.x, pose.y, pose.z); camera.rotation.set(pose.pitch, pose.yaw, 0); camera.updateMatrixWorld();
+      st.pins = s.pins(lt, dur).filter(p => p.a > 0).map(p => { const v = new T.Vector3(p.x, 0.3 * rise, p.z).project(camera); return v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05 ? { ...p, x: (v.x + 1) / 2, y: (1 - v.y) / 2 } : null; }).filter(Boolean);
+    }
     camera.position.set(pose.x, pose.y, pose.z); camera.rotation.set(pose.pitch, pose.yaw, 0);
     R.st = st;
   }
@@ -413,48 +536,48 @@ export function createFilm(ctx, parts) {
       g.fillStyle = '#2f9bff'; g.beginPath(); g.arc(px, py, 9 * k, 0, Math.PI * 2); g.fill(); g.restore();
       pill(g, px, py - 70 * k - 62 * k, st.pin.text, st.pin.a, k, 'center');
     }
+    for (const p of st.pins || []) { // small, or big for the OT the flight is over
+      const px = p.x * W, py = p.y * Hh, kk = p.big ? k : k * 0.62, up = (p.big ? 70 : 34) * k;
+      g.save(); g.globalAlpha = p.a; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 2.5 * kk; g.beginPath(); g.moveTo(px, py); g.lineTo(px, py - up); g.stroke();
+      g.fillStyle = '#2f9bff'; g.beginPath(); g.arc(px, py, 8 * kk, 0, Math.PI * 2); g.fill(); g.restore();
+      pill(g, px, py - up - 62 * kk, p.text, p.a, kk, 'center');
+    }
     if (st.label && st.label.a > 0) pill(g, 72 * k, Hh - 150 * k, st.label.text, st.label.a, k);
     card(g, W, Hh, st.endA);
   }
 
   // ---------------------------------------------------------------- start, play, make the 4K file, stop
-  async function start({ record = false, sink = null, still = false, quality = '4k' } = {}) {
+  // floor: the OTs to go into (up to 3, in that order) after the flight over the whole floor; none: the film of one OT
+  async function start({ record = false, sink = null, still = false, quality = '4k', floor = null } = {}) {
     if (run) return;
-    const o = ctx.selected() || parts.route()?.o;
-    if (!o) throw new Error('Choose the OT the film is about first.');
-    const B = build(o);
+    let chs;
+    if (floor?.length) {
+      const list = floor.filter(o => parts.route(o)?.d).slice(0, 3);
+      if (!list.length) throw new Error('None of the chosen OTs has a door onto a passage to walk in by.');
+      chs = list.map((o, i) => ({ o, mode: i ? 'next' : 'first', last: i === list.length - 1 }));
+    } else {
+      const o = ctx.selected() || parts.route()?.o;
+      if (!o) throw new Error('Choose the OT the film is about first.');
+      chs = [{ o, mode: 'single', last: true }];
+    }
     const hemi = ctx.scene.children.find(x => x.isHemisphereLight);
-    // the parts that rise: each thing standing above the floor (its height scaled from the floor), never the floors
-    const risers = [], box3 = new T.Box3(), skip = new Set([B.roof, B.group.children.find(x => x.isLineLoop), B.group.children.find(x => x.material === B.glowMat)]);
-    const take = obj => { if (skip.has(obj) || obj.isLight) { if (obj.isLight) risers.push({ obj, y0: obj.position.y }); return; } box3.setFromObject(obj); if (box3.isEmpty() || box3.max.y <= 0.06) return; risers.push({ obj, y0: obj.position.y }); };
-    { const Ls = ctx.layers(); for (const c of Ls.group.children) take(c); for (const ot of Ls.fitLayer.children) for (const c of ot.children) take(c);
-      for (const c of B.group.children) { if (c === B.corr.strip) { for (const k of c.children) take(k); } else take(c); } }
-    run = { ...B, risers, near: camera.near, hemi, hemiWas: hemi?.intensity ?? 0, idx: -1, inside: null, riseWas: null, doorWas: null, fov: camera.fov, exposure: renderer.toneMappingExposure, pr: renderer.getPixelRatio() };
+    const R = run = { chs, ch: null, near: camera.near, hemi, hemiWas: hemi?.intensity ?? 0, fov: camera.fov, exposure: renderer.toneMappingExposure, pr: renderer.getPixelRatio(), live: !record && !still, floor: !!floor?.length };
     stage.filmState = () => run && Object.assign(run, { camera }); // for checking from the console
-    const dec = new OfflineAudioContext(1, 1, 48000), voices = await parts.loadVoices([...new Set(run.scenes.flatMap(s => s.parts || [s.key]))], dec);
-    for (const s of run.scenes) if (s.parts) { // one line after another, a short pause between; a missing clip is a silence as long as its words
-      const GAP = 0.35, sr = dec.sampleRate, lens = s.parts.map(k => voices[k] ? voices[k].length : Math.round((TOUR_LINES[k].say.split(' ').length / 2.6) * sr));
-      s.at = []; let n = 0; lens.forEach(l => { s.at.push(n / sr); n += l + Math.round(GAP * sr); }); n -= Math.round(GAP * sr);
-      if (s.parts.some(k => voices[k])) {
-        const buf = dec.createBuffer(1, Math.max(1, n), sr), ch = buf.getChannelData(0);
-        s.parts.forEach((k, i) => { if (voices[k]) ch.set(voices[k].getChannelData(0), Math.round(s.at[i] * sr)); });
-        voices[s.key] = buf;
-      } else voices[s.key] = null;
-      s.vlen = n / sr;
-    }
-    let t = 0;
-    for (const s of run.scenes) {
-      s.voice = voices[s.key]; const vd = s.voice ? s.voice.duration : s.vlen ?? TOUR_LINES[s.key].say.split(' ').length / 2.6;
-      s.start = t; s.dur = Math.max(s.min, s.vAt + vd + 0.9); t += s.dur;
-      if (s.parts) s.labels = s.texts.map((tx, i) => [Math.max(0.03, (s.vAt + s.at[i] - 0.15) / s.dur), tx]);
-      if (s.key === 'film_walk') run.walkStart = s.start;
-    }
-    run.walkStart ??= 1e9; run.end = t; run.total = t + END_CARD;
-    ctx.smartFilm?.(false); run.smartWas = false; // windows start clear
-    run.screen = await surgeryScreen(T, o.fit.spots);
-    if (run.screen?.v && !record && !still) run.screen.v.play().catch(() => {});
-    { const rise = run.scenes.find(x => x.key === 'film_rise'), pas = run.scenes.find(x => x.key === 'film_passage'), K = run.keys;
-      run.path = posePath([[rise.start, K.P_ot], [rise.start + rise.dur * 0.72, K.P_obl], [pas.start + pas.dur * 0.5, K.P_above], [pas.start + pas.dur, K.P_eye]]); }
+    try {
+      // each chapter built once to fix its scenes and times (then put away; it is fitted again when its turn comes)
+      const dec = new OfflineAudioContext(1, 1, 48000), voices = {};
+      let t0 = 0, keep = null;
+      for (const c of chs) {
+        const B = chapter(c.o, c);
+        Object.assign(voices, await parts.loadVoices([...new Set(B.scenes.flatMap(x => x.parts || [x.key]))].filter(k => !(k in voices)), dec));
+        c.len = timeScenes(B.scenes, voices, dec); c.scenes = B.scenes; c.t0 = t0; t0 += c.len;
+        if (chs.length === 1) keep = B; else dropChapter(B);
+        if (run !== R) return;
+      }
+      R.end = t0; R.total = t0 + END_CARD;
+      R.allScenes = chs.flatMap(c => c.scenes.map(x => ({ key: x.key, start: c.t0 + x.start, dur: x.dur, vAt: x.vAt, voice: x.voice, outside: x.outside, dip: x.dip, cut: x.cut })));
+      await enter(chs[0], keep);
+    } catch (e) { if (run === R) { run = null; ctx.film(null); } throw e; }
     camera.rotation.order = 'YXZ'; camera.fov = FOV; camera.updateProjectionMatrix(); renderer.toneMappingExposure = 0.95;
     run.bg = ctx.scene.background; ctx.scene.background = new T.Color(0xe6eaef);
     { const Ls = ctx.layers(), was = Ls.ceilLayer.visible; ctx.focus?.(null); Ls.ceilLayer.visible = true;
@@ -465,7 +588,7 @@ export function createFilm(ctx, parts) {
     // on screen, in real time, with sound
     const ac = run.ac = new AudioContext(); await ac.resume();
     run.t0 = ac.currentTime + 0.4; run.sources = [];
-    for (const s of run.scenes) if (s.voice) { const src = ac.createBufferSource(); src.buffer = s.voice; src.connect(ac.destination); src.start(run.t0 + s.start + s.vAt); run.sources.push(src); }
+    for (const s of run.allScenes) if (s.voice) { const src = ac.createBufferSource(); src.buffer = s.voice; src.connect(ac.destination); src.start(run.t0 + s.start + s.vAt); run.sources.push(src); }
     parts.music(ac, run.t0, run.t0 + run.total, [ac.destination]);
     renderer.setPixelRatio(Math.min(1.25, run.pr)); ctx.resize?.();
     apply(0, 0);
@@ -473,6 +596,8 @@ export function createFilm(ctx, parts) {
   function frame(now) {
     if (!run?.ac) return false;
     const t = Math.max(0, run.ac.currentTime - run.t0), dt = run.paused ? 0 : Math.min(0.1, (now - (run.last || now)) / 1000); run.last = now;
+    if (!run.switching && chapterAt(t) !== run.ch) { const R = run; R.switching = enter(chapterAt(t)).catch(e => { console.error(e); if (run === R) stop(true); }).finally(() => { R.switching = null; }); }
+    if (run.switching) { run.st = { fadeA: 1, label: null, pin: null, pins: null, endA: 0 }; return true; }
     apply(t, dt);
     if (t > run.total) stop(false);
     return true;
@@ -517,7 +642,7 @@ export function createFilm(ctx, parts) {
     // sound first
     note.textContent = 'Mixing the voice and music…'; note.classList.remove('hidden');
     const oac = new OfflineAudioContext(2, Math.ceil(R.total * sr), sr);
-    for (const s of R.scenes) if (s.voice) { const src = oac.createBufferSource(); src.buffer = s.voice; src.connect(oac.destination); src.start(s.start + s.vAt); }
+    for (const s of R.allScenes) if (s.voice) { const src = oac.createBufferSource(); src.buffer = s.voice; src.connect(oac.destination); src.start(s.start + s.vAt); }
     parts.music(oac, 0, R.total, [oac.destination]);
     const mix = await oac.startRendering();
     const aenc = new AudioEncoder({ output: (c, m) => outs.forEach(O => O.muxer.addAudioChunk(c, m)), error: e => { err = e; } });
@@ -537,8 +662,9 @@ export function createFilm(ctx, parts) {
     try {
       for (let i = 0; i < frames && run === R; i++) {
         if (err) throw err;
-        const t = i / FPS, sc = R.scenes.find(x => t < x.start + x.dur) || R.scenes[R.scenes.length - 1], N = (sc.outside || sc.dip || sc.cut ? 3 : 2) - (quick ? 1 : 0);
+        const t = i / FPS, sc = R.allScenes.find(x => t < x.start + x.dur) || R.allScenes[R.allScenes.length - 1], N = (sc.outside || sc.dip || sc.cut ? 3 : 2) - (quick ? 1 : 0);
         const step = 0.5 / (N * FPS); // a half-frame shutter
+        await ensureChapter(t);
         if (R.screen?.v && !(sc.outside || sc.cut)) await R.screen.seek(t);
         for (let j = 0; j < N; j++) {
           apply(Math.max(0, t + (j - (N - 1) / 2) * step), j === 0 ? 1 / FPS - (N - 1) * step : step);
@@ -555,7 +681,7 @@ export function createFilm(ctx, parts) {
       if (run !== R) { for (const O of outs) O.enc.close(); return; } // stopped
       for (const O of outs) { await O.enc.flush(); O.enc.close(); O.muxer.finalize(); }
       if (err) throw err;
-      const base = `${(R.project || 'WIESPL').replace(/[\\/:*?"<>|]+/g, ' ').trim()} - ${R.name} - WIESPL film`;
+      const base = `${(R.project || 'WIESPL').replace(/[\\/:*?"<>|]+/g, ' ').trim()} - ${R.floor ? 'OT floor' : R.name} - WIESPL film`;
       for (const O of outs) {
         const file = O.sink.blob(), fileName = `${base} ${O.tag}.mp4`;
         note.textContent = `Film made: ${O.tag}, ${(file.size / 1048576).toFixed(0)} MB`;
@@ -567,8 +693,9 @@ export function createFilm(ctx, parts) {
   }
 
   // one moment of a film started with { still: true }, as a JPEG with its overlay (for checking)
-  function peek(t, W = 1280, Hh = 720) {
+  async function peek(t, W = 1280, Hh = 720) {
     if (!run) return null;
+    await ensureChapter(t);
     renderer.setPixelRatio(1); renderer.setSize(W, Hh, false); camera.aspect = W / Hh; camera.updateProjectionMatrix();
     for (let k = 6; k >= 1; k--) apply(Math.max(0, t - k / FPS), 1 / FPS); // a few frames before, so the air has moved
     apply(t, 1 / FPS); ctx.draw();
@@ -580,15 +707,15 @@ export function createFilm(ctx, parts) {
     const cur = run; run = null;
     for (const src of cur.sources || []) { try { src.stop(); } catch { /* already over */ } }
     cur.ac?.close().catch(() => {});
-    cur.r.d?.setOpen?.(1); if (cur.hemi) cur.hemi.intensity = cur.hemiWas; ctx.smartFilm?.(null); // the window film as the viewer had it
-    for (const e of cur.risers) { e.obj.scale.y = 1; e.obj.position.y = e.y0; } camera.near = cur.near; camera.updateProjectionMatrix();
-    cur.screen?.dispose(); cur.air?.dispose(); cur.group.userData.dispose?.(); cur.group.userData.disposeFilm?.(); ctx.scene.remove(cur.group);
+    if (cur.ch) leaveChapter(cur);
+    if (cur.hemi) cur.hemi.intensity = cur.hemiWas; ctx.smartFilm?.(null); // the window film as the viewer had it
+    camera.near = cur.near; camera.updateProjectionMatrix();
     box.classList.add('hidden'); note.classList.add('hidden'); stage.classList.remove('p3-touring');
     camera.rotation.order = 'XYZ'; camera.fov = cur.fov; renderer.toneMappingExposure = cur.exposure; renderer.setPixelRatio(cur.pr); ctx.scene.background = cur.bg ?? null;
     ctx.hold(false); ctx.resize?.();
-    ctx.done(cur.o, early);
+    ctx.done(cur.o || cur.chs[0].o, early);
   }
 
-  stage.filmApi = { peek: (...a) => peek(...a), stop: () => stop(true), times: () => run?.scenes.map(s => [s.key, +s.start.toFixed(2), +s.dur.toFixed(2)]) };
+  stage.filmApi = { peek: (...a) => peek(...a), stop: () => stop(true), times: () => run?.allScenes?.map(s => [s.key, +s.start.toFixed(2), +s.dur.toFixed(2)]), chapters: () => run?.chs.map(c => [c.o.name, c.mode, +c.t0.toFixed(2), +c.len.toFixed(2)]) };
   return { start, stop, frame, afterRender, get on() { return !!run; }, get making() { return !!run && !run.ac; } };
 }

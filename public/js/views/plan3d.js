@@ -184,6 +184,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
   let corridors = []; // corridor / passage names in the drawing, for the explainer tour
   let fx = {}; // the drawing's doors, plenums and return-air grilles in scene x / z, so each OT is fitted as drawn
   let filmHero = null; // the OT the client film is about: fitted round its main door
+  let floorPick = []; // the floor film: the OTs it goes into after flying over the floor (keys, in order, up to 3)
   // an OT's details (otrecord.js): once checked by a person, its film follows them instead of the drawing
   const recOf = o => finishes[o.key]?.rec || o.dwg || null; // details saved by hand win over the standard drawing's
   // columns and beams (otstructure.js): the drawing's, read once per build; an OT's own part of them goes into its
@@ -645,6 +646,34 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
       },
     }).catch(fail);
   }
+  // 🎞 the floor film (plan3d-film.js chapters): over the whole floor, then into up to 3 chosen OTs, in the order ticked
+  function floorBox() {
+    const keys = new Set(ots.map(o => o.key));
+    floorPick = floorPick.filter(k => keys.has(k));
+    if (!floorPick.length) floorPick = [(selected || [...ots].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))[0]).key];
+    const sorted = [...ots].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const chosen = () => floorPick.map(k => ots.find(o => o.key === k)).filter(Boolean);
+    const play = (record, quality) => {
+      const list = chosen(), out = list.filter(o => !tour.parts.route(o)?.d);
+      if (out.length) toast(`${out.map(o => o.name).join(', ')}: no door onto a passage found, so the film does not go in${out.length === list.length ? '. Choose another OT.' : ''}`);
+      if (out.length === list.length) return;
+      startTour(record, true, { floor: list.filter(o => !out.includes(o)), quality });
+    };
+    return h('div.p3-floorfilm',
+      h('b', `🎞 Floor film: all ${ots.length} OTs, then inside`),
+      h('div.p3-floorpick', sorted.map(o => {
+        const n = floorPick.indexOf(o.key);
+        return h('label.p3-check', { title: n >= 0 ? `Number ${n + 1} to go into` : 'Tick to go into this OT too (up to 3)' },
+          h('input', { type: 'checkbox', ...(n >= 0 ? { checked: true } : {}), ...(n < 0 && floorPick.length >= 3 ? { disabled: true } : {}),
+            onchange: e => { floorPick = e.target.checked ? [...floorPick, o.key].slice(0, 3) : floorPick.filter(k => k !== o.key); drawSide(); } }),
+          `${n >= 0 ? `${n + 1}. ` : ''}${o.name.replace(/\s*\d{3,5}\s*-?\s*[xX×]\s*\d{3,5}\s*(MM)?\.?\s*$/i, '')}`);
+      })),
+      h('div.toolbar',
+        h('button.btn.small', { type: 'button', title: 'Play it: the whole floor, the flight over every OT, then into the ticked OTs one after another', onclick: () => play(false) }, '🎞 Floor film'),
+        h('button.btn.small', { type: 'button', title: 'Make the floor film as a 1080p MP4', onclick: () => play(true, '1080p') }, '🎞 Save (1080p)'),
+        h('button.btn.small', { type: 'button', title: 'Make the floor film as a 4K MP4 and a 1080p copy. It takes a while: keep this tab open.', onclick: () => play(true, '4k') }, '🎞 Save 4K')),
+      h('small.muted', `Goes into ${chosen().map(o => o.name).join(', then ')} (tick up to 3, in the order to visit).`));
+  }
   // the top of the side panel: every OT of the drawing with its 3D button, and what was chosen for it
   function finishBox() {
     const sorted = [...ots].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -720,6 +749,7 @@ function build(stage, side, plan, meta, finishes, fileId, title) {
           h('button.btn.small', { type: 'button', title: 'Play the client film of this OT: from the drawing, through the passage, into the theatre', onclick: () => startTour(false, true) }, '🎞 Client film'),
           h('button.btn.small', { type: 'button', title: 'Make the client film as a 1080p MP4 (30 fps, voice and music): a few minutes', onclick: () => startTour(true, true, { quality: '1080p' }) }, '🎞 Save film (1080p, quick)'),
           h('button.btn.small', { type: 'button', title: 'Make the client film as a 4K MP4, and a 1080p copy. It takes a while: keep this tab open.', onclick: () => startTour(true, true, { quality: '4k' }) }, '🎞 Save 4K film'),
+          ots.length > 1 ? floorBox() : null,
           h('p.muted', selected ? `Walks into ${selected.name}. Sound on.` : 'Walks from the corridor into the OT with the longest corridor outside. Tap an OT first to choose it. Sound on.')),
         h('div.toolbar', h('label.p3-check', h('input', { type: 'checkbox', ...(showLabels ? { checked: true } : {}), onchange: e => { showLabels = e.target.checked; rebuild(); } }), ' Room names'),
           h('label.p3-check', h('input', { type: 'checkbox', ...(showFitted ? { checked: true } : {}), onchange: e => { showFitted = e.target.checked; rebuild(); } }), ' Finished OTs'),

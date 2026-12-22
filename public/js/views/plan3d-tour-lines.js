@@ -114,6 +114,22 @@ export const TOUR_LINES = {
     show: "This is your operation theatre complex, built in 3D from your own drawing: every theatre, clean passage and support room, just as it is drawn. We will take you into the operation theatre.",
     say: "This is your operation theatre complex, built in 3D from your own drawing: every theatre, clean passage and support room, just as it is drawn. We will take you into the operation theatre.",
   },
+  // the floor film (many OTs): the whole floor, the flight over it, the next theatre
+  film_floor_all: {
+    title: "The whole floor",
+    show: "This is your complete operation theatre floor, built in 3D from your own drawing. Every theatre rises as a self-standing modular system, with no civil work.",
+    say: "This is your complete operation theatre floor, built in 3D from your own drawing. Every theatre rises as a self-standing modular system, with no civil work.",
+  },
+  film_floor_pass: {
+    title: "Theatre by theatre",
+    show: "Each theatre is built to its own size, with its own doors and its own walls, just as the drawing shows them. Now, let us go inside.",
+    say: "Each theatre is built to its own size, with its own doors and its own walls, just as the drawing shows them. Now, let us go inside.",
+  },
+  film_next: {
+    title: "The next theatre",
+    show: "Now, the next operation theatre.",
+    say: "Now, the next operation theatre.",
+  },
   film_rise: {
     title: "Self-standing system",
     show: "Every wall and ceiling is a self-standing modular system. It stands on its own frame, so there is no civil work.",
