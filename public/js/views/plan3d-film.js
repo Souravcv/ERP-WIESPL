@@ -11,6 +11,7 @@
 import { h } from '../ui.js';
 import { TOUR_LINES } from './plan3d-tour-lines.js';
 import { markImage } from './plan3d-art.js';
+import { orVideos } from './panels3d.js';
 
 const EYE = 1.6, FPS = 30, END_CARD = 7, FOV = 55;
 const clamp01 = x => Math.max(0, Math.min(1, x));
@@ -60,6 +61,46 @@ function drawEntrance(g, W, Hh, ot) {
   tile(40, '21.5 °C', 'Temperature'); tile(362, '52 %', 'Humidity (RH)'); tile(684, '+15 Pa', 'Air pressure');
   const chip = (x, k, on) => { g.fillStyle = on ? '#2f8f57' : 'rgba(255,255,255,.12)'; g.beginPath(); g.roundRect(x, 478, 232, 64, 32); g.fill(); g.fillStyle = '#fff'; g.font = '600 26px Segoe UI, sans-serif'; g.fillText(`${k} ${on ? 'ON' : 'OFF'}`, x + 22, 511); };
   chip(40, 'AHU', true); chip(284, 'UV', false); chip(528, 'Fumigation', false); chip(772, 'Night', false);
+}
+
+// the surgery on the OT's wall monitor (or on the control panel's screen when the OT has no monitor): a real video
+// from data/media/or when this server has one, else a drawn endoscope picture
+async function surgeryScreen(T, S) {
+  const mesh = S.monitor?.screen || (S.rec ? S.panel?.screen : null);
+  if (!mesh) return null;
+  const v = (await orVideos().catch(() => []))[0] || null;
+  if (v) await new Promise(ok => { if (v.readyState >= 2) ok(); else { v.addEventListener('loadeddata', ok, { once: true }); setTimeout(ok, 5000); } });
+  const ok = v && v.readyState >= 2 && v.videoWidth;
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 576; const g = c.getContext('2d');
+  const tex = new T.CanvasTexture(c); tex.encoding = T.sRGBEncoding;
+  const mat = new T.MeshBasicMaterial({ map: tex, toneMapped: false }), was = mesh.material;
+  const W = c.width, Hh = c.height;
+  return {
+    v: ok ? v : null, from: ok ? v.currentTime : 0, always: !!S.monitor?.screen,
+    on(x) { mesh.material = x ? mat : was; },
+    draw(t) {
+      g.fillStyle = '#000'; g.fillRect(0, 0, W, Hh);
+      if (ok) { const k = Math.max(W / v.videoWidth, Hh / v.videoHeight), sw = W / k, sh = Hh / k; g.drawImage(v, (v.videoWidth - sw) / 2, (v.videoHeight - sh) / 2, sw, sh, 0, 0, W, Hh); }
+      else { // drawn: the round endoscope view, tissue moving a little, an instrument
+        const cx = W / 2 + 26 * Math.sin(t * 0.6), cy = Hh / 2 + 16 * Math.cos(t * 0.45), gr = g.createRadialGradient(cx, cy, 12, W / 2, Hh / 2, Hh * 0.47);
+        gr.addColorStop(0, '#ffd8c8'); gr.addColorStop(0.4, '#d9705f'); gr.addColorStop(0.8, '#6a1a17'); gr.addColorStop(1, '#000');
+        g.fillStyle = gr; g.beginPath(); g.arc(W / 2, Hh / 2, Hh * 0.46, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = 'rgba(255,235,225,.35)'; g.lineWidth = 5; for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(W / 2 + 60 * Math.sin(i * 1.7 + t * 0.3), Hh / 2 + 40 * Math.cos(i * 2.3), 40 + i * 22, 0.3 + i, 1.4 + i); g.stroke(); }
+        g.strokeStyle = '#c9ced4'; g.lineWidth = 12; g.lineCap = 'round'; g.beginPath(); g.moveTo(W * 0.86, Hh * 0.1); g.lineTo(W / 2 + 70 + 30 * Math.sin(t * 1.1), Hh / 2 + 20 + 14 * Math.sin(t * 0.8)); g.stroke();
+      }
+      g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, 0, W, 54);
+      g.fillStyle = '#fff'; g.font = '600 28px Segoe UI, sans-serif'; g.textBaseline = 'middle'; g.fillText('Endo Cam · 4K · WIESPL Digital OR', 22, 28);
+      g.fillStyle = '#e53935'; g.beginPath(); g.arc(W - 110, 28, 10, 0, Math.PI * 2); g.fill(); g.fillStyle = '#fff'; g.fillText('REC', W - 92, 28);
+      tex.needsUpdate = true;
+    },
+    async seek(t) { // making the file: the video frame for this moment of the film
+      if (!this.v || !v.duration) return;
+      const want = (this.from + t) % v.duration;
+      if (Math.abs(v.currentTime - want) < 0.004) return;
+      await new Promise(done => { const tm = setTimeout(done, 1500); v.addEventListener('seeked', () => { clearTimeout(tm); done(); }, { once: true }); v.currentTime = want; });
+    },
+    dispose() { mesh.material = was; tex.dispose(); mat.dispose(); if (ok) v.pause(); },
+  };
 }
 
 // ctx: the tour's ctx plus film(o) (fit o for the film, null: back to normal), fixtures(), box(), layers(), ambient(k),
@@ -217,6 +258,39 @@ export function createFilm(ctx, parts) {
       let lo = 0, hi = 1; for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (ease(m) < f) lo = m; else hi = m; } // ease(k) = f
       winAt = Math.max(0.3, Math.min(0.82, ((0.3 + lo * (11 - 0.6)) / 11) - 0.06)); // the scene is about 11 s, the turn from 0.3 s to the end
     }
+    // a checked OT (its details): each wall in turn, facing the door, left, right, the door wall; the voice names what
+    // is on it, one line per item, each name on screen as it is said. Then the wall monitor with the surgery on it.
+    const REC = S.rec && S.walls ? S : null, recScenes = [];
+    let recLast = null;
+    if (REC) {
+      const ITEM = { panel: 'Surgeon’s control panel', xray: 'X-ray viewer', board: 'Writing board', passbox: 'Pass box', store: 'Built-in storage · glass doors', picture: 'Picture · floor to ceiling', monitor: 'Wall monitor · live surgical video' };
+      let prev = P_ceil;
+      for (const q of S.risers) things.push([q.x, q.z]); // the wall shots also look past the corner risers
+      for (const n of [3, 2, 4, 1]) {
+        const w = S.walls[n], glass = n === 3 && !!S.front;
+        if (!w || (!w.items.length && !glass)) continue;
+        const its = w.items, tx = its.length ? its.reduce((a, q) => a + q.x, 0) / its.length : w.x, tz = its.length ? its.reduce((a, q) => a + q.z, 0) / its.length : w.z;
+        const spread = its.length ? 2 * Math.max(...its.map(q => Math.hypot(q.x - tx, q.z - tz) + q.w / 2)) : w.len * 0.6;
+        // far enough back to see all of it (the picture is about 88° wide), standing clear of the pendants: further
+        // back or a little to the side before any nearer than that
+        const Q = { x: tx, z: tz, inX: w.inX, inZ: w.inZ }, need = Math.max(2.2, spread * 0.72 + 0.5), places = [];
+        for (const dd of [need, need + 0.5, need + 1.0, need - 0.3]) for (const lat of [0, 0.6, -0.6, 1.2, -1.2]) places.push(facing(Q, dd, lat));
+        const pose = view(tx, 1.4, tz, [...places, facing(Q, need - 0.5), [cx, cz]]);
+        const lead = n === 3 ? (glass ? 'film_w_front_glass' : 'film_w_front') : { 2: 'film_w_left', 4: 'film_w_right', 1: 'film_w_door' }[n];
+        const head = { 3: glass ? 'Facing the door · full-height glass' : 'Facing the door', 2: 'On the left', 4: 'On the right', 1: 'Beside the door' }[n];
+        const from = prev;
+        recScenes.push({ key: 'film_wall' + n, parts: [lead, ...its.map(q => 'film_i_' + q.k)], texts: [head, ...its.map(q => ITEM[q.k])], min: 6, vAt: 0.9, inside: true,
+          go: (lt, dur) => lerpPose(from, pose, ease(seg(lt, 0, Math.min(3.4, dur * 0.45)))) });
+        prev = pose;
+      }
+      const M = S.monitor;
+      if (M) {
+        const pose = view(M.x, M.y, M.z, [facing(M, 2.1), facing(M, 2.1, 0.5), facing(M, 2.1, -0.5), facing(M, 2.6), facing(M, 1.7)]), from = prev;
+        recScenes.push({ key: 'film_monitor', min: 8, vAt: 0.9, inside: true, labels: [[0.12, 'Live surgical video · 4K wall monitor']], go: (lt, dur) => lerpPose(from, pose, ease(seg(lt, 0, Math.min(3.2, dur * 0.4)))) });
+        prev = pose;
+      }
+      recLast = prev;
+    }
     const scenes = [
       { key: 'film_plan', min: 10, vAt: 1.6, labels: [[0.12, `${project || 'Your project'} · OT complex`]], pin: name,
         go: (lt, dur) => lerpPose(P_full, P_ot, ease(seg(lt, 2.2, dur - 0.3))), outside: true, rise: () => 0.03, glow: () => 1 },
@@ -235,19 +309,20 @@ export function createFilm(ctx, parts) {
       // with windows: the voice tells of the privacy film, which turns the glass frosted for a moment, then clear again
       { key: winAt ? 'film_inside_win' : 'film_inside', min: 11, vAt: 1.0, labels: [[0.1, name], winAt ? [winAt, 'Clear glass windows · switchable privacy film'] : null].filter(Boolean), inside: true, smart: winAt ? (lt, dur) => lt > dur * (winAt + 0.07) && lt < dur - 0.6 : null, door: lt => 1 - soft(seg(lt, 0.6, 3)), shadows: true,
         go: (lt, dur) => ({ ...P_in, yaw: P_in.yaw - Math.PI * 2 * ease(seg(lt, 0.3, dur - 0.3)) }) },
-      F && { key: frontPic ? (C?.where === 'front' ? 'film_front_store' : 'film_front') : (C?.where === 'front' ? 'film_front_storeonly' : 'film_front_plain'), min: 7, vAt: 0.9,
+      !REC && F && { key: frontPic ? (C?.where === 'front' ? 'film_front_store' : 'film_front') : (C?.where === 'front' ? 'film_front_storeonly' : 'film_front_plain'), min: 7, vAt: 0.9,
         labels: [[0.15, ['Full-height glass', frontPic && 'picture panel', C?.where === 'front' && 'built-in storage'].filter(Boolean).join(' · ')]], inside: true, go: (lt, dur) => lerpPose(P_in, P_front, ease(seg(lt, 0, Math.min(3.6, dur * 0.6)))) },
       { key: (riser ? 'film_walls' : 'film_walls_nr') + wsfx, min: 10, vAt: 0.5, inside: true, labels: [[0.05, WL[1]], riser ? [0.4, 'Return-air risers'] : null, [0.72, 'Seamless ceiling']].filter(Boolean),
-        go: (lt, dur) => { const k = lt / dur; return k < 0.32 ? lerpPose(P_front, P_wallA, ease(seg(k, 0, 0.3))) : k < 0.66 ? lerpPose(P_wallA, P_riser, ease(seg(k, 0.32, 0.62))) : lerpPose(P_riser, P_ceil, ease(seg(k, 0.66, 0.95))); } },
-      P_pic && { key: 'film_picture_side', min: 6.5, vAt: 0.9, inside: true, labels: [[0.18, 'Printed picture glass · floor to ceiling']], go: (lt, dur) => lerpPose(P_ceil, P_pic, ease(seg(lt, 0, Math.min(3.4, dur * 0.6)))) },
-      P_store && { key: { front: 'film_storage_front', left: 'film_storage_left', door: 'film_storage_door' }[C.where] || 'film_storage', min: 6.5, vAt: 0.9, inside: true, labels: [[0.18, 'Built-in storage · 60% glass doors']], go: (lt, dur) => lerpPose(P_pic || P_ceil, P_store, ease(seg(lt, 0, Math.min(3.4, dur * 0.6)))) },
+        go: (lt, dur) => { const k = lt / dur; return k < 0.32 ? lerpPose(REC ? P_in : P_front, P_wallA, ease(seg(k, 0, 0.3))) : k < 0.66 ? lerpPose(P_wallA, P_riser, ease(seg(k, 0.32, 0.62))) : lerpPose(P_riser, P_ceil, ease(seg(k, 0.66, 0.95))); } },
+      !REC && P_pic && { key: 'film_picture_side', min: 6.5, vAt: 0.9, inside: true, labels: [[0.18, 'Printed picture glass · floor to ceiling']], go: (lt, dur) => lerpPose(P_ceil, P_pic, ease(seg(lt, 0, Math.min(3.4, dur * 0.6)))) },
+      !REC && P_store && { key: { front: 'film_storage_front', left: 'film_storage_left', door: 'film_storage_door' }[C.where] || 'film_storage', min: 6.5, vAt: 0.9, inside: true, labels: [[0.18, 'Built-in storage · 60% glass doors']], go: (lt, dur) => lerpPose(P_pic || P_ceil, P_store, ease(seg(lt, 0, Math.min(3.4, dur * 0.6)))) },
       // "opposite the storage" only when the storage is on the other side wall
       // "opposite the storage" only when the storage is on the wall across the room
-      P_surg && { key: 'film_surgeon' + (P_store && { left: 'right', right: 'left', front: 'door', door: 'front' }[S.surgeonWall] === C.where ? '' : '_ns') + (S.xray ? '' : '_nx') + (Bd ? '' : '_nb'), min: 8, vAt: 1.0, inside: true, labels: [[0.16, ['Control panel', S.xray && 'X-ray viewer', Bd && 'Writing board'].filter(Boolean).join(' · ')]], go: (lt, dur) => lerpPose(P_store || P_pic || P_ceil, P_surg, ease(seg(lt, 0, Math.min(3.6, dur * 0.55)))) },
+      !REC && P_surg && { key: 'film_surgeon' + (P_store && { left: 'right', right: 'left', front: 'door', door: 'front' }[S.surgeonWall] === C.where ? '' : '_ns') + (S.xray ? '' : '_nx') + (Bd ? '' : '_nb'), min: 8, vAt: 1.0, inside: true, labels: [[0.16, ['Control panel', S.xray && 'X-ray viewer', Bd && 'Writing board'].filter(Boolean).join(' · ')]], go: (lt, dur) => lerpPose(P_store || P_pic || P_ceil, P_surg, ease(seg(lt, 0, Math.min(3.6, dur * 0.55)))) },
+      ...recScenes,
       P_dig && { key: 'film_digital', min: 16, vAt: 1.0, inside: true, labels: [[0.04, 'WIESPL Digital OR · control at the surgeon’s panel'], [0.3, '4K multi-camera recording · live streaming'], [0.55, 'PACS · DICOM · HMS integration'], [0.78, 'Central OR server · surgery schedule display']],
-        go: (lt, dur) => { const k = lt / dur; return k < 0.45 ? lerpPose(P_surg || P_store || P_front, P_dig, ease(seg(k, 0, 0.25))) : lerpPose(P_dig, P_dig2, ease(seg(k, 0.45, 0.75))); } },
+        go: (lt, dur) => { const k = lt / dur; return k < 0.45 ? lerpPose(recLast || P_surg || P_store || P_front, P_dig, ease(seg(k, 0, 0.25))) : lerpPose(P_dig, P_dig2, ease(seg(k, 0.45, 0.75))); } },
       { key: S.pendants.length ? 'film_centre' : 'film_centre_np', min: 10, vAt: 0.9, inside: true, labels: [[0.12, 'Laminar airflow plenum'], S.pendants.length ? [0.55, 'Surgeon’s and anaesthesia pendants'] : null].filter(Boolean),
-        go: (lt, dur) => { const k = lt / dur, from = P_dig2 || P_surg || P_store || P_front; return k < 0.4 ? lerpPose(from, P_centre, ease(seg(k, 0, 0.36))) : lerpPose(P_centre, P_plenum, ease(seg(k, 0.42, 0.9))); } },
+        go: (lt, dur) => { const k = lt / dur, from = P_dig2 || recLast || P_surg || P_store || P_front; return k < 0.4 ? lerpPose(from, P_centre, ease(seg(k, 0, 0.36))) : lerpPose(P_centre, P_plenum, ease(seg(k, 0.42, 0.9))); } },
       { key: 'film_floor', min: 6, vAt: 0.6, inside: true, labels: [[0.18, 'Antistatic vinyl floor · coved']], go: (lt, dur) => lerpPose(P_plenum, P_floor, ease(seg(lt, 0, Math.min(3.4, dur * 0.65)))) },
       { key: 'film_close', min: 11, vAt: 1.4, cut: true, outside: true, go: (lt, dur) => (lt < 0.5 ? P_floor : lerpPose(P_high, P_far, ease(seg(lt, 0.6, dur)))), roof: () => 0 },
     ].filter(Boolean);
@@ -292,6 +367,7 @@ export function createFilm(ctx, parts) {
     const ws = R.walkStart, on = n => (t < ws ? 0 : clamp01((t - ws - 0.35 - n * 0.42) / 0.5));
     R.order.forEach((p, n) => { const k = on(n); if (k !== p.k) { p.k = k; p.mesh.material.color.setScalar(0.07 + 0.93 * k); if (p.light) p.light.intensity = 0.55 * k; } });
     if (R.inside) ctx.ambient(t < ws ? 0.04 : 0.04 + 0.08 * clamp01((t - ws) / (0.9 + R.order.length * 0.42)));
+    if (R.screen) { const on = R.screen.always || s.key === 'film_digital'; if (on !== R.scrOn) { R.scrOn = on; R.screen.on(on); } if (on && inside) R.screen.draw(t); }
     R.n = (R.n || 0) + 1;
     if (R.shadowNext || (s.shadows && (!R.ac || R.n % 3 === 0))) { ctx.shadows?.(); R.shadowNext = false; }
     // labels: one at a time, each until the next (or the scene's end)
@@ -355,15 +431,28 @@ export function createFilm(ctx, parts) {
       for (const c of B.group.children) { if (c === B.corr.strip) { for (const k of c.children) take(k); } else take(c); } }
     run = { ...B, risers, near: camera.near, hemi, hemiWas: hemi?.intensity ?? 0, idx: -1, inside: null, riseWas: null, doorWas: null, fov: camera.fov, exposure: renderer.toneMappingExposure, pr: renderer.getPixelRatio() };
     stage.filmState = () => run && Object.assign(run, { camera }); // for checking from the console
-    const dec = new OfflineAudioContext(1, 1, 48000), voices = await parts.loadVoices([...new Set(run.scenes.map(s => s.key))], dec);
+    const dec = new OfflineAudioContext(1, 1, 48000), voices = await parts.loadVoices([...new Set(run.scenes.flatMap(s => s.parts || [s.key]))], dec);
+    for (const s of run.scenes) if (s.parts) { // one line after another, a short pause between; a missing clip is a silence as long as its words
+      const GAP = 0.35, sr = dec.sampleRate, lens = s.parts.map(k => voices[k] ? voices[k].length : Math.round((TOUR_LINES[k].say.split(' ').length / 2.6) * sr));
+      s.at = []; let n = 0; lens.forEach(l => { s.at.push(n / sr); n += l + Math.round(GAP * sr); }); n -= Math.round(GAP * sr);
+      if (s.parts.some(k => voices[k])) {
+        const buf = dec.createBuffer(1, Math.max(1, n), sr), ch = buf.getChannelData(0);
+        s.parts.forEach((k, i) => { if (voices[k]) ch.set(voices[k].getChannelData(0), Math.round(s.at[i] * sr)); });
+        voices[s.key] = buf;
+      } else voices[s.key] = null;
+      s.vlen = n / sr;
+    }
     let t = 0;
     for (const s of run.scenes) {
-      s.voice = voices[s.key]; const vd = s.voice ? s.voice.duration : TOUR_LINES[s.key].say.split(' ').length / 2.6;
+      s.voice = voices[s.key]; const vd = s.voice ? s.voice.duration : s.vlen ?? TOUR_LINES[s.key].say.split(' ').length / 2.6;
       s.start = t; s.dur = Math.max(s.min, s.vAt + vd + 0.9); t += s.dur;
+      if (s.parts) s.labels = s.texts.map((tx, i) => [Math.max(0.03, (s.vAt + s.at[i] - 0.15) / s.dur), tx]);
       if (s.key === 'film_walk') run.walkStart = s.start;
     }
     run.walkStart ??= 1e9; run.end = t; run.total = t + END_CARD;
     ctx.smartFilm?.(false); run.smartWas = false; // windows start clear
+    run.screen = await surgeryScreen(T, o.fit.spots);
+    if (run.screen?.v && !record && !still) run.screen.v.play().catch(() => {});
     { const rise = run.scenes.find(x => x.key === 'film_rise'), pas = run.scenes.find(x => x.key === 'film_passage'), K = run.keys;
       run.path = posePath([[rise.start, K.P_ot], [rise.start + rise.dur * 0.72, K.P_obl], [pas.start + pas.dur * 0.5, K.P_above], [pas.start + pas.dur, K.P_eye]]); }
     camera.rotation.order = 'YXZ'; camera.fov = FOV; camera.updateProjectionMatrix(); renderer.toneMappingExposure = 0.95;
@@ -450,6 +539,7 @@ export function createFilm(ctx, parts) {
         if (err) throw err;
         const t = i / FPS, sc = R.scenes.find(x => t < x.start + x.dur) || R.scenes[R.scenes.length - 1], N = (sc.outside || sc.dip || sc.cut ? 3 : 2) - (quick ? 1 : 0);
         const step = 0.5 / (N * FPS); // a half-frame shutter
+        if (R.screen?.v && !(sc.outside || sc.cut)) await R.screen.seek(t);
         for (let j = 0; j < N; j++) {
           apply(Math.max(0, t + (j - (N - 1) / 2) * step), j === 0 ? 1 / FPS - (N - 1) * step : step);
           camera.setViewOffset(W, Hh, JIT[N][j][0], JIT[N][j][1], W, Hh); ctx.draw();
@@ -492,7 +582,7 @@ export function createFilm(ctx, parts) {
     cur.ac?.close().catch(() => {});
     cur.r.d?.setOpen?.(1); if (cur.hemi) cur.hemi.intensity = cur.hemiWas; ctx.smartFilm?.(null); // the window film as the viewer had it
     for (const e of cur.risers) { e.obj.scale.y = 1; e.obj.position.y = e.y0; } camera.near = cur.near; camera.updateProjectionMatrix();
-    cur.air?.dispose(); cur.group.userData.dispose?.(); cur.group.userData.disposeFilm?.(); ctx.scene.remove(cur.group);
+    cur.screen?.dispose(); cur.air?.dispose(); cur.group.userData.dispose?.(); cur.group.userData.disposeFilm?.(); ctx.scene.remove(cur.group);
     box.classList.add('hidden'); note.classList.add('hidden'); stage.classList.remove('p3-touring');
     camera.rotation.order = 'XYZ'; camera.fov = cur.fov; renderer.toneMappingExposure = cur.exposure; renderer.setPixelRatio(cur.pr); ctx.scene.background = cur.bg ?? null;
     ctx.hold(false); ctx.resize?.();

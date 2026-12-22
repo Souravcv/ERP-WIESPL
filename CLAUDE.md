@@ -41,7 +41,10 @@ memory do not move between computers).
   size, shape, door, North, items per wall (walls 1–4 from the main door: 1 door, 2 left, 3 facing, 4 right). Saved as `rec` in `<id>.finishes.json`;
   once "Checked", the OT is built from it, not from the drawing's lines (`fitOtRoom` opt.rec → `fromRecord`: its own four walls at the checked size, doors where set; items placed by
   `layoutWall`, which the 🖨 wall sheet `wallSheet` also uses), the film follows it (`filmFromRecord`), "Send to the detailed form" fills the form (`briefFields`).
-  `side` = where wall 1 is on the plan; walls 2–4 go clockwise. Next: step C (film script and surgery video from it).
+  `side` = where wall 1 is on the plan; walls 2–4 go clockwise. The film of a checked OT (step C, `plan3d-film.js`): after the look round, one shot per wall with items (facing, left, right, door wall),
+  the voice joined from `film_w_*` (the wall) + `film_i_*` (each item) clips, the caption naming each item as it is said; the surgery plays on the record's wall monitor (`film_monitor` shot),
+  else on the control panel during `film_digital`: a video from data/media/or, else drawn. New voice lines: add to `plan3d-tour-lines.js`, then `tools/tour-voice.mjs <keys>`.
+  Wall items keep 0.6 m clear of the corners when the OT has corner risers. Columns in the drawing still show inside a checked OT (step E).
 - Company stamp and signatures: `server/signatures.js`, `js/signs.js`; printed only where an approval exists (`js/views/print.js`).
 
 ## Decisions already made (do not undo without asking)

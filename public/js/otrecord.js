@@ -56,7 +56,8 @@ export function layoutWall(rec, n, H = rec.height) {
     for (const x of here) { items.push({ ...x, t: t0 + x.w / 2 }); t0 += x.w + GAP; }
   }
   // the stretches of wall between the doors; each item goes to the nearest stretch with room left for it
-  let free = [[0.05, L - 0.05]];
+  const m = rec.ceiling?.risers ? 0.6 : 0.05; // the return-air risers stand in the corners
+  let free = [[m, L - m]];
   for (const d of doors) { const lo = d.t - d.w / 2 - 0.15, hi = d.t + d.w / 2 + 0.15; free = free.flatMap(([a, b]) => (hi <= a || lo >= b ? [[a, b]] : [[a, lo], [hi, b]].filter(([x, y]) => y - x > 0.3))); }
   const segs = free.map(([a, b]) => ({ a, b, items: [], room: b - a + GAP }));
   items.sort((p, q) => p.t - q.t);
@@ -73,7 +74,7 @@ export function layoutWall(rec, n, H = rec.height) {
     for (let i = list.length - 1; i >= 0; i--) { const q = list[i], end = i === list.length - 1 ? sg.b : list[i + 1].t - list[i + 1].w / 2 - GAP; q.t = Math.min(q.t, end - q.w / 2); }
     for (const q of list) q.fits = fits;
   }
-  for (const it of items) { it.t = Math.max(it.w / 2 + 0.05, Math.min(L - it.w / 2 - 0.05, it.t)); it.fits ??= false; }
+  for (const it of items) { it.t = Math.max(it.w / 2 + m, Math.min(L - it.w / 2 - m, it.t)); it.fits ??= false; }
   return { L, doors, items };
 }
 

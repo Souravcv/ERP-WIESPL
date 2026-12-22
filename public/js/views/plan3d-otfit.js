@@ -728,13 +728,16 @@ export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
     const NAME = { 1: 'door', 2: 'left', 3: 'front', 4: 'right' };
     spots.entry = spots.doors.find(dd => dd.main) || spots.doors[0] || null;
     const sideObj = n => { const S = opt.sides[sideOfWall(rec.side, n)]; return { S, sd: sides.find(q => q.along === S.along && Math.abs(q.fixed - S.fixed) < 1e-6) }; };
+    spots.rec = rec; spots.walls = {}; // for the film: each wall's middle and what is on it, in the record's order
     for (const n of [1, 2, 3, 4]) {
       const { S, sd } = sideObj(n); if (!sd) continue;
-      for (const it of layoutWall(rec, n, H).items) {
+      const lay = layoutWall(rec, n, H), [inX, inZ] = inOf(sd), mt = S.at(lay.L / 2), pl = sd.plane ?? sd.fixed, wall = spots.walls[n] = { n, name: NAME[n], items: [], x: sd.along === 'x' ? mt : pl, z: sd.along === 'x' ? pl : mt, inX, inZ, len: lay.L };
+      for (const it of lay.items) {
         const t = S.at(it.t), run = allRuns.find(r => r.s === sd && t >= r.from - 0.05 && t <= r.to + 0.05);
         if (!run) continue;
         used.add(run); const W2 = onRun(run), [x, z] = W2.xz(t, 0.01), here = { x, z, inX: W2.inX, inZ: W2.inZ, wall: NAME[n] };
-        if (it.k === 'panel') { W2.box(1.15, 0.78, 0.02, kit.dark, t, 1.45, 0.01); W2.plane2(1.02, 0.62, kit.panelUi, t, 1.45, 0.022); spots.panel = { ...here, y: 1.45 }; spots.surgeonWall = NAME[n]; }
+        wall.items.push({ k: it.k, x, z, y: it.y || 1.4, w: it.w });
+        if (it.k === 'panel') { W2.box(1.15, 0.78, 0.02, kit.dark, t, 1.45, 0.01); const scr = W2.plane2(1.02, 0.62, kit.panelUi, t, 1.45, 0.022); spots.panel = { ...here, y: 1.45, screen: scr }; spots.surgeonWall = NAME[n]; }
         else if (it.k === 'xray') { W2.box(0.86, 0.6, 0.02, kit.ssDark, t, 1.5, 0.01); W2.plane2(0.8, 0.55, kit.xray, t, 1.5, 0.022); spots.xray = true; }
         else if (it.k === 'board') boardAt(W2, t);
         else if (it.k === 'store') cabinetsOn(run, Math.max(2, Math.round((it.w - 0.1) / 0.73)), t, NAME[n]);
@@ -742,7 +745,7 @@ export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
         else if (it.k === 'passbox') { // stainless frame, glass door with its handle, interlock light
           W2.box(0.68, 0.68, 0.03, kit.ss, t, it.y, 0.015); W2.box(0.52, 0.52, 0.01, kit.cabGlass, t, it.y, 0.032); W2.box(0.03, 0.16, 0.03, kit.ssDark, t + 0.2, it.y, 0.05);
           W2.box(0.05, 0.02, 0.01, kit.ledCool, t, it.y + 0.3, 0.032); (spots.passboxes ||= []).push({ ...here, y: it.y });
-        } else if (it.k === 'monitor') { W2.box(1.1, 0.65, 0.04, kit.dark, t, it.y, 0.02); W2.plane2(1.02, 0.57, kit.scope, t, it.y, 0.042); spots.monitor = { ...here, y: it.y }; }
+        } else if (it.k === 'monitor') { W2.box(1.1, 0.65, 0.04, kit.dark, t, it.y, 0.02); const scr = W2.plane2(1.02, 0.57, kit.scope, t, it.y, 0.042); spots.monitor = { ...here, y: it.y, screen: scr }; }
       }
     }
     if (opt.layout === 'entry') { // the film: the wall facing the door is glass
@@ -750,6 +753,7 @@ export function fitOtRoom(T, kit, room, finish, wallH, rayDist, opt = {}) {
       if (front?.meshes) for (const m of front.meshes) if (m.userData.part === 'wallLow' || m.userData.part === 'wallHigh') { m.material = kit.frontGlass; m.userData.part = 'wallFront'; }
       for (const c of corners) if (c.A === front || c.Bs === front) for (const m of c.meshes) { m.material = kit.frontGlass; m.userData.part = 'wallFront'; }
       const fr = front && bestRun(front); if (fr) { const W2 = onRun(fr), [x, z] = W2.xz(W2.mid, 0.01); spots.front = { x, z, y: 1.5, w: W2.len, inX: W2.inX, inZ: W2.inZ }; }
+      else if (front && spots.walls[3]) { const w = spots.walls[3]; spots.front = { x: w.x, z: w.z, y: 1.5, w: w.len, inX: w.inX, inZ: w.inZ }; } // its stretches all taken by items
     }
   };
   if (rec) placeFromRecord();

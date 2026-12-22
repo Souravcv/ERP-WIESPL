@@ -334,4 +334,70 @@ export const TOUR_LINES = {
     show: "This is WIESPL Digital OR From the surgeon’s control panel, the whole theatre is run at the touch of a button. 4K cameras record and stream every surgery, filed with the patient’s record. Images come in from PACS and the hospital system, and live surgery can be broadcast for teaching and teleconferencing. A central server connects every theatre, and shows the surgery schedule across the complex.",
     say: "This is Wee-spell Digital O.R. From the surgeon’s control panel, the whole theatre is run at the touch of a button. Four K cameras record and stream every surgery, filed with the patient’s record. Images come in from PACS and the hospital system, and live surgery can be broadcast for teaching and teleconferencing. A central server connects every theatre, and shows the surgery schedule across the complex.",
   },
+  // the film of an OT whose details are checked: each wall in turn (a lead line, then one line per item on it)
+  film_w_front_glass: {
+    title: "Facing the door",
+    show: "Facing the door is a full height glass wall.",
+    say: "Facing the door is a full height glass wall.",
+  },
+  film_w_front: {
+    title: "Facing the door",
+    show: "On the wall facing the door.",
+    say: "On the wall facing the door.",
+  },
+  film_w_left: {
+    title: "Left wall",
+    show: "On the left.",
+    say: "On the left.",
+  },
+  film_w_right: {
+    title: "Right wall",
+    show: "On the right.",
+    say: "On the right.",
+  },
+  film_w_door: {
+    title: "Door wall",
+    show: "And on the wall beside the door.",
+    say: "And on the wall beside the door.",
+  },
+  film_i_panel: {
+    title: "Control panel",
+    show: "The surgeon’s control panel, to run the whole theatre at a touch.",
+    say: "The surgeon's control panel, to run the whole theatre at a touch.",
+  },
+  film_i_xray: {
+    title: "X-ray viewer",
+    show: "An X-ray viewer.",
+    say: "An X-ray viewer.",
+  },
+  film_i_board: {
+    title: "Writing board",
+    show: "A writing board.",
+    say: "A writing board.",
+  },
+  film_i_passbox: {
+    title: "Pass box",
+    show: "A pass box, to pass sterile items in without opening the door.",
+    say: "A pass box, to pass sterile items in without opening the door.",
+  },
+  film_i_store: {
+    title: "Storage",
+    show: "Built-in storage, with glass fronted doors.",
+    say: "Built-in storage, with glass fronted doors.",
+  },
+  film_i_picture: {
+    title: "Picture",
+    show: "A calming picture, from floor to ceiling.",
+    say: "A calming picture, from floor to ceiling.",
+  },
+  film_i_monitor: {
+    title: "Wall monitor",
+    show: "A large wall monitor, for live surgical video.",
+    say: "A large wall monitor, for live surgical video.",
+  },
+  film_monitor: {
+    title: "Live surgery",
+    show: "During surgery, the live endoscope video plays on the wall monitor, in 4K, where the whole team can see it.",
+    say: "During surgery, the live endoscope video plays on the wall monitor, in four K, where the whole team can see it.",
+  },
 };
