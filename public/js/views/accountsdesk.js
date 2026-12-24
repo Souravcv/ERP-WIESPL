@@ -62,8 +62,8 @@ export async function accountsDeskView(root, tab = 'dispatch') {
   });
   const openSheet = name => busy(async () => { const s = await api(`/advances/sheet?person=${encodeURIComponent(name)}`); await modal(`Advance of ${name}`, advanceSheet(s, { title: 'Daily sheet' }), [{ label: 'Close', value: true }]); });
 
-  // a voucher waiting: Accounts or the GM opens the approval to approve / reject it (the GM's approval is the last one)
-  const decideBtn = x => (x.approval_id && d.may.decide ? h('a.btn.small.good', { href: `#/view/approvals/${x.approval_id}` }, '✔ Approve / reject') : null);
+  // a voucher waiting: Accounts or the GM opens the approval to approve / reject it , or Accounts forwards it
+  const decideBtn = x => (x.approval_id && d.may.decide ? h('a.btn.small.good', { href: `#/view/approvals/${x.approval_id}` }, '✔ Decide') : null);
   const views = {
     dispatch: () => h('div', requests(), h('div.card', h('h2', 'May material go to the site?'),
       h('p.muted', 'Held = the advance has not come, so a challan or issue slip to the site comes to you as a request (above). The advance is taken from the sales order, or entered here. Running projects without an advance on file are not held until you enter it.'),

@@ -233,8 +233,8 @@ export const FUNCTIONS = {
   notify_boq: 'Pop-up: new BOQ (bill of material)',
   notify_work_order: 'Pop-up: new work order',
   notify_enquiry: 'Pop-up: new enquiry from the client website form',
-  pay_approve: 'Payments & expenses – approve (Accounts), up to the approval limit',
-  pay_final: 'GM – payments & expenses above the limit / outside the PO terms, 3-way overrides, reversals; credit notes, receipt reversals, invoice cancellation',
+  pay_approve: 'Payments (up to the approval limit) & expenses (any amount) – approve, or forward an expense (Accounts)',
+  pay_final: 'GM – payments above the limit / outside the PO terms, expenses forwarded by Accounts, 3-way overrides, reversals; credit notes, receipt reversals, invoice cancellation',
   service_invoice_ok: 'Service invoices (complaint, AMC): approve before they go to the client; sees the store value and changes the price',
   pay_record: 'Payments & expenses – mark as paid with UTR / cheque no',
   boq_review: 'BOQ – review / edit department sections (design review)',
@@ -320,7 +320,8 @@ export const APPROVAL_FLOWS = {
     { stage: 'Commercial', fn: 'po_commercial', field: 'comm_approved_by' },
     { stage: 'Approved By (GM)', fn: 'po_final', field: 'approved_by' },
   ],
-  // Accounts approves; the GM step is added only above the approval limit or outside the PO terms.
+  // Payment: Accounts approves; the GM step is added only above the approval limit or outside the PO terms.
+  // Expense: Accounts approves (any amount) or forwards it to the GM or one person (owner, 24 Dec 2026).
   Payment: [{ stage: 'Accounts', fn: 'pay_approve' }, { stage: 'GM', fn: 'pay_final' }],
   Expense: [{ stage: 'Accounts', fn: 'pay_approve' }, { stage: 'GM', fn: 'pay_final' }],
   'Credit Note': [{ stage: 'GM', fn: 'pay_final' }],
@@ -657,7 +658,7 @@ export const ENTITIES = {
       { key: 'amount', label: 'Amount', type: 'money', readonly: true },
       { key: 'requested_by', label: 'Requested By', type: 'text', readonly: true },
       { key: 'requested_at', label: 'Requested At', type: 'text', readonly: true },
-      { key: 'status', label: 'Status', type: 'select', options: ['Pending', 'Approved', 'Rejected'], readonly: true },
+      { key: 'status', label: 'Status', type: 'select', options: ['Pending', 'Approved', 'Rejected', 'Forwarded'], readonly: true },
       { key: 'decided_by', label: 'Decided By', type: 'text', readonly: true },
       { key: 'decided_at', label: 'Decided At', type: 'text', readonly: true },
       { key: 'comments', label: 'Comments', type: 'textarea', span: 2 },

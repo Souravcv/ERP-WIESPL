@@ -34,7 +34,7 @@ const stepOf = (t, stage) => (APPROVAL_FLOWS[t] || []).find(s => s.stage === sta
 
 // Who the approval waits for: the step's right (or the journey roles) and the people who hold it.
 function waitsFor(a) {
-  if (a.stage === EXTRA_STAGE) return { right: 'extra approval asked by the GM', who: a.also_by || '' };
+  if (a.stage === EXTRA_STAGE) return { right: a.doc_type === 'Expense' ? 'forwarded by Accounts' : 'extra approval asked by the GM', who: a.also_by || '' };
   const step = stepOf(a.doc_type, a.stage);
   const roles = a.doc_type === 'Order Journey' ? String(a.approver_role || '').split(',').filter(Boolean) : null;
   const holds = p => p.role && p.role !== 'admin' && (roles ? roles.includes(p.role) : step && hasFunction(p.role, step.fn));

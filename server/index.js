@@ -1326,6 +1326,8 @@ api.get('/approvals/:id/po', wrap(req => {
   return clean(po);
 }));
 api.post('/approvals/:id/decide', wrap(req => wf.decide(req.params.id, req.body?.decision, req.body?.comments, req.user, req.body?.extra || null)));
+api.get('/approvals/:id/forward', wrap(req => wf.forwardPeople(req.params.id, req.user)));
+api.post('/approvals/:id/forward', wrap(req => wf.forwardExpense(req.params.id, req.body, req.user))); // an expense voucher, by Accounts
 api.post('/sales_orders/:id/project', need('projects'), wrap(req => wf.projectFromSalesOrder(req.params.id, req.user)));
 api.post('/sales_orders/:id/submit', need('sales_orders'), wrap(req => wf.submitForApproval('Sales Order', req.params.id, req.user)));
 // An approved order changes only through Revise: back to Draft, and to the GM again.

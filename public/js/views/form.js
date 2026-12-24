@@ -541,8 +541,11 @@ function actionsFor(entity, row, reload, ctx = {}) {
             [{ label: 'Cancel', value: false }, { label: decision === 'Approved' ? 'Approve' : 'Reject', cls: decision === 'Approved' ? 'good' : 'danger solid', value: true }]);
           if (!ok) return;
           await post(`/approvals/${id}/decide`, { decision, comments: c.value });
-          toast(decision);
           window.dispatchEvent(new Event('approvals-changed'));
+          // an approved voucher can be paid at once by whoever records payments: open it, with "Mark as paid" on top
+          if (decision === 'Approved' && row.doc_type === 'Expense' && hasFunction(state.user.role, 'pay_record') && canView('expenses', state.user.role)
+            && (await api(`/expenses/${row.doc_id}`)).status === 'Approved') { toast('Approved. You can pay it now: 💸 Mark as paid'); location.hash = `#/view/expenses/${row.doc_id}`; return; }
+          toast(decision);
           reload();
         });
         // The GM (last PO step) decides every time whether one more person approves the PO, and who.
@@ -566,7 +569,23 @@ function actionsFor(entity, row, reload, ctx = {}) {
           window.dispatchEvent(new Event('approvals-changed'));
           reload();
         });
-        A.push(h('button.btn.good', { onclick: gmStep ? gmApprove : decide('Approved') }, '✔ Approve'), h('button.btn.danger.solid', { onclick: decide('Rejected') }, '✖ Reject'));
+        // An expense voucher: Accounts approves it, or forwards it to the GM or one person (owner, 24 Dec 2026).
+        const own = row.doc_type === 'Expense' && row.requested_by === state.user.name && state.user.role !== 'admin'; // made by me: somebody else approves
+        const forward = go(async () => {
+          const who = h('select', h('option', { value: '' }, 'GM'), (await api(`/approvals/${id}/forward`))
+            .map(p => h('option', { value: p.name }, `${p.name} · ${ROLE_INFO[p.role]?.label || p.role}`)));
+          const rem = h('textarea', { placeholder: 'What should they check? (optional)' });
+          if (!(await modal(`Forward ${row.doc_ref} for approval`, h('div.grid', h('p.muted', 'They approve or reject it. After their approval Accounts pays it.'), h('label', 'Send to', who), h('label', 'Remarks', rem)),
+            [{ label: 'Cancel', value: false }, { label: '➡ Forward', cls: 'primary', value: true }]))) return;
+          await post(`/approvals/${id}/forward`, { name: who.value, remarks: rem.value });
+          toast(`Sent to ${who.value || 'the GM'} for approval`);
+          window.dispatchEvent(new Event('approvals-changed'));
+          reload();
+        });
+        if (own) A.push(h('span.muted', 'You made this voucher: somebody else approves it'));
+        else A.push(h('button.btn.good', { onclick: gmStep ? gmApprove : decide('Approved') }, '✔ Approve'));
+        if (row.doc_type === 'Expense' && row.stage === 'Accounts') A.push(h('button.btn.primary', { onclick: forward }, '➡ Forward for approval'));
+        if (!own) A.push(h('button.btn.danger.solid', { onclick: decide('Rejected') }, '✖ Reject'));
       } else if (row.status === 'Pending' && row.stage === EXTRA_STAGE) {
         A.push(h('span.muted', `Waiting for: ${row.also_by || 'the person the GM asked'}`));
       } else if (row.status === 'Pending') {

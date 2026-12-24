@@ -1,7 +1,7 @@
 import { db, tx, getSettings, audit } from './db.js';
 import { insertRow, updateRow, getRow, HttpError } from './crud.js';
 import { round2 } from '../public/js/calc.js';
-import { APPROVAL_FLOWS, FUNCTIONS, hasFunction, canView, canWrite, EXTRA_STAGE } from '../public/js/schema.js';
+import { APPROVAL_FLOWS, FUNCTIONS, hasFunction, canView, canWrite, EXTRA_STAGE, WORKER_ROLES } from '../public/js/schema.js';
 import { notify, notifyApprovalRequest, notifyDecision, notifyNew } from './notify.js';
 import { JOURNEY_DOC, mayDecide } from '../public/js/journey.js';
 import { approvalDecided as journeyDecided } from './journey.js';
@@ -35,8 +35,10 @@ const DOCS = {
     title: r => `Production plan ${r.month}${r.rev ? ' rev ' + r.rev : ''} – ${(r.lines || []).length} order(s), target ${(r.lines || []).reduce((s, l) => s + (Number(l.target) || 0), 0)}` },
   'Credit Note': { entity: 'credit_notes', ref: 'cn_no', amount: 'total', noLines: true, title: r => `Credit note to ${r.customer_id_label || ''} on ${r.invoice_id_label || ''} – ${r.reason}` },
 };
-// Payments / expenses: the GM step only above the approval limit or outside the PO terms.
+// Payments: the GM step only above the approval limit or outside the PO terms. Expenses: Accounts decides, whatever the
+// amount: approve it (then it can be paid) or forward it for approval, see forwardExpense (owner, 24 Dec 2026).
 const gmNeeded = (docType, row) => {
+  if (docType === 'Expense') return false;
   const lim = Number(getSettings().payment_approval_limit ?? 50000) || 50000;
   return (Number(row.amount) || 0) > lim || row.off_terms === 'Yes';
 };
@@ -184,6 +186,41 @@ function askExtra(ap, extra, comments, user) {
   updateRow('purchase_orders', ap.doc_id, { [step.field]: `${user.name} (${stamp()})`, approval_stage: EXTRA_STAGE, extra_approval: `Asked ${name} by ${user.name}: ${remarks}` }, user, { system: true });
 }
 
+// Accounts forwards an expense voucher instead of approving it: to the GM (no name), or to one person. That approval is
+// then the last one, and Accounts pays. The person who made the voucher may forward it too: that is not an approval.
+const mayGetExpense = (role, name, ap) => canView('approvals', role) && canView('expenses', role) && !WORKER_ROLES.includes(role) && name !== ap.requested_by;
+// who a voucher can be forwarded to (the server knows every role's own rights, the browser only its user's)
+export function forwardPeople(approvalId, user) {
+  const ap = getRow('approvals', approvalId);
+  if (ap.doc_type !== 'Expense' || !canApprove(ap.doc_type, 'Accounts', user, ap)) throw new HttpError(403, 'Only Accounts can forward an expense voucher');
+  return db.prepare('SELECT name, role FROM users WHERE active = 1 ORDER BY name').all().filter(u => u.name !== user.name && mayGetExpense(u.role, u.name, ap));
+}
+export function forwardExpense(approvalId, body, user) {
+  const ap = getRow('approvals', approvalId);
+  if (ap.doc_type !== 'Expense') throw new HttpError(400, 'Only an expense voucher can be forwarded');
+  if (ap.status !== 'Pending') throw new HttpError(400, `Already ${ap.status}`);
+  if (ap.stage !== 'Accounts') throw new HttpError(400, `This voucher is already forwarded: it waits for ${ap.also_by || 'the GM'}`);
+  if (!canApprove(ap.doc_type, ap.stage, user, ap)) throw new HttpError(403, 'Only Accounts can forward an expense voucher');
+  const name = String(body?.name || '').trim(), remarks = String(body?.remarks || '').trim();
+  if (name) {
+    const who = db.prepare('SELECT name, role FROM users WHERE name = ? AND active = 1').get(name);
+    if (!who) throw new HttpError(400, `${name} has no active login`);
+    if (name === user.name) throw new HttpError(400, 'Choose somebody else, or approve it yourself');
+    if (name === ap.requested_by) throw new HttpError(400, `${name} made this voucher; choose somebody else`);
+    if (!mayGetExpense(who.role, name, ap)) throw new HttpError(400, `${name} cannot open expense vouchers in the CRM (Roles & Permissions)`);
+  }
+  return tx(() => {
+    updateRow('approvals', ap.id, { status: 'Forwarded', decided_by: user.name, decided_at: stamp(), comments: `Forwarded to ${name || 'the GM'}${remarks ? ': ' + remarks : ''}` }, user, { system: true });
+    const row = getRow('expenses', ap.doc_id), title = `${DOCS.Expense.title(row)} · forwarded by ${user.name}${remarks ? ': ' + remarks : ''}`;
+    const nx = insertRow('approvals', { doc_type: 'Expense', doc_id: ap.doc_id, doc_ref: ap.doc_ref, stage: name ? EXTRA_STAGE : 'GM', title, amount: row.amount,
+      requested_by: ap.requested_by || user.name, requested_at: stamp(), status: 'Pending', also_by: name || null }, user, { system: true });
+    if (name) notify({ userNames: [name], kind: 'approval', title: `Approval needed: Expense ${ap.doc_ref || ''}`, body: `₹ ${Number(row.amount || 0).toLocaleString('en-IN')} · ${title}`, link: `#/view/approvals/${nx.id}` }, user);
+    else notifyApprovalRequest(nx, user);
+    updateRow('expenses', ap.doc_id, { approval_stage: nx.stage }, user, { system: true });
+    return nx;
+  });
+}
+
 export function poForExtra(approvalId, user) {
   const ap = getRow('approvals', approvalId);
   if (ap.doc_type !== 'Purchase Order' || ap.stage !== EXTRA_STAGE || !canApprove(ap.doc_type, ap.stage, user, ap)) throw new HttpError(403, 'This PO was not sent to you for approval');
@@ -192,6 +229,14 @@ export function poForExtra(approvalId, user) {
 
 // Documents decided by their own module (server/servicebill.js): DECIDE[doc type](approval, decision, comments, user).
 export const DECIDE = {};
+// the answer to a forwarded voucher goes to the Accounts person who forwarded it: approved = pay it now
+function tellForwarder(ap, decision, comments, user) {
+  if (ap.stage === 'Accounts') return;
+  const f = db.prepare("SELECT decided_by FROM approvals WHERE doc_type = 'Expense' AND doc_id = ? AND status = 'Forwarded' AND id < ? ORDER BY id DESC LIMIT 1").get(ap.doc_id, ap.id);
+  if (!f?.decided_by || f.decided_by === ap.requested_by) return; // the maker is told anyway
+  const x = getRow('expenses', ap.doc_id);
+  notify({ userNames: [f.decided_by], kind: 'decision', title: `Expense ${ap.doc_ref || ''} ${decision === 'Rejected' ? 'rejected' : x.status === 'Paid' ? 'approved, taken off the advance' : 'approved: pay it now'}`, body: `by ${user.name}${comments ? ' · ' + comments : ''}`, link: `#/view/expenses/${ap.doc_id}` }, user);
+}
 export function decide(approvalId, decision, comments, user, extra = null) {
   if (!['Approved', 'Rejected'].includes(decision)) throw new HttpError(400, 'Decision must be Approved or Rejected');
   const ap = getRow('approvals', approvalId);
@@ -222,6 +267,7 @@ export function decide(approvalId, decision, comments, user, extra = null) {
     }
     if (decision === 'Rejected') {
       updateRow(d.entity, ap.doc_id, { status: 'Rejected', ...(STAGED.includes(d.entity) ? { approval_stage: null } : {}) }, user, { system: true });
+      if (ap.doc_type === 'Expense') tellForwarder(ap, decision, comments, user);
       notifyDecision({ ...ap, comments }, decision, true, user);
       return getRow('approvals', approvalId);
     }
@@ -251,12 +297,13 @@ export function decide(approvalId, decision, comments, user, extra = null) {
     updateRow(d.entity, ap.doc_id, patch, user, { system: true });
     if (d.entity === 'expenses' && patch.status === 'Approved') {
       settleApproved(ap.doc_id, user); // paid from the person's advance: settled now
-      // approved by Accounts alone (below the GM limit): the GM is told, so he sees every voucher (owner, 18 Dec 2026)
+      // approved by Accounts alone (any amount): the GM is told, so he sees every voucher (owner, 18 Dec 2026)
       if (!hasFunction(user.role, 'pay_final')) {
         const x = getRow('expenses', ap.doc_id);
-        notify({ fn: 'pay_final', kind: 'expense', title: `Expense approved by Accounts: ${x.voucher_no || ap.doc_ref || ''}`, body: [`₹ ${Number(x.amount || 0).toLocaleString('en-IN')}`, `${x.category || ''}: ${x.payee || ''}`, x.project_id_label, `asked by ${ap.requested_by || ''}`, `approved by ${user.name}`].filter(Boolean).join(' · '), link: `#/view/expenses/${ap.doc_id}` }, user);
+        notify({ fn: 'pay_final', kind: 'expense', title: `Expense approved by ${isExtra ? user.name : 'Accounts'}: ${x.voucher_no || ap.doc_ref || ''}`, body: [`₹ ${Number(x.amount || 0).toLocaleString('en-IN')}`, `${x.category || ''}: ${x.payee || ''}`, x.project_id_label, `asked by ${ap.requested_by || ''}`, `approved by ${user.name}`].filter(Boolean).join(' · '), link: `#/view/expenses/${ap.doc_id}` }, user);
       }
     }
+    if (ap.doc_type === 'Expense') tellForwarder(ap, decision, comments, user);
     notifyDecision({ ...ap, comments }, decision, !moreSteps, user);
     return getRow('approvals', approvalId);
   });
